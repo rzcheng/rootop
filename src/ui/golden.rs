@@ -1,0 +1,649 @@
+//! Golden-frame harness (tests only): drives `--demo` on a simulated clock with a fixed synthetic
+//! machine snapshot, draws every frame exactly like the live loop, and hashes what reaches the
+//! terminal: the text buffer (half blocks, labels, pills) and, in graphics mode, the scene as the
+//! 8-bit RGB the kitty path upscales. Two runs of unchanged code give identical hashes, so a
+//! drawing optimisation is accepted only if every frame of every case still matches.
+//!
+//! Record a baseline, change the code, then compare:
+//!   GOLDEN_OUT=/tmp/base.txt cargo test --release golden -- --ignored --nocapture
+//!   GOLDEN_OUT=/tmp/new.txt  cargo test --release golden -- --ignored --nocapture
+//!   diff /tmp/base.txt /tmp/new.txt   (empty = pixel-identical)
+//! `GOLDEN_PNG=DIR` also writes a PNG of each case's frames listed in `GOLDEN_FRAMES` (e.g. "0,600").
+
+use super::*;
+use crate::collect::Snapshot;
+use std::hash::{Hash, Hasher};
+
+const FPS: f64 = 12.0;
+const SECS: f64 = 100.0; // a full 96 s demo cycle: every strain level, memory and disk state, events
+
+fn snapshot(when: f64) -> Snapshot {
+    Snapshot {
+        when,
+        cores: vec![0.35, 0.4, 0.3, 0.45, 0.8, 0.85, 0.7, 0.9, 0.75, 0.6, 0.65, 0.95],
+        n_e: 4,
+        machine: 0.55,
+        user_cpu: 600.0,
+        mem: crate::sys::Mem {
+            total: 24 << 30,
+            app: 6 << 30,
+            wired: 3 << 30,
+            compressed: 10 << 30,
+            cached: 3 << 30,
+            free: 700 << 20,
+            swap_used: 6 << 30,
+            pressure: 0,
+            swapin_bytes: 10 << 30,
+            swapout_bytes: 19 << 30,
+            compressions: 495_000_000,
+        },
+        gpu: Some(14.0),
+        thermal: 1,
+        load: 9.5,
+        nprocs: 620,
+        uptime: 76_000.0,
+        ..Default::default()
+    }
+}
+
+/// A fixed instant at the given local hour (so day and night phases are both covered).
+fn when_at(hour: f64) -> f64 {
+    let base = 1_790_000_000.0;
+    let h = crate::fmt::local_hour(base);
+    base - h * 3600.0 + hour * 3600.0
+}
+
+fn fnv(bytes: &[u8], mut h: u64) -> u64 {
+    for c in bytes.chunks(8) {
+        let mut w = [0u8; 8];
+        w[..c.len()].copy_from_slice(c);
+        h = (h ^ u64::from_le_bytes(w)).wrapping_mul(0x100000001b3).rotate_left(29);
+    }
+    h
+}
+
+/// The scene exactly as the kitty path quantises it.
+fn scene_hash(cv: &Canvas) -> u64 {
+    let mut b = Vec::with_capacity(cv.px.len() * 3);
+    for p in &cv.px {
+        b.push(p[0].clamp(0.0, 255.0) as u8);
+        b.push(p[1].clamp(0.0, 255.0) as u8);
+        b.push(p[2].clamp(0.0, 255.0) as u8);
+    }
+    fnv(&b, 0xcbf29ce484222325 ^ ((cv.w as u64) << 32 | cv.h as u64))
+}
+
+/// One data tick, in the live loop's order, on the synthetic snapshot.
+fn sim_tick(app: &mut App, cols: u16, when: f64) {
+    app.m.tick_with(snapshot(when));
+    app.refresh_tokens();
+    if app.fs_at < 0.0 {
+        app.fs = crate::sys::Fs { total: 500_000_000_000, free: 155_000_000_000 };
+        app.disk_s = app.fs.free as f32 / app.fs.total as f32;
+        app.fs_at = app.t;
+        app.m.disk_free_frac = app.disk_s;
+    }
+    app.act_demo();
+    app.disk.poll(app.fs);
+    app.layout(cols as i32);
+    for b in &app.beds {
+        for s in &b.sprouts {
+            app.disp.entry(s.key.clone()).or_insert(s.frac);
+        }
+    }
+    app.handle_run_events();
+    app.tree_tick();
+    app.attention_tick();
+    if app.m.ticks >= 2 {
+        app.startup_popin();
+    }
+    app.tick_at = app.t;
+    let keep: Vec<String> = app.beds.iter().flat_map(|b| b.sprouts.iter().map(|s| s.key.clone())).collect();
+    let keep_ref: Vec<&str> = keep.iter().map(|s| s.as_str()).collect();
+    app.garden.forget(&keep_ref);
+}
+
+fn run_case(cols: u16, rows: u16, graphics: bool, view: usize, hour: f64, out: &mut String, png: Option<(&str, &[usize])>) {
+    DEMO.store(true, std::sync::atomic::Ordering::Relaxed);
+    let cfg = Config { graphics: "auto".into(), ..Default::default() };
+    let mut app = App::new(cfg, Some(view));
+    app.view = view - 1;
+    if graphics {
+        app.caps = kitty::Caps { graphics: true, cell_w: 8, cell_h: 17 };
+    }
+    app.term = (cols, rows);
+    let mut term = Terminal::new(ratatui::backend::TestBackend::new(cols, rows)).unwrap();
+    let base = when_at(hour);
+    let name = format!("{cols}x{rows} {} v{view} h{hour:.0}", if graphics { "kitty" } else { "blocks" });
+    let n = (SECS * FPS) as usize;
+    let mut next_tick = 0.0;
+    let mut agg = 0xcbf29ce484222325u64;
+    for k in 0..n {
+        app.t = k as f64 / FPS;
+        if app.t >= next_tick - 1e-9 {
+            let when = base + app.t;
+            sim_tick(&mut app, cols, when);
+            next_tick += if app.m.ticks == 1 { 0.7 } else { app.tick_secs };
+        }
+        app.ease((1.0 / FPS) as f32);
+        app.garden_rect = None;
+        app.disk.tower_rect = None;
+        term.draw(|f| views::draw(f, &mut app)).unwrap();
+        let mut h = std::hash::DefaultHasher::new();
+        term.backend().buffer().hash(&mut h);
+        let bh = h.finish();
+        let sh = if graphics && app.garden_rect.is_some() { scene_hash(&app.cv) } else { 0 };
+        agg = fnv(&[bh.to_le_bytes(), sh.to_le_bytes()].concat(), agg);
+        out.push_str(&format!("{name} f{k:04} {bh:016x} {sh:016x}\n"));
+        if let Some((dir, frames)) = png
+            && frames.contains(&k)
+        {
+            let imgs: Vec<(&Canvas, Rect)> = app.garden_rect.filter(|_| graphics).map(|r| (&app.cv, r)).into_iter().collect();
+            let path = format!("{dir}/{}_f{k:04}.png", name.replace(' ', "_"));
+            let _ = crate::render::buffer_png_with(&path, term.backend().buffer(), &imgs);
+        }
+    }
+    eprintln!("{name}: {n} frames, digest {agg:016x}");
+}
+
+#[test]
+#[ignore]
+fn golden_frames() {
+    let png_dir = std::env::var("GOLDEN_PNG").ok();
+    let frames: Vec<usize> = std::env::var("GOLDEN_FRAMES").ok().map(|v| v.split(',').filter_map(|x| x.parse().ok()).collect()).unwrap_or_default();
+    let mut out = String::new();
+    let t0 = std::time::Instant::now();
+    for &(cols, rows) in &[(80u16, 24u16), (120, 40), (80, 60), (200, 60)] {
+        for graphics in [false, true] {
+            for hour in [13.0, 23.0] {
+                run_case(cols, rows, graphics, 3, hour, &mut out, png_dir.as_deref().map(|d| (d, frames.as_slice())));
+            }
+        }
+    }
+    // the garden over the other two garden views
+    for view in [1, 2] {
+        for graphics in [false, true] {
+            run_case(120, 40, graphics, view, 19.0, &mut out, None);
+        }
+    }
+    eprintln!("golden: {:.1}s", t0.elapsed().as_secs_f64());
+    if let Ok(p) = std::env::var("GOLDEN_OUT") {
+        std::fs::write(&p, out).unwrap();
+    }
+}
+
+// ---------------------------------------------------------------- motion: rewind enter / exit
+
+/// Entering Rewind and leaving it crossfade: no frame changes more than a few pixels hard
+/// against the one before it (a snap to the past, or back, changes hundreds), and on the way back
+/// the eased strain is already live. (Clusters are not used here: a crossfade over a sprout's
+/// glance blends two poses, which reads as unmatched colours without being a jump.)
+#[test]
+fn rewind_enter_and_exit_crossfade() {
+    DEMO.store(true, std::sync::atomic::Ordering::Relaxed);
+    let (cols, rows) = (120u16, 40u16);
+    let mut app = App::new(Config::default(), Some(3));
+    app.view = 2;
+    app.term = (cols, rows);
+    let mut term = Terminal::new(ratatui::backend::TestBackend::new(cols, rows)).unwrap();
+    let base = when_at(13.0);
+    let mut next_tick = 0.0;
+    let mut prev: Option<Canvas> = None;
+    let (enter, exit) = (30.0, 33.0);
+    // the app's ambient rate (the harness's 12 fps steps a 0.4 s crossfade too coarsely)
+    let fps = 16.0;
+    let (mut checked, mut worst, mut ambient) = (0, 0, 0);
+    for k in 0..(35.0 * fps) as usize {
+        app.t = k as f64 / fps;
+        if app.t >= next_tick - 1e-9 {
+            let when = base + app.t;
+            sim_tick(&mut app, cols, when);
+            rewind::tick(&mut app); // (the live loop's journal step)
+            next_tick += if app.m.ticks == 1 { 0.7 } else { app.tick_secs };
+        }
+        if (app.t - enter).abs() < 1e-6 {
+            rewind::key(&mut app, KeyCode::Char('['));
+            assert!(app.rw.on, "rewound");
+        }
+        if (app.t - exit).abs() < 1e-6 {
+            rewind::key(&mut app, KeyCode::Char('\\'));
+            assert!(!app.rw.on);
+            assert_eq!(app.heat, app.level as f32, "the strain is live under the fade back");
+        }
+        app.ease((1.0 / fps) as f32);
+        app.garden_rect = None;
+        term.draw(|f| views::draw(f, &mut app)).unwrap();
+        let near = |t0: f64| (t0 - 1.0 / fps..t0 + 1.0).contains(&app.t);
+        if let Some(a) = &prev
+            && a.w == app.cv.w
+            && a.h == app.cv.h
+        {
+            let hard = a.px.iter().zip(&app.cv.px).filter(|(p, q)| (0..3).any(|i| (p[i] - q[i]).abs() > 70.0)).count();
+            if (20.0..enter - 0.2).contains(&app.t) {
+                ambient = ambient.max(hard); // the live garden's own motion (bees' wings, blinks)
+            } else if near(enter) || near(exit) {
+                worst = worst.max(hard);
+                assert!(
+                    hard <= ambient + 8,
+                    "rewind {}: {hard} px changed hard at t={:.2} (ambient {ambient})",
+                    if app.t < exit { "enter" } else { "exit" },
+                    app.t
+                );
+                checked += 1;
+            }
+        }
+        let mut c = Canvas::new(app.cv.w, app.cv.h);
+        c.px.copy_from_slice(&app.cv.px);
+        prev = Some(c);
+    }
+    assert!(checked >= 20, "checked {checked} frames");
+    eprintln!("rewind enter/exit: at most {worst} px changed hard in a frame (live motion alone: {ambient})");
+}
+
+// ---------------------------------------------------------------- stage profiler (tests only)
+
+thread_local! {
+    static STAGES: std::cell::RefCell<Vec<(&'static str, f64, u64)>> = const { std::cell::RefCell::new(Vec::new()) };
+}
+
+/// Accumulates wall time per named stage of a frame (`Garden::draw` marks its stages).
+pub struct Prof(std::time::Instant);
+impl Prof {
+    pub fn start() -> Self {
+        Prof(std::time::Instant::now())
+    }
+    pub fn mark(&mut self, name: &'static str) {
+        let now = std::time::Instant::now();
+        let dt = now.duration_since(self.0).as_secs_f64();
+        self.0 = now;
+        add(name, dt);
+    }
+}
+fn add(name: &'static str, dt: f64) {
+    STAGES.with(|s| {
+        let mut s = s.borrow_mut();
+        match s.iter_mut().find(|e| e.0 == name) {
+            Some(e) => {
+                e.1 += dt;
+                e.2 += 1;
+            }
+            None => s.push((name, dt, 1)),
+        }
+    });
+}
+
+/// Per-stage frame cost for the live loop's whole frame: garden stages, the rest of the view,
+/// and the kitty path (8-bit conversion + tile hash, upscale + shared memory).
+/// `cargo test --release golden::profile -- --ignored --nocapture`
+#[test]
+#[ignore]
+fn profile() {
+    for &(cols, rows, graphics) in &[(80u16, 24u16, false), (120, 40, false), (120, 40, true), (80, 60, true), (200, 55, true)] {
+        STAGES.with(|s| s.borrow_mut().clear());
+        DEMO.store(true, std::sync::atomic::Ordering::Relaxed);
+        let mut app = App::new(Config::default(), Some(3));
+        app.view = 2;
+        if graphics {
+            app.caps = kitty::Caps { graphics: true, cell_w: 8, cell_h: 17 };
+        }
+        app.term = (cols, rows);
+        let mut term = Terminal::new(ratatui::backend::TestBackend::new(cols, rows)).unwrap();
+        let mut kg = kitty::Kitty::new(app.caps, 7390);
+        let base = when_at(13.0);
+        let n = (SECS * FPS) as usize;
+        let mut next_tick = 0.0;
+        let mut sink: Vec<u8> = Vec::new();
+        for k in 0..n {
+            app.t = k as f64 / FPS;
+            if app.t >= next_tick - 1e-9 {
+                let when = base + app.t;
+                sim_tick(&mut app, cols, when);
+                next_tick += if app.m.ticks == 1 { 0.7 } else { app.tick_secs };
+            }
+            let t0 = std::time::Instant::now();
+            app.ease((1.0 / FPS) as f32);
+            app.garden_rect = None;
+            add("ease", t0.elapsed().as_secs_f64());
+            let t1 = std::time::Instant::now();
+            let mut fr = None;
+            term.draw(|f| {
+                views::draw(f, &mut app);
+                fr = Some(t1.elapsed().as_secs_f64());
+            })
+            .unwrap();
+            add("view (incl. garden)", fr.unwrap());
+            add("ratatui diff+flush", t1.elapsed().as_secs_f64() - fr.unwrap());
+            if let Some(r) = app.garden_rect.filter(|_| graphics) {
+                let t2 = std::time::Instant::now();
+                sink.clear();
+                kg.show(&mut sink, &app.cv, r).unwrap();
+                add("kitty send", t2.elapsed().as_secs_f64());
+                unlink_sent(&sink);
+            }
+        }
+        let mut rows_out: Vec<(&'static str, f64, u64)> = STAGES.with(|s| s.borrow().clone());
+        let garden: f64 = rows_out
+            .iter()
+            .filter(|r| {
+                !["ease", "view (incl. garden)", "kitty send", "ratatui diff+flush"].contains(&r.0) && !r.0.starts_with("strip") && !r.0.starts_with("kitty:")
+            })
+            .map(|r| r.1)
+            .sum();
+        rows_out.push(("= garden total", garden, n as u64));
+        eprintln!("\n{cols}x{rows} {} — µs per frame over {n} frames:", if graphics { "kitty" } else { "half-block" });
+        for (name, t, _) in rows_out {
+            eprintln!("  {name:<22} {:>8.1}", t / n as f64 * 1e6);
+        }
+    }
+}
+
+/// Remove the shared-memory objects named in kitty output (no terminal reads them in tests).
+fn unlink_sent(out: &[u8]) {
+    const T: &str = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+    let s = String::from_utf8_lossy(out);
+    for part in s.split("t=s,").skip(1) {
+        let Some(b) = part.split(';').nth(1).and_then(|x| x.split('\x1b').next()) else { continue };
+        let mut bytes = vec![];
+        for q in b.as_bytes().chunks(4) {
+            let d: Vec<u32> = q.iter().filter_map(|&c| T.find(c as char).map(|i| i as u32)).collect();
+            let x = d.iter().enumerate().fold(0u32, |a, (i, &e)| a | e << (18 - 6 * i));
+            bytes.extend_from_slice(&[(x >> 16) as u8, (x >> 8) as u8, x as u8][..d.len().saturating_sub(1)]);
+        }
+        if let Ok(c) = std::ffi::CString::new(bytes) {
+            unsafe {
+                libc::shm_unlink(c.as_ptr());
+            }
+        }
+    }
+}
+
+/// How much of the scene changes from one frame to the next, and where (rows/columns of
+/// 8×8-pixel blocks that changed in more than half the frames).
+/// `cargo test --release golden::churn -- --ignored --nocapture`
+#[test]
+#[ignore]
+fn churn() {
+    for &(hour, label) in &[(13.0, "day"), (23.0, "night")] {
+        DEMO.store(true, std::sync::atomic::Ordering::Relaxed);
+        let (cols, rows) = (120u16, 40u16);
+        let mut app = App::new(Config::default(), Some(3));
+        app.view = 2;
+        app.caps = kitty::Caps { graphics: true, cell_w: 8, cell_h: 17 };
+        app.term = (cols, rows);
+        let mut term = Terminal::new(ratatui::backend::TestBackend::new(cols, rows)).unwrap();
+        let base = when_at(hour);
+        let n = (SECS * FPS) as usize;
+        let mut next_tick = 0.0;
+        let mut prev: Vec<[u8; 3]> = vec![];
+        let mut counts: Vec<u32> = vec![];
+        let (mut bw, mut bh) = (0, 0);
+        let mut frac_sum = 0.0;
+        for k in 0..n {
+            app.t = k as f64 / FPS;
+            if app.t >= next_tick - 1e-9 {
+                let when = base + app.t;
+                sim_tick(&mut app, cols, when);
+                next_tick += if app.m.ticks == 1 { 0.7 } else { app.tick_secs };
+            }
+            app.ease((1.0 / FPS) as f32);
+            term.draw(|f| views::draw(f, &mut app)).unwrap();
+            let cur: Vec<[u8; 3]> =
+                app.cv.px.iter().map(|p| [p[0].clamp(0.0, 255.0) as u8, p[1].clamp(0.0, 255.0) as u8, p[2].clamp(0.0, 255.0) as u8]).collect();
+            if prev.len() == cur.len() && k > 24 {
+                let (w, h) = (app.cv.w as usize, app.cv.h as usize);
+                bw = w.div_ceil(8);
+                bh = h.div_ceil(8);
+                if counts.len() != bw * bh {
+                    counts = vec![0; bw * bh];
+                }
+                let mut changed = 0;
+                let mut blocks = vec![false; bw * bh];
+                for i in 0..cur.len() {
+                    if cur[i] != prev[i] {
+                        changed += 1;
+                        blocks[(i / w / 8) * bw + (i % w) / 8] = true;
+                    }
+                }
+                for (c, b) in counts.iter_mut().zip(blocks) {
+                    *c += b as u32;
+                }
+                frac_sum += changed as f64 / cur.len() as f64;
+            }
+            prev = cur;
+        }
+        let m = (n - 25) as u32;
+        eprintln!(
+            "\n{label}: scene {}x{} px, mean changed pixels per frame {:.1}%; 8x8 blocks changing in >50% of frames:",
+            app.cv.w,
+            app.cv.h,
+            frac_sum / m as f64 * 100.0
+        );
+        for by in 0..bh {
+            let row: String = (0..bw)
+                .map(|bx| {
+                    let c = counts[by * bw + bx];
+                    if c * 2 > m {
+                        '#'
+                    } else if c * 10 > m {
+                        '+'
+                    } else {
+                        '.'
+                    }
+                })
+                .collect();
+            eprintln!("  {row}");
+        }
+    }
+}
+
+/// The kitty send measured the way the live loop runs it: one call every 83 ms (12 fps), so
+/// caches and clocks are cold, as opposed to back-to-back frames.
+/// `cargo test --release golden::kitty_cold -- --ignored --nocapture`
+#[test]
+#[ignore]
+fn kitty_cold() {
+    let thread_cpu = || {
+        let mut ts: libc::timespec = unsafe { std::mem::zeroed() };
+        unsafe { libc::clock_gettime(libc::CLOCK_THREAD_CPUTIME_ID, &mut ts) };
+        ts.tv_sec as f64 + ts.tv_nsec as f64 * 1e-9
+    };
+    for &(cols, rows, gap_ms) in &[(120u16, 12u16, 0u64), (120, 12, 83), (120, 12, 50)] {
+        let caps = kitty::Caps { graphics: true, cell_w: 8, cell_h: 17 };
+        let area = Rect { x: 0, y: 1, width: cols, height: rows };
+        let mut cv = Canvas::new(cols as i32 * 2, rows as i32 * 4);
+        let mut k = kitty::Kitty::new(caps, 7391);
+        let mut sink = vec![];
+        let (mut cpu, mut wall) = (0.0, 0.0);
+        let n = 150;
+        for f in 0..n {
+            for (i, p) in cv.px.iter_mut().enumerate() {
+                *p = [((i + f) % 251) as f32, 90.0, 140.0]; // every frame differs
+            }
+            if gap_ms > 0 {
+                std::thread::sleep(std::time::Duration::from_millis(gap_ms));
+            }
+            sink.clear();
+            let (c0, w0) = (thread_cpu(), std::time::Instant::now());
+            k.show(&mut sink, &cv, area).unwrap();
+            cpu += thread_cpu() - c0;
+            wall += w0.elapsed().as_secs_f64();
+            unlink_sent(&sink);
+        }
+        eprintln!("kitty send {cols}x{rows} cells, gap {gap_ms} ms: {:.0} µs cpu, {:.0} µs wall per frame", cpu / n as f64 * 1e6, wall / n as f64 * 1e6);
+    }
+}
+
+/// The cost of one live data tick on this machine (collection over all processes, progress,
+/// tokens copy, layout, events), as the main loop runs it, at 1 s and 2 s spacing.
+/// `cargo test --release golden::tick_cost -- --ignored --nocapture`
+#[test]
+#[ignore]
+fn tick_cost() {
+    let thread_cpu = || {
+        let mut ts: libc::timespec = unsafe { std::mem::zeroed() };
+        unsafe { libc::clock_gettime(libc::CLOCK_THREAD_CPUTIME_ID, &mut ts) };
+        ts.tv_sec as f64 + ts.tv_nsec as f64 * 1e-9
+    };
+    DEMO.store(false, std::sync::atomic::Ordering::Relaxed);
+    let mut app = App::new(Config::default(), Some(3));
+    app.view = 2;
+    for gap in [2.0f64, 1.0] {
+        let (mut sample, mut rest, mut n) = (0.0, 0.0, 0);
+        let mut worst: f64 = 0.0;
+        for k in 0..25 {
+            std::thread::sleep(std::time::Duration::from_secs_f64(gap));
+            let c0 = thread_cpu();
+            app.m.col.want_threads = false;
+            app.m.tick();
+            let c1 = thread_cpu();
+            app.refresh_tokens();
+            app.disk.poll(app.fs);
+            app.layout(120);
+            app.handle_run_events();
+            app.tree_tick();
+            let c2 = thread_cpu();
+            if k >= 3 {
+                sample += c1 - c0;
+                rest += c2 - c1;
+                worst = worst.max(c2 - c0);
+                n += 1;
+            }
+        }
+        let per = (sample + rest) / n as f64;
+        eprintln!(
+            "tick every {gap} s: collect+model {:.2} ms, tokens/layout/events {:.2} ms, worst {:.2} ms → {:.3}% of one core",
+            sample / n as f64 * 1e3,
+            rest / n as f64 * 1e3,
+            worst * 1e3,
+            per / gap * 100.0
+        );
+    }
+}
+
+/// 1 s ticks blend each reading halfway towards the previous one; 2 s ticks are used as read.
+#[test]
+fn tick_smoothing() {
+    let mut m = App::new(Config::default(), Some(3)).m;
+    let t0 = when_at(13.0);
+    m.tick_with(snapshot(t0));
+    m.tick_with(snapshot(t0 + 1.0));
+    m.tick_with(snapshot(t0 + 2.0));
+    assert_eq!(m.snap.machine, 0.55, "a steady reading stays exact");
+    m.tick_with(Snapshot { machine: 0.95, ..snapshot(t0 + 3.0) });
+    assert!((m.snap.machine - 0.75).abs() < 1e-6, "1 s step blends halfway: {}", m.snap.machine);
+    m.tick_with(Snapshot { machine: 0.15, ..snapshot(t0 + 5.0) });
+    assert_eq!(m.snap.machine, 0.15, "2 s ticks are not blended");
+}
+
+/// Each landmark label and where it sits (column, row of its first match), if drawn.
+type Marks = Vec<(String, Option<(u16, u16)>)>;
+
+/// Where landmark labels sit in a drawn buffer.
+fn landmarks(buf: &Buffer, labels: &[&str]) -> Marks {
+    let area = buf.area;
+    let rows: Vec<String> = (0..area.height).map(|y| (0..area.width).map(|x| buf[(x, y)].symbol().chars().next().unwrap_or(' ')).collect()).collect();
+    labels
+        .iter()
+        .map(|l| {
+            let at = rows.iter().enumerate().find_map(|(y, r)| r.find(l).map(|b| (r[..b].chars().count() as u16, y as u16)));
+            (l.to_string(), at)
+        })
+        .collect()
+}
+
+/// Geometry only changes on resize: the Machine and Runs views keep every landmark (section
+/// labels, the graph's last line, the status fields, table columns, the footer stats) in place
+/// while the data that used to move them changes: how many processes are busy, how many events
+/// there are, the swap / thermal / pressure strings, the self-cost digits and whether runs
+/// report a loss.
+#[test]
+fn layout_holds_while_data_changes() {
+    DEMO.store(true, std::sync::atomic::Ordering::Relaxed);
+    let cases: [(u16, u16, usize, &[&str]); 4] = [
+        (250, 55, 2, &["CPU 10m", "load avg", "TOP", "PRESSURE", "SWAP", "THERMAL", "GPU", "MEMORY", "self "]),
+        (120, 40, 2, &["CPU 10m", "load avg", "TOP", "PRESSURE", "SWAP", "GPU", "MEMORY", "self "]),
+        (250, 55, 3, &["progress", "loss", "eta", "recent", "self "]),
+        (120, 40, 3, &["progress", "loss", "eta", "self "]),
+    ];
+    for (cols, rows, view, labels) in cases {
+        let mut app = App::new(Config::default(), Some(view));
+        app.view = view - 1;
+        app.term = (cols, rows);
+        let mut term = Terminal::new(ratatui::backend::TestBackend::new(cols, rows)).unwrap();
+        let base = when_at(13.0);
+        // settle: a few ticks so the demo's runs, beds and histories exist
+        for k in 0..6 {
+            app.t = k as f64;
+            let when = base + app.t;
+            sim_tick(&mut app, cols, when);
+            app.ease(1.0);
+        }
+        let mut seen: Option<Marks> = None;
+        for v in 0..24usize {
+            app.t = 6.0 + v as f64;
+            let when = base + app.t;
+            sim_tick(&mut app, cols, when);
+            // vary everything that used to feed back into the layout
+            let s = &mut app.m.snap;
+            s.others = (0..(v * 7) % 19).map(|i| crate::collect::OtherApp { name: format!("proc{i}"), cpu: 3.0 + i as f32, mem: 100 << 20, n: 1 }).collect();
+            s.mem.swap_used = [0u64, 300 << 20, 9 << 30, 120 << 30][v % 4];
+            s.mem.pressure = (v % 3) as u8;
+            s.thermal = (v % 5) as u8;
+            s.self_cpu = [0.4f32, 5.1, 12.7, 99.0][v % 4];
+            s.self_mem = [9u64 << 20, 28 << 20, 130 << 20, 2 << 30][(v / 2) % 4];
+            s.gpu = [None, Some(3.0), Some(100.0)][v % 3];
+            for _ in 0..(v % 4) * 3 {
+                app.m.log(crate::model::EvKind::Info, "demo-lab", format!("event {v}"));
+            }
+            if v % 2 == 1 {
+                for pr in app.m.tracker.projects.values_mut() {
+                    for r in pr.runs.iter_mut() {
+                        r.loss_hist.clear();
+                    }
+                }
+            }
+            app.ease(1.0);
+            term.draw(|f| views::draw(f, &mut app)).unwrap();
+            let got = landmarks(term.backend().buffer(), labels);
+            for (l, at) in &got {
+                assert!(at.is_some(), "{cols}x{rows} view {view}: '{l}' not drawn (variation {v})");
+            }
+            match &seen {
+                None => seen = Some(got),
+                Some(first) => assert_eq!(first, &got, "{cols}x{rows} view {view}: landmarks moved at variation {v}"),
+            }
+        }
+    }
+}
+
+/// The header's live light: green while ticks arrive, amber once they are late, hollow grey when
+/// paused; and never a blink (its colour moves only a little from frame to frame at any rate).
+#[test]
+fn the_live_light_says_live_late_or_paused() {
+    DEMO.store(true, std::sync::atomic::Ordering::Relaxed);
+    let mut app = App::new(Config::default(), Some(3));
+    app.view = 2;
+    app.pal.truecolor = true;
+    app.tick_secs = 1.0 / 60.0;
+    app.t = 100.0;
+    app.tick_at = 100.0;
+    let (d, live) = views::live_light(&app);
+    assert_eq!(d, "●");
+    assert!(live[1] > live[0], "green: {live:?}");
+    // 60 Hz ticks for a second at 16 fps: the colour moves at most a little per frame
+    let mut last = live;
+    for k in 1..16 {
+        app.t = 100.0 + k as f64 / 16.0;
+        app.tick_at = app.t;
+        let c = views::live_light(&app).1;
+        assert!((0..3).all(|i| (c[i] - last[i]).abs() < 12.0), "{last:?} → {c:?}");
+        last = c;
+    }
+    // late: 3 s without a tick
+    app.t += 3.5;
+    let (d, late) = views::live_light(&app);
+    assert_eq!(d, "●");
+    assert!(late[0] > late[1] * 0.9 && late[0] > 180.0, "amber: {late:?}");
+    app.paused = true;
+    assert_eq!(views::live_light(&app).0, "○");
+}
