@@ -1,0 +1,7 @@
+target/
+.rootop/
+local/
+.DS_Store
+*.tmp
+.claude/
+docs/research/
