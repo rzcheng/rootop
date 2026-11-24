@@ -350,7 +350,7 @@ The five-triggers-in-3-seconds example (swap-out 0.0 s, milestone 0.5, big file 
 - **Startup:** the sky fades in to the current time of day, then each running sprout pops out of the soil one after another from left to right, then the panels fade in.
 - **Tab switch:** a 6-frame horizontal slide with ease-out, with the tab highlight moving under the new tab label.
 
-## Time, focus and sharing (v2 round 2)
+## Time, focus and sharing
 
 ### Rewind
 - **Journal** (`src/journal.rs`): on the data tick, one keyframe every 10 s of wall time (every 1 s in `--demo`): sky hour, strain level, CPU, memory pressure, and per run its project, progress, status and health, per agent session its state. Six hours in a ring with interned keys and flat pools (about 420 KB with 12 runs). Blooms, wilts, NaNs and stalls are kept with their times.
