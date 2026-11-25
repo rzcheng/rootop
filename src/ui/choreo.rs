@@ -114,6 +114,10 @@ pub struct Play {
     pub args: Vec<f32>,
     /// motion: when it was cut, and its progress then (it eases on to its end from there)
     pub cut: Option<(f64, f32)>,
+    /// the Seedwyrm's look for this flight (it takes turns)
+    pub look: u8,
+    /// when it stops holding the stage (the Seedwyrm's long glide frees it early)
+    pub release: f64,
 }
 
 /// (kind, progress 0..1, payloads) of an event playing this frame
@@ -132,6 +136,8 @@ const GAP: f64 = 0.3;
 pub const CUT: f64 = 0.5;
 const WAIT_MAX: f64 = 4.0;
 const BUDGET: f32 = 300.0;
+/// how long the Seedwyrm holds the stage (s): its exit from the crown
+pub const RELEASE: f64 = 2.5;
 
 #[derive(Default)]
 pub struct Choreo {
@@ -146,6 +152,12 @@ pub struct Choreo {
     /// every play and its fate (tests); trimmed to the last minute when live
     pub log: Vec<Play>,
     keep_log: bool,
+    /// Seedwyrm flights that have left the stage and glide on
+    after: Vec<Play>,
+    /// how long the next Seedwyrm flight takes (the garden sets it from the layout; 6 s if unset)
+    pub wyrm_dur: Option<f64>,
+    /// flights so far: each wears the next look
+    pub wyrm_n: u32,
 }
 
 impl Choreo {
@@ -198,7 +210,18 @@ impl Choreo {
             if let Some(l) = self.last[k.idx()]
                 && tt - l < sp.cooldown
             {
-                self.record(Play { kind: k, start: tt, end: tt, fate: Fate::Absorbed, count: 1, fps: AMBIENT, args: arg.into_iter().collect(), cut: None });
+                self.record(Play {
+                    kind: k,
+                    start: tt,
+                    end: tt,
+                    fate: Fate::Absorbed,
+                    count: 1,
+                    fps: AMBIENT,
+                    args: arg.into_iter().collect(),
+                    cut: None,
+                    look: 0,
+                    release: tt,
+                });
                 continue;
             }
             let q = if sp.stage { &mut self.wait_a } else { &mut self.wait_b };
@@ -212,20 +235,34 @@ impl Choreo {
                 && let Some(st) = self.stage.as_mut()
                 && !st.kind.storm()
             {
-                let u = (((t - st.start) / st.kind.spec().dur) as f32).clamp(0.0, 1.0);
+                let u = (((t - st.start) / (st.end - st.start).max(1e-6)) as f32).clamp(0.0, 1.0);
                 st.cut = Some((t, u));
                 st.end = t + CUT;
                 st.fate = Fate::Cut;
                 self.stage_free_at = st.end;
             }
+            if k.storm() {
+                for p in self.after.iter_mut().filter(|p| p.cut.is_none()) {
+                    p.cut = Some((t, (((t - p.start) / (p.end - p.start).max(1e-6)) as f32).clamp(0.0, 1.0)));
+                    p.end = t + CUT;
+                }
+            }
         }
-        // retire
+        // retire (a Seedwyrm past its release leaves the stage and glides on)
         if let Some(st) = &self.stage
             && t >= st.end - 1e-9
         {
             self.stage_free_at = st.end + GAP;
             self.stage = None;
+        } else if let Some(st) = &self.stage
+            && t >= st.release - 1e-9
+        {
+            self.stage_free_at = t + GAP;
+            if let Some(p) = self.stage.take() {
+                self.after.push(p);
+            }
         }
+        self.after.retain(|p| p.end > t + 1e-9);
         self.running_b.retain(|p| p.end > t + 1e-9);
         // downgrade stale waits
         let mut stale = vec![];
@@ -240,14 +277,34 @@ impl Choreo {
             });
         }
         for w in stale {
-            self.record(Play { kind: w.kind, start: t, end: t, fate: Fate::Downgraded, count: w.count, fps: AMBIENT, args: w.args, cut: None });
+            self.record(Play {
+                kind: w.kind,
+                start: t,
+                end: t,
+                fate: Fate::Downgraded,
+                count: w.count,
+                fps: AMBIENT,
+                args: w.args,
+                cut: None,
+                look: 0,
+                release: t,
+            });
         }
         // start the stage
         if self.stage.is_none() && !self.wait_a.is_empty() && t >= self.stage_free_at - 1e-9 {
             self.wait_a.sort_by(|a, b| a.kind.spec().prio.cmp(&b.kind.spec().prio).then(a.trig.total_cmp(&b.trig)));
             let w = self.wait_a.remove(0);
             let fps = self.fps_for(w.kind, t);
-            let dur = w.kind.spec().dur;
+            let mut dur = w.kind.spec().dur;
+            let (mut look, mut release) = (0, t + dur);
+            if w.kind == Kind::Wyrm {
+                // its glide takes as long as the sky is wide (under a pixel a frame); it holds
+                // the stage only while it slips out of the crown, then glides on alongside
+                dur = self.wyrm_dur.unwrap_or(dur);
+                look = crate::ui::sky::forced_look().unwrap_or((self.wyrm_n % crate::ui::sky::N_LOOKS as u32) as u8);
+                self.wyrm_n = self.wyrm_n.wrapping_add(1);
+                release = t + RELEASE.min(dur);
+            }
             let p = Play {
                 kind: w.kind,
                 start: t,
@@ -257,6 +314,8 @@ impl Choreo {
                 fps,
                 args: w.args,
                 cut: None,
+                look,
+                release,
             };
             if fps == 30 {
                 started.push(dur);
@@ -290,6 +349,8 @@ impl Choreo {
                 fps,
                 args: w.args,
                 cut: None,
+                look: 0,
+                release: t + dur,
             };
             if fps == 30 {
                 started.push(dur);
@@ -329,9 +390,9 @@ impl Choreo {
     pub fn active(&self, t: f64) -> (Vec<Playing<'_>>, f32) {
         let mut out = vec![];
         let mut duck = 0.0f32;
-        for p in self.stage.iter().chain(self.running_b.iter()) {
+        for p in self.stage.iter().chain(self.running_b.iter()).chain(self.after.iter()) {
             if p.start <= t && t < p.end {
-                let dur = p.kind.spec().dur;
+                let dur = if p.kind == Kind::Wyrm { planned(p) } else { p.kind.spec().dur };
                 let mut u = (((t - p.start) / dur) as f32).min(1.0);
                 if let Some((c0, cu)) = p.cut
                     && p.kind != Kind::Wyrm
@@ -341,7 +402,7 @@ impl Choreo {
                     u = cu + (1.0 - cu) * k;
                 }
                 out.push((p.kind, u, p.args.as_slice()));
-                if p.kind.spec().stage {
+                if p.kind.spec().stage && t < p.release {
                     duck = duck.max(smooth_in(t - p.start) * smooth_in(p.end - t));
                 }
             }
@@ -355,6 +416,7 @@ impl Choreo {
         self.stage
             .iter()
             .chain(self.running_b.iter())
+            .chain(self.after.iter())
             .find(|p| p.kind == k && p.start <= t && t < p.end)
             .and_then(|p| p.cut)
             .map(|(c0, _)| 1.0 - smooth_in((t - c0) * 0.25 / CUT))
@@ -364,6 +426,22 @@ impl Choreo {
     /// Is a 30-fps play running (the app keeps burst frames on while it is)?
     pub fn bursting(&self, t: f64) -> bool {
         self.stage.iter().chain(self.running_b.iter()).any(|p| p.fps == 30 && p.start <= t && t < p.end)
+    }
+
+    /// The Seedwyrm in flight at `t`: (progress 0..1, flight length s, look, how visible, the
+    /// bed x of each seed it carries).
+    pub fn flight(&self, t: f64) -> Option<(f32, f32, u8, f32, &[f32])> {
+        let p = self.stage.iter().chain(self.after.iter()).find(|p| p.kind == Kind::Wyrm && p.start <= t && t < p.end)?;
+        let dur = planned(p);
+        Some((((t - p.start) / dur) as f32, dur as f32, p.look, self.vis(Kind::Wyrm, t), p.args.as_slice()))
+    }
+}
+
+/// A Seedwyrm flight's planned length: a cut flight keeps its pace (it flies on while it fades).
+fn planned(p: &Play) -> f64 {
+    match p.cut {
+        Some((c0, cu)) => ((c0 - p.start) / cu.max(1e-3) as f64).max(1e-3),
+        None => p.end - p.start,
     }
 }
 
@@ -431,15 +509,42 @@ mod tests {
 
     #[test]
     fn stale_waits_downgrade_and_alarms_preempt() {
-        // a wyrm on stage for 6 s: a milestone waiting more than 4 s drops to its end state
-        let c = run(&[(0.0, Kind::Wyrm), (0.5, Kind::Milestone)], 8.0);
+        // a storm, a pressure spike and space freed hold the stage for over 4 s: the milestone
+        // waiting behind them drops to its end state
+        let c = run(&[(0.0, Kind::StormDisk), (0.05, Kind::Pressure), (0.1, Kind::Freed), (0.2, Kind::Milestone)], 8.0);
         assert_eq!(find(&c, Kind::Milestone, 0).fate, Fate::Downgraded);
+        // the Seedwyrm holds the stage only while it leaves the crown: a milestone plays after
+        let c = run(&[(0.0, Kind::Wyrm), (0.5, Kind::Milestone)], 8.0);
+        let ms = find(&c, Kind::Milestone, 0);
+        assert_eq!(ms.fate, Fate::Queued);
+        assert!(near(ms.start, RELEASE + GAP), "milestone at {}", ms.start);
         // a storm cuts the running wyrm
         let c = run(&[(0.0, Kind::Wyrm), (1.0, Kind::StormMem)], 5.0);
         let wy = find(&c, Kind::Wyrm, 0);
         assert_eq!(wy.fate, Fate::Cut);
         assert!(near(wy.end, 1.0 + CUT));
         assert!(near(find(&c, Kind::StormMem, 0).start, 1.0 + CUT + GAP));
+    }
+
+    #[test]
+    fn the_seedwyrm_takes_its_looks_in_turn_and_glides_on_past_the_stage() {
+        let mut c = Choreo::recording();
+        c.wyrm_dur = Some(20.0);
+        let mut t: f64 = 0.0;
+        while t < 560.0 {
+            if (t % 100.0).abs() < 1e-6 {
+                c.trigger(Kind::Wyrm, t, Some(10.0));
+            }
+            c.step(t);
+            if (5.0..19.0).contains(&t) {
+                // off the stage, still flying
+                assert!(c.flight(t).is_some() && c.stage.is_none(), "t {t}");
+            }
+            t = ((t + 0.05) * 1e4).round() / 1e4;
+        }
+        let looks: Vec<u8> = c.log.iter().filter(|p| p.kind == Kind::Wyrm).map(|p| p.look).collect();
+        assert_eq!(looks, vec![0, 1, 2, 3, 4, 0]);
+        assert!(c.log.iter().filter(|p| p.kind == Kind::Wyrm).all(|p| near(p.end - p.start, 20.0)));
     }
 
     #[test]

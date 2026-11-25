@@ -15,6 +15,7 @@ pub mod kitty;
 pub mod lantern;
 pub mod motion; // actor lifecycle + glides (docs/motion.md)
 // v2 postcard
+pub mod land;
 pub mod postcard;
 pub mod rewind; // v2 rewind
 pub mod sky;
@@ -24,6 +25,7 @@ pub mod trails; // v2 trails
 pub mod tree;
 mod views;
 pub mod vitals;
+mod wyrm_art; // the Seedwyrm's five looks
 
 use crate::config::Config;
 use crate::model::Model;
@@ -152,6 +154,8 @@ pub struct App {
     /// terminal size at the last draw (cols, rows)
     pub term: (u16, u16),
     pub garden_rows: i32,
+    /// the calendar season (from the local date, on the data tick): it tints only the land
+    pub season: garden::Season,
     pub demo: std::collections::HashMap<String, (St, f64)>,
     demo_k: usize,
     force_level: Option<i32>,
@@ -180,6 +184,8 @@ pub struct App {
     cost: (f64, u32, f64, u32, f64),
     /// the CPU reading at each drawn frame, the last few seconds (the CPU graph's live strip)
     pub live_cpu: VecDeque<(f64, f32)>,
+    /// displayed numbers gliding between data ticks (bars, percentages; see `motion::Values`)
+    pub vals: std::cell::RefCell<motion::Values>,
 }
 
 /// CPU seconds this thread has used.
@@ -282,6 +288,7 @@ impl App {
             term: (120, 30),
             script: if DEMO.load(std::sync::atomic::Ordering::Relaxed) { Some(crate::demo::Demo::new(0.0)) } else { None },
             garden_rows: 0,
+            season: garden::Season::now(),
             demo: Default::default(),
             demo_k: 0,
             force_level: std::env::var("ROOTOP_FORCE_LEVEL").ok().and_then(|v| v.parse().ok()),
@@ -301,6 +308,7 @@ impl App {
             tokv: Default::default(),
             cost: (0.0, 0, 0.0, 0, 0.0),
             live_cpu: VecDeque::with_capacity(160),
+            vals: Default::default(),
         }
     }
 
@@ -314,6 +322,11 @@ impl App {
         r * 2 > c || (c < 100 && r >= 40)
     }
     /// Scene pixels per cell column / row in the current mode.
+    /// The garden's ground line in a `w`×`h` px scene (the land shares the height out).
+    pub fn ground_y(&self, w: i32, h: i32) -> i32 {
+        let (pxc, pyr) = self.px_per_cell();
+        land::layout(w, h, land::is_portrait(w, h, pxc, pyr), self.caps.density()).gy
+    }
     pub fn px_per_cell(&self) -> (i32, i32) {
         if self.graphics() { (2, 4) } else { (1, 2) }
     }
@@ -349,6 +362,9 @@ impl App {
     /// Per-frame easing (all exponential in real time).
     fn ease(&mut self, dt: f32) {
         self.garden.calm = self.calm;
+        self.garden.fps = self.m.cfg.fps as f32;
+        // 256 colours in half blocks: the land draws flat colours (graphics are always 24-bit)
+        self.garden.flat = !self.pal.truecolor && !self.graphics();
         if self.garden.burst_req > self.burst_until && !self.calm {
             self.burst_until = self.garden.burst_req.min(self.t + 4.5);
         }
@@ -516,7 +532,7 @@ impl App {
             let mut ranked: Vec<&(String, St, f32, bool, String)> = p.runs.iter().collect();
             ranked.sort_by_key(|r| (prio(r.1), order.iter().position(|k| *k == &r.0)));
             let scene_h = self.garden_rows.max(1) * self.px_per_cell().1;
-            let terrace_ok = n > 0 && scene_h - 8 >= 34;
+            let terrace_ok = n > 0 && self.ground_y(w, scene_h) >= 34;
             let back_n = if terrace_ok { (ranked.len().saturating_sub(n)).min(n.saturating_sub(1).max(1)) } else { 0 };
             let mut front: Vec<&(String, St, f32, bool, String)> = ranked.iter().take(n).cloned().collect();
             let mut back: Vec<&(String, St, f32, bool, String)> = ranked.iter().skip(n).take(back_n).cloned().collect();
@@ -956,6 +972,7 @@ impl App {
     /// Data tick: what the Guardian Tree shows, and its events (from model diffs).
     fn tree_tick(&mut self) {
         let now = self.m.snap.when;
+        self.season = garden::Season::at(now);
         let cats = self.disk.categories(self.fs);
         let recent: Vec<(String, u64, f64)> =
             self.disk.sh.lock().map(|g| g.recent.iter().map(|r| (r.path.clone(), r.size, r.mtime)).collect()).unwrap_or_default();
@@ -1415,7 +1432,7 @@ fn main_loop<W: Write>(term: &mut Terminal<CrosstermBackend<CountingWriter<W>>>,
         let bursting = app.bursts.len() < 300 && !app.calm && app.t < app.burst_until && app.focused && (app.garden.busy(app.t) || app.t - app.view_t0 < 0.25);
         let ambient = if app.focused { app.m.cfg.fps } else { app.m.cfg.fps_unfocused };
         let interval = if bursting {
-            Some(Duration::from_millis(33))
+            Some(Duration::from_secs_f64((1.0 / ambient.max(1.0)).min(1.0 / 30.0)))
         } else if animating || panel_anim {
             Some(Duration::from_secs_f64(1.0 / ambient.max(1.0)))
         } else {
@@ -1433,6 +1450,8 @@ fn main_loop<W: Write>(term: &mut Terminal<CrosstermBackend<CountingWriter<W>>>,
             let c0 = thread_cpu();
             let dt = now.duration_since(last_ease).as_secs_f32().min(0.5);
             last_ease = now;
+            // displayed numbers glide only while frames run between ticks; otherwise they snap
+            app.vals.get_mut().frame(dt, app.t, app.calm || interval.is_none());
             if app.calm {
                 // calm: values snap to their targets on each refresh
                 app.ease(5.0);

@@ -32,8 +32,8 @@ Each actor enters and leaves somewhere sensible:
 | working bees (trails) | from the bed post (as before) | **fly home** to the bed post, land, fold away | slot shifts, bed moves and resizes glide |
 | tree rim bees (per slot) | fade in (0.8 s) | rise and fade | duck (home and back), rate or bed changes glide |
 | sprouts | pop in out of the soil (no plant animation: over budget, calm, a job sprout); the plant animation rises the same way, over 1 s | **sink into the soil**, whole sprite (1.2 s) | a short re-layout glides; a long one (> 16 px) **burrows**: sinks here, rises there (0.9 + 0.9 s) |
-| Seedwyrm | from behind the crown (as before) | over the left edge; **cut by a storm, it fades into the sky** while flying on | |
-| its seeds | | the landed glow fades before the act ends | |
+| Seedwyrm | glides down out of the crown, fading in as its head clears the leaves (the crown counts as solid down to its underside, and parts still behind the tree are faint, so nothing flickers through the gaps) | over the left edge; **cut by a storm, it fades into the sky** while flying on | its path is recomputed from the layout each frame: a resize maps it like every actor, without restarting |
+| its seeds | the carried seed is drawn the way it falls, so letting go changes only its motion | drifts down at under a pixel a frame, lands on the bed, fades into the soil | |
 | tree acts | | every bead, band and flyer fades out before its window ends; a cut act eases to its end state over 0.5 s | |
 | sun ↔ moon, stars, fireflies, clouds | crossfade over the sky's 20 minutes | | |
 | thermometer effects, sun face | crossfade across the strain thresholds | | |
@@ -204,14 +204,41 @@ The scenario tests assert **zero** pops, frame by frame, across each of these:
 - Rewind enter and exit. Here the check is "no more hard-changed pixels than the live garden's
   own motion" rather than clusters, because a crossfade over a sprout's glance blends two poses.
 
+## The Seedwyrm
+
+Its flight is paced by the width and the app's frame rate: 0.85 px a frame at full speed
+(`sky::Flight`), eased out of the crown over 0.9 s. So it takes about 8 s at 80 columns and
+15–25 s on wide graphics-mode windows. It holds the stage only for its first 2.5 s, its exit from
+the crown (`choreo::RELEASE`), then glides on beside other acts, so they neither wait nor
+downgrade behind it. Wings are drawn at a continuous angle; ribbons, strings and plumes keep each
+column's thickness and only shift whole pixels; blinks, glances and squints change at most a
+3-px eye; its seed falls at a terminal speed under a pixel a frame.
+
+`every_seedwyrm_look_flies_a_whole_flight_without_a_pop` (`src/ui/motion_tests.rs`) flies every
+look frame by frame at 16 fps: by day, at night, at night in the hellscape, at dusk on a wide
+canvas, in a short garden by day and in the hellscape, and in a narrow portrait garden. It runs
+a twin garden with the same flight undrawn, and counts a pop only on pixels the wyrm drew,
+where the garden itself held still: background it covers or uncovers, a bee crossing it, the
+sprouts' flame hats are not its pops. Three things are occlusion and excused: slipping behind
+the thermometer's glass, behind the sun's disc in a short garden (no sky under it there), and
+out past the left edge. Zero pops in all 35 flights. `the_seedwyrm_keeps_flying_through_a_resize`
+widens the window mid-flight.
+
+Demo recording, 120×40 half-block, truecolor, 16 fps, 24 s around the flight (popscan as above):
+66 flags in this build and 66 in the base, all of the garden's own motion (sprout faces, the
+strain change) except, from the wyrm, 3 two-pixel face changes under the HUD pill's shading
+plus 8 where it slips behind the thermometer and off the left edge. The base wyrm's 5 s flight
+had about 14.
+
+The postcard's 12-fps GIF loop keeps a 6-s crossing (`Garden::wyrm_secs`) so its loop closes
+once the wyrm is gone.
+
 ## Not changed (known)
 
 - Sprout faces, arms, blush and sway switch at strain levels under the existing 0.22 s blink.
   The vitals faces switch halfway through their 1.5 s colour fade. Both are pose changes, kept.
 - Sky-clock marks still jump at the dusk and dawn formula switch, twice a day. Mountains change
   tint at phase boundaries (rebuilt every 10 min).
-- The Seedwyrm crosses the garden in 6 s whatever the width. On wide windows that is more than
-  a pixel a frame (about 2.4 px at 120 columns), mid-flight. Its entrance and exit are clean.
 - The closeup's HUD pill text and the label row switch at once.
 - A sprout's flames at "on fire" switch on and off at heat 2.5 (with its face).
 - The garden's height can change between views (Machine vs Runs), which re-lays out everything.

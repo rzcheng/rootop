@@ -31,7 +31,7 @@ fn main() {
     }
     if args.iter().any(|a| a == "-h" || a == "--help") {
         println!(
-            "rootop — a garden-themed monitor for your project jobs\n\nusage: rootop [--once] [--demo] [--calm] [--256] [--truecolor] [--view N] [--hz N] [--fps N]\n       rootop --postcard [out.gif] [--demo] [--size 120x34] [--names]   (an animated GIF of the garden)\n\n  --hz N    data updates per second: 1 = a reading every second (default), 60 = every 17 ms (0.1–60)\n  --fps N   animation frames per second (4–30, default 16)\n            both override the config; env: ROOTOP_HZ, ROOTOP_FPS\n\nkeys: tab/1-6 views · ! go to what needs you · l look closer · [ ] rewind · R replay · q quit · p pause · +/- refresh (10s … 1s … 60hz) · z calm · g garden size · a all projects · n notify · $ cost estimates"
+            "rootop — a garden-themed monitor for your project jobs\n\nusage: rootop [--once] [--demo] [--calm] [--256] [--truecolor] [--view N] [--hz N] [--fps N]\n       rootop --postcard [out.gif] [--demo] [--size 120x34] [--names]   (an animated GIF of the garden)\n\n  --hz N    data updates per second: 1 = a reading every second (default), 60 = every 17 ms (0.1–60)\n  --fps N   animation frames per second (4–60, default 16)\n            both override the config; env: ROOTOP_HZ, ROOTOP_FPS\n\nkeys: tab/1-6 views · ! go to what needs you · l look closer · [ ] rewind · R replay · q quit · p pause · +/- refresh (10s … 1s … 60hz) · z calm · g garden size · a all projects · n notify · $ cost estimates"
         );
         return;
     }
@@ -40,7 +40,7 @@ fn main() {
     }
     // ROOTOP_FPS=24 / ROOTOP_FPS_UNFOCUSED=6: try another animation rate without editing the config
     if let Some(f) = std::env::var("ROOTOP_FPS").ok().and_then(|v| v.parse::<f64>().ok()).filter(|f| f.is_finite()) {
-        cfg.fps = f.clamp(4.0, 30.0);
+        cfg.fps = f.clamp(4.0, 60.0);
         cfg.fps_unfocused = cfg.fps_unfocused.min(cfg.fps);
     }
     if let Some(f) = std::env::var("ROOTOP_FPS_UNFOCUSED").ok().and_then(|v| v.parse::<f64>().ok()).filter(|f| f.is_finite()) {
@@ -74,7 +74,7 @@ fn main() {
     {
         cfg.tick_secs = config::tick_of_hz(hz);
     }
-    if let Some(f) = rate("--fps", flag("--fps"), 4.0, 30.0) {
+    if let Some(f) = rate("--fps", flag("--fps"), 4.0, 60.0) {
         cfg.fps = f;
         cfg.fps_unfocused = cfg.fps_unfocused.min(cfg.fps);
     }

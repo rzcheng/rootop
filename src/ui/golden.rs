@@ -160,6 +160,11 @@ fn golden_frames() {
             }
         }
     }
+    // the land filled at every size (A2): a big kitty landscape and a big portrait
+    run_case(240, 60, true, 3, 13.0, &mut out, png_dir.as_deref().map(|d| (d, frames.as_slice())));
+    for graphics in [false, true] {
+        run_case(100, 70, graphics, 3, 13.0, &mut out, png_dir.as_deref().map(|d| (d, frames.as_slice())));
+    }
     // the garden over the other two garden views
     for view in [1, 2] {
         for graphics in [false, true] {
@@ -646,4 +651,91 @@ fn the_live_light_says_live_late_or_paused() {
     assert!(late[0] > late[1] * 0.9 && late[0] > 180.0, "amber: {late:?}");
     app.paused = true;
     assert_eq!(views::live_light(&app).0, "○");
+}
+
+// ---------------------------------------------------------------- Seedwyrm contact frames
+
+/// Dev tool (ignored): drives `--demo` like the golden harness, sends a Seedwyrm to a visible
+/// sprout's bed at 14 s, and writes a PNG of the whole terminal at four moments of its flight:
+/// `in` (leaving the crown), `mid` (halfway to the bed), `drop` (the seed falling), `out`. Each
+/// PNG gets a `.at` sidecar: the garden's cell box, px per cell, and the wyrm's middle less 12 px.
+///   WYRM_SHEET=DIR WYRM_LOOKS=mochi,kite WYRM_CASES="120x40:k:13:0,80x24:b:23:3" \
+///     cargo test --release wyrm_sheet -- --ignored
+/// A case is COLSxROWS:(k kitty | b half-block | c 256 colours):HOUR:STRAIN LEVEL.
+#[test]
+#[ignore]
+fn wyrm_sheet() {
+    let dir = std::env::var("WYRM_SHEET").unwrap_or_else(|_| std::env::temp_dir().join("wyrm").display().to_string());
+    std::fs::create_dir_all(&dir).unwrap();
+    let cases = std::env::var("WYRM_CASES").unwrap_or("120x40:k:13:0".into());
+    let looks = std::env::var("WYRM_LOOKS").unwrap_or("mochi".into());
+    for look in looks.split(',') {
+        let li = super::wyrm_art::LOOKS.iter().position(|a| a.name == look).map(|i| i as i32).unwrap_or(-1);
+        super::sky::LOOK.store(li, std::sync::atomic::Ordering::Relaxed);
+        for case in cases.split(',') {
+            wyrm_case(&dir, look, case);
+        }
+    }
+    super::sky::LOOK.store(-2, std::sync::atomic::Ordering::Relaxed);
+}
+
+fn wyrm_case(dir: &str, look: &str, case: &str) {
+    let p: Vec<&str> = case.split(':').collect();
+    let (cols, rows) = p[0].split_once('x').map(|(a, b)| (a.parse::<u16>().unwrap(), b.parse::<u16>().unwrap())).unwrap();
+    let (mode, hour, level): (&str, f64, i32) = (p[1], p[2].parse().unwrap(), p[3].parse().unwrap());
+    // SAFETY: a dev tool run on its own (`--ignored`): nothing else reads the environment meanwhile
+    unsafe { std::env::set_var("ROOTOP_DEMO_LEVEL", level.to_string()) };
+    DEMO.store(true, std::sync::atomic::Ordering::Relaxed);
+    let cfg = Config { graphics: "auto".into(), color: if mode == "c" { "256".into() } else { "truecolor".into() }, ..Default::default() };
+    let mut app = App::new(cfg, Some(3));
+    app.view = 2;
+    let graphics = mode == "k";
+    if graphics {
+        app.caps = kitty::Caps { graphics: true, cell_w: 8, cell_h: 17 };
+    }
+    app.term = (cols, rows);
+    let mut term = Terminal::new(ratatui::backend::TestBackend::new(cols, rows)).unwrap();
+    let base = when_at(hour);
+    let fps = 60.0;
+    let mut next_tick = 0.0;
+    let mut shot: Vec<&str> = vec![];
+    for k in 0..(100.0 * fps) as usize {
+        app.t = k as f64 / fps;
+        if app.t >= next_tick - 1e-9 {
+            let when = base + app.t;
+            sim_tick(&mut app, cols, when);
+            next_tick += if app.m.ticks == 1 { 0.7 } else { app.tick_secs };
+        }
+        app.ease((1.0 / fps) as f32);
+        app.garden_rect = None;
+        term.draw(|f| views::draw(f, &mut app)).unwrap();
+        if k == (14.0 * fps) as usize {
+            // (the demo's finishing run may not be on screen in a small window)
+            let x = app.beds.iter().flat_map(|b| b.sprouts.iter()).nth(1).map(|s| s.x as f32 + 5.0);
+            app.garden.ev_tree(choreo::Kind::Wyrm, app.t, x);
+        }
+        let Some((u, dur, _, _, args)) = app.garden.choreo.flight(app.t) else {
+            if !shot.is_empty() {
+                break;
+            }
+            continue;
+        };
+        let bx = args.first().copied().unwrap_or(0.0);
+        let (hx, hy) = super::sky::AT.with(|a| a.get());
+        let fall = super::sky::FALL.with(|a| a.get());
+        let xm = (app.garden.tree.crown_x0() + bx) * 0.5;
+        for (name, hit) in [("in", u * dur >= 1.4), ("mid", hx + 12.0 <= xm), ("drop", fall >= 0.45), ("out", hx + 12.0 <= 22.0)] {
+            if hit && !shot.contains(&name) {
+                shot.push(name);
+                let imgs: Vec<(&Canvas, Rect)> = app.garden_rect.filter(|_| graphics).map(|r| (&app.cv, r)).into_iter().collect();
+                let path = format!("{dir}/{look}_{cols}x{rows}_{mode}_h{hour:.0}_l{level}_{name}.png");
+                crate::render::buffer_png_with(&path, term.backend().buffer(), &imgs).unwrap();
+                let r = app.garden_rect.unwrap_or(Rect::new(0, 1, app.cv.w as u16, (app.cv.h / 2) as u16));
+                std::fs::write(format!("{path}.at"), format!("{} {} {} {} {} {} {hx} {hy}\n", r.x, r.y, r.width, r.height, app.cv.pxc, app.cv.pyr)).unwrap();
+            }
+        }
+    }
+    // SAFETY: as above
+    unsafe { std::env::remove_var("ROOTOP_DEMO_LEVEL") };
+    eprintln!("{look} {case}: {} frames", shot.len());
 }

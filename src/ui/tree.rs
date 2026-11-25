@@ -77,23 +77,24 @@ const SAP: [Rgb; 3] = [hex(0x9ccbb8), hex(0xd6a865), hex(0xd07a5e)];
 const SAP_HELL: [Rgb; 3] = [hex(0x8a3a24), hex(0xd2692e), hex(0xf0c27a)];
 const NECTAR: Rgb = hex(0xeadbb0);
 pub const BLOSSOM: Rgb = hex(0xf3ecd9);
-const LUSH: [Rgb; 4] = [hex(0x1c331c), hex(0x2a5026), hex(0x447334), hex(0x6c9850)];
-const HEAVY: [Rgb; 4] = [hex(0x152815), hex(0x203e1e), hex(0x32562a), hex(0x4f763e)];
-const BACK: [Rgb; 4] = [hex(0x142320), hex(0x1d3430), hex(0x2b4a40), hex(0x3f6452)];
-const AUTUMN0: [Rgb; 4] = [hex(0x4a2814), hex(0x86461c), hex(0xbb7228), hex(0xdca24c)];
-const DRY: [Rgb; 4] = [hex(0x2a2414), hex(0x423a1c), hex(0x5e5226), hex(0x7c6e36)];
-const EMBER: [Rgb; 4] = [hex(0x3a0c0a), hex(0x86200f), hex(0xd04a1c), hex(0xf39a32)];
-const CHAR: [Rgb; 4] = [hex(0x120d0c), hex(0x1e1716), hex(0x2c2220), hex(0x3e302b)];
-const ASH: [Rgb; 4] = [hex(0x0e0a0a), hex(0x181212), hex(0x221a18), hex(0x2e2422)];
+/// Leaf-ball ramps, crease → highlight (each ball is shaded like a small sphere, lit top left).
+const LUSH: [Rgb; 5] = [hex(0x1d3a22), hex(0x2c5a2e), hex(0x47803a), hex(0x74a64c), hex(0xa9cf6c)];
+/// the back layer: cooler and darker, so the front balls stand out from it
+const BACK: [Rgb; 5] = [hex(0x15292a), hex(0x1e3a36), hex(0x2c5246), hex(0x426c56), hex(0x5d8a66)];
+const AUTUMN0: [Rgb; 5] = [hex(0x4a2814), hex(0x86461c), hex(0xbb7228), hex(0xdca24c), hex(0xf0c878)];
+const DRY: [Rgb; 5] = [hex(0x2a2414), hex(0x423a1c), hex(0x5e5226), hex(0x7c6e36), hex(0x968a50)];
+const EMBER: [Rgb; 5] = [hex(0x3a0c0a), hex(0x86200f), hex(0xb23a16), hex(0xd04a1c), hex(0xf39a32)];
+const CHAR: [Rgb; 5] = [hex(0x120d0c), hex(0x1e1716), hex(0x2c2220), hex(0x3e302b), hex(0x4c3b34)];
 const BARK: [Rgb; 5] = [hex(0x231812), hex(0x3e2c22), hex(0x5a463a), hex(0x7c6a5a), hex(0x968470)];
 const BARK_CHAR: [Rgb; 5] = [hex(0x0c0909), hex(0x171111), hex(0x221a18), hex(0x302422), hex(0x3c2e2a)];
 const MOSS: Rgb = hex(0x7f8c6c);
 const LICHEN: Rgb = hex(0xa8d8c4);
-/// Disk categories in fill order (system first, the reclaimable caches last, next to free space).
-pub const CATS: [Rgb; 6] = [hex(0x5F5E5A), hex(0x5DCAA5), hex(0x8a8a80), hex(0xED93B1), hex(0x7F77DD), hex(0xEF9F27)];
+/// Disk categories in fill order (system first, the reclaimable caches last, next to free space):
+/// the legend's hues, a touch riper, as the fruit's colours.
+pub const CATS: [Rgb; 6] = [hex(0x8C8A9E), hex(0x5DCAA5), hex(0xB8B4A0), hex(0xED93B1), hex(0x8F87E8), hex(0xEF9F27)];
 
-fn autumn() -> [Rgb; 4] {
-    AUTUMN0.map(|c| sat(c, 0.8))
+fn autumn() -> [Rgb; 5] {
+    AUTUMN0.map(|c| sat(c, 0.85))
 }
 pub fn honey() -> Rgb {
     mix(hex(0xE8B04B), hex(0xf3ecd9), 0.22)
@@ -211,55 +212,12 @@ const LIMBS: [Limb; 4] = [
     (&[(150.5, 16.0), (149.0, 11.0), (148.0, 6.0)], 2.8, 1.2),
     (&[(152.0, 17.0), (157.0, 12.0), (161.0, 7.0)], 1.8, 1.0),
 ];
-/// (cx, cy, rx, ry, layer, role, pad): layer 0 = back (cool, dark), 1 = mid, 2 = front;
-/// role 1 = the tip pad's drooping clump; pad 0 = head, 1 = reaching, 2 = tip, 3 = low
-type Clump = (f32, f32, f32, f32, u8, u8, u8);
-const CLUMPS: [Clump; 30] = [
-    // the crown head (top pad): a full dome over the trunk
-    (150.0, 4.0, 10.5, 5.0, 0, 0, 0),
-    (163.0, 4.5, 8.5, 5.0, 0, 0, 0),
-    (170.0, 8.0, 5.0, 5.5, 0, 0, 0),
-    (140.0, 6.0, 5.5, 3.6, 0, 0, 0),
-    (148.0, 6.2, 10.0, 4.8, 1, 0, 0),
-    (161.0, 7.0, 9.0, 5.4, 1, 0, 0),
-    (156.5, 2.2, 7.5, 2.8, 1, 0, 0),
-    (165.5, 12.0, 6.0, 3.2, 1, 0, 0),
-    (154.0, 9.5, 8.5, 3.6, 2, 0, 0),
-    (143.0, 8.8, 5.5, 3.0, 2, 0, 0),
-    (151.0, 2.6, 6.0, 2.6, 2, 0, 0),
-    (162.0, 4.0, 4.5, 2.4, 2, 0, 0),
-    // the reaching pad over the next bed, on the long limb, with a belly of leaves under it
-    (127.0, 8.2, 9.0, 4.0, 0, 0, 1),
-    (130.0, 10.6, 9.5, 4.4, 1, 0, 1),
-    (125.0, 6.2, 6.0, 2.8, 1, 0, 1),
-    (129.0, 15.0, 7.0, 2.4, 1, 0, 1),
-    (123.0, 12.4, 6.5, 3.0, 2, 0, 1),
-    (136.0, 12.6, 5.5, 3.0, 2, 0, 1),
-    (133.0, 7.6, 5.0, 2.8, 2, 0, 1),
-    // the tip pad
-    (113.5, 12.4, 5.5, 3.2, 1, 1, 2),
-    (117.0, 14.2, 4.5, 2.2, 2, 0, 2),
-    (110.5, 11.0, 3.5, 2.8, 0, 0, 2),
-    (115.0, 10.2, 3.0, 2.0, 2, 0, 2),
-    (118.5, 9.6, 3.5, 2.2, 0, 0, 2),
-    // the low pad on the right limb
-    (167.0, 14.5, 6.0, 4.2, 0, 0, 3),
-    (163.0, 16.5, 7.0, 3.8, 1, 0, 3),
-    (158.0, 19.5, 6.0, 3.0, 2, 0, 3),
-    (169.0, 19.5, 4.0, 3.2, 2, 0, 3),
-    (172.0, 15.5, 3.0, 3.0, 1, 0, 3),
-    (160.0, 21.6, 4.0, 1.8, 1, 0, 3),
-];
-const ROOTS: [(&[(f32, f32)], u8); 8] = [
-    (&[(-4.0, 0.0), (-9.0, 2.0), (-16.0, 4.0), (-24.0, 5.0), (-32.0, 4.0), (-41.0, 5.0), (-50.0, 6.0), (-58.0, 5.0)], 2),
-    (&[(-2.0, 0.0), (-4.0, 3.0), (-8.0, 6.0), (-14.0, 7.0), (-21.0, 7.0), (-27.0, 6.0)], 2),
-    (&[(4.0, 0.0), (8.0, 2.0), (11.0, 4.0), (14.0, 6.0)], 2),
-    (&[(1.0, 0.0), (1.0, 4.0), (2.0, 7.0), (2.0, 9.0)], 2),
-    (&[(-24.0, 5.0), (-28.0, 2.0), (-34.0, 1.0), (-39.0, 2.0)], 1),
-    (&[(-41.0, 5.0), (-45.0, 7.0), (-51.0, 8.0)], 1),
-    (&[(-32.0, 4.0), (-35.0, 6.0), (-37.0, 8.0)], 1),
-    (&[(11.0, 4.0), (13.0, 7.0), (12.0, 9.0)], 1),
-];
+/// The crown's pads (cx, cy, rx, ry), in authored px: the outline each part of the crown fills.
+/// 0 = the head over the trunk, 1 = the reaching pad on the long limb over the next bed,
+/// 2 = its tip, 3 = the low pad on the right limb. The leaf balls' centres fill each outline
+/// shrunk by a ball's radius, so the silhouette holds at every size (bigger trees get more
+/// balls, not a thinner crown).
+const PADS: [(f32, f32, f32, f32); 4] = [(155.5, 10.0, 19.5, 11.0), (130.0, 12.0, 17.0, 9.0), (115.0, 12.5, 10.0, 7.0), (163.0, 17.0, 13.0, 9.5)];
 
 fn line_px(pts: &[(f32, f32)]) -> Vec<(f32, f32)> {
     let mut out = vec![];
@@ -289,39 +247,26 @@ type LimbGeo = (Vec<(f32, f32)>, Vec<LimbPx>);
 
 #[derive(Clone, Copy)]
 struct CrownPx {
+    /// 0 = the back layer (cool, dark), 1 = a front leaf ball
     layer: u8,
-    nx: f32,
+    /// the ball it belongs to (front balls index `Geo::balls`)
+    ball: u16,
+    /// how far down its ball it sits (-1 top .. 1 bottom)
     ny: f32,
-    edge: f32,
-    /// the light on this pixel's leaf tuft (-1 shaded .. 1 lit), and whether it sits in the
-    /// dark crease under a tuft
-    tl: f32,
-    crease: bool,
+    /// its tone on the 5-tone ramp: 0 the dark crease .. 4 the highlight
+    tone: u8,
 }
 
-/// The leaf tuft a crown pixel belongs to: a jittered grid of tuft centres (cell `c` px),
-/// nearest and second-nearest distance. Returns (tuft light, crease).
-fn tuft(x: f32, y: f32, c: f32) -> (f32, bool) {
-    let cy = c * 0.8;
-    let (ci, cj) = ((x / c).floor(), (y / cy).floor());
-    let (mut f1, mut f2, mut d) = (f32::MAX, f32::MAX, (0.0, 0.0));
-    for dj in -1..=1 {
-        for di in -1..=1 {
-            let (gi, gj) = (ci + di as f32, cj + dj as f32);
-            let sx = (gi + 0.15 + 0.7 * hs(gi * 1.7 + 0.3, gj * 3.1)) * c;
-            let sy = (gj + 0.15 + 0.7 * hs(gi * 2.9 + 5.0, gj * 1.3)) * cy;
-            let (dx, dy) = (x - sx, (y - sy) * 1.2);
-            let dd = dx.hypot(dy);
-            if dd < f1 {
-                (f2, f1, d) = (f1, dd, (dx, dy));
-            } else if dd < f2 {
-                f2 = dd;
-            }
-        }
-    }
-    let tl = (-(d.0 * 0.55 + d.1 * 0.95) / (c * 0.6)).clamp(-1.0, 1.0);
-    (tl, d.1 > 0.0 && f2 - f1 < 1.1)
+/// One front leaf ball: its centre and radius, its visible pixels (for the wind wave), how
+/// many it shows (it ripens by area), and the spots where its arc of fruit hangs.
+struct Ball {
+    x: f32,
+    y: f32,
+    r: f32,
+    px: Vec<P>,
+    fruit: Vec<P>,
 }
+
 struct NetPx {
     p: P,
     d: f32,
@@ -355,25 +300,21 @@ impl Grid {
     }
 }
 
-struct Slot {
-    x: i32,
-    y: i32,
-    cells: Vec<P>,
-    r: f32,
-}
-
 pub struct Geo {
-    /// (gy, h, ax, low, the fitted scales in thousandths or 0)
-    key: (i32, i32, i32, bool, [i32; 3]),
+    /// (gy, h, ax, low, the fitted scales in thousandths or 0, the flat ground's end, density)
+    key: (i32, i32, i32, bool, [i32; 3], i32, i32),
+    gy: i32,
     pub small: bool,
     /// a short garden: no room above the sprouts, so the crown keeps only its head and low pads
     pub short: bool,
     kx: f32,
+    /// the crown's art pixel (the scene density): the leaf texture and the fruit are drawn in
+    /// blocks this size
+    bk: i32,
     ky: f32,
     oy: f32,
     pts: Vec<(f32, f32, f32)>,
     crown: HashMap<P, CrownPx>,
-    rank: HashMap<P, f32>,
     rim: Vec<P>,
     big_spots: Vec<P>,
     trunk: Vec<(P, f32, f32, i32)>,
@@ -381,9 +322,13 @@ pub struct Geo {
     limbs: Vec<LimbGeo>,
     net: Vec<NetPx>,
     net_grid: Grid,
-    /// the crown for painting: each pixel with its fill rank (front pads), and a membership grid
-    cpx: Vec<(P, CrownPx, f32)>,
+    /// the crown for painting, and a membership grid
+    cpx: Vec<(P, CrownPx)>,
     cgrid: Grid,
+    /// the front leaf balls, lowest first (the order they ripen in), and which ball draws each
+    /// crown pixel (`owner`: ball index + 1 over the crown's box, 0 for none or the back layer)
+    balls: Vec<Ball>,
+    owner: Vec<u16>,
     chains: Vec<Vec<(i32, i32, f32)>>,
     maxd: f32,
     xyl: Vec<P>,
@@ -395,10 +340,23 @@ pub struct Geo {
     pub x1: f32,
     /// lowest crown pixel per column (for keeping weeds under the leaves)
     pub bottom: HashMap<i32, i32>,
-    slots: Vec<Slot>,
+    /// the knoll the trunk stands on: its height and its left and right spread
+    knoll: (f32, f32, f32),
 }
 
 impl Geo {
+    /// The ground's surface at x: flat, rising into the knoll under the trunk.
+    pub fn surf(&self, x: f32) -> f32 {
+        let (a, sl, sr) = self.knoll;
+        let s = if x < self.tx { sl } else { sr };
+        self.gy as f32 - a * (-((x - self.tx) / s).powi(2)).exp()
+    }
+    /// Which front ball draws (x, y): its index + 1, or 0.
+    fn owner_at(&self, x: i32, y: i32) -> u16 {
+        let g = &self.cgrid;
+        let (dx, dy) = (x - g.x0, y - g.y0);
+        if dx >= 0 && dy >= 0 && dx < g.w && dy < g.h { self.owner[(dy * g.w + dx) as usize] } else { 0 }
+    }
     fn at(&self, y: f32) -> (f32, f32) {
         let p = &self.pts;
         for w in p.windows(2) {
@@ -415,7 +373,8 @@ impl Geo {
     /// `ax` is the scene x that the authored x = 172 maps to (the tree's right edge). `fit`:
     /// one uniform scale for the whole tree (the Disk view's panel, see `Tree::fit`) instead
     /// of the garden's sizing: (width, crown height, trunk height) scales.
-    fn build(gy: i32, h: i32, ax: i32, low: bool, fit: Option<Fit>) -> Geo {
+    fn build(gy: i32, h: i32, ax: i32, low: bool, fit: Option<Fit>, clear: Option<i32>, k: i32) -> Geo {
+        let kd = k.max(1) as f32;
         let s = match fit {
             Some((sc, _, _)) => ((sc * 44.0 - 15.0) / 26.0).clamp(0.0, 1.0),
             None => ((gy as f32 - 18.0) / 26.0).clamp(0.0, 1.0),
@@ -446,18 +405,38 @@ impl Geo {
         let short = fit.is_none() && gy < 34;
         let fx = |x: f32| ax as f32 - (172.0 - x) * kx;
         let fy = |y: f32| if y <= 20.0 { oy + y * ky } else { oy + 20.0 * ky + (y - 20.0) * kt };
+        // ---- the knoll: the trunk stands on the meadow's highest point. Its left flank ends
+        // before `clear` (the beds stay flat); a cramped flank makes it lower, never steeper.
+        let tx = fx(TRUNK_PTS[0].0);
+        let cw = (fx(172.0) - fx(108.0)).max(8.0);
+        let mut ka = (2.0 * kd).max((gy - 3) as f32 * 0.05);
+        let sr = cw * 0.42;
+        let mut sl = sr;
+        if let Some(cx) = clear {
+            let room = (tx - cx as f32).max(1.0);
+            loop {
+                sl = sr.min(room / (2.0 * ka).max(1.01).ln().sqrt());
+                if sl >= 1.6 * ka || ka <= 1.0 {
+                    break;
+                }
+                ka -= 0.5;
+            }
+        }
+        let foot = (gy as f32 - ka).round() as i32;
         // ---- trunk
-        let pts: Vec<(f32, f32, f32)> = TRUNK_PTS.iter().map(|&(x, y, w)| (fx(x), if y < 44.0 { fy(y) } else { gy as f32 }, w * kx)).collect();
+        let pts: Vec<(f32, f32, f32)> =
+            TRUNK_PTS.iter().map(|&(x, y, w)| (fx(x), if y < 44.0 { fy(y).min(foot as f32 - 1.0) } else { foot as f32 }, w * kx)).collect();
         let mut g = Geo {
-            key: (gy, h, ax, low, fit_key(fit)),
+            key: (gy, h, ax, low, fit_key(fit), clear.unwrap_or(-1), k),
+            gy,
             small,
             short,
             kx,
+            bk: 1,
             ky,
             oy,
             pts,
             crown: HashMap::new(),
-            rank: HashMap::new(),
             rim: vec![],
             big_spots: vec![],
             trunk: vec![],
@@ -466,31 +445,40 @@ impl Geo {
             net_grid: Grid::default(),
             cpx: vec![],
             cgrid: Grid::default(),
+            balls: vec![],
+            owner: vec![],
             chains: vec![],
             maxd: 1.0,
             xyl: vec![],
             phl: vec![],
             branches: [vec![], vec![], vec![]],
             kh: (0, 0),
-            tx: 0.0,
+            tx,
             x0: 0.0,
             x1: 0.0,
             bottom: HashMap::new(),
-            slots: vec![],
+            knoll: (ka, sl, sr),
         };
         let ytop = g.pts[4].1.round() as i32;
         let flare = (3.0 + 3.0 * s).round() as i32;
         let fl_k = 1.2 + 0.7 * s;
-        for y in ytop..gy {
+        for y in ytop..foot {
             let (mut xc, mut w) = g.at(y as f32);
             xc += (y as f32 * 0.5).sin() * 0.35;
-            let up = gy - y;
+            let up = foot - y;
             if up <= flare {
                 w += (flare - up + 1) as f32 * fl_k;
             }
             let (xa, xb) = ((xc - w / 2.0).round() as i32, (xc + w / 2.0).round() as i32);
             for x in xa..=xb {
-                g.trunk.push(((x, y), (x - xa) as f32 / (xb - xa).max(1) as f32, xc, up));
+                let p = (x - xa) as f32 / (xb - xa).max(1) as f32;
+                g.trunk.push(((x, y), p, xc, up));
+                if y == foot - 1 {
+                    // the flared foot reaches down the knoll's flanks to the grass
+                    for yy in foot..g.surf(x as f32).round() as i32 {
+                        g.trunk.push(((x, yy), p, xc, 0));
+                    }
+                }
             }
         }
         // ---- limbs (tapered)
@@ -509,69 +497,123 @@ impl Geo {
             }
             g.limbs.push((q, px));
         }
-        // ---- crown
-        let ry_k = ky * (1.0 + 0.25 * (1.0 - s));
-        let cl: Vec<(f32, f32, f32, f32, u8)> = CLUMPS
+        // ---- crown: a few leaf balls filling the pads, each shaded like a small sphere (lit at
+        // the top left, a dark crease at the bottom right), over a cooler back layer
+        let lo = if fit.is_some() {
+            1.5
+        } else if small {
+            2.6
+        } else {
+            3.5
+        };
+        let r = (cw / 10.0).clamp(lo * kd, 11.0 * kd);
+        g.bk = k.max(1);
+        let pads: Vec<(f32, f32, f32, f32)> = PADS
             .iter()
-            .filter(|c| !short || c.6 == 0 || c.6 == 3) // short: no reaching or tip pad
-            .map(|&(cx, cy, rx, ry, layer, role, _)| {
-                let mut cy2 = fy(cy);
-                if low && role == 1 {
-                    cy2 += if small { 1.0 } else { 2.0 };
-                }
-                (fx(cx), cy2, (rx * kx).max(1.6), (ry * ry_k).max(1.4), layer)
-            })
+            .enumerate()
+            .filter(|(i, _)| !short || *i == 0 || *i == 3)
+            .map(|(_, &(cx, cy, rx, ry))| (fx(cx), fy(cy), (rx * kx - 1.45 * r).max(0.5), (ry * ky - 1.3 * r).max(0.5)))
             .collect();
-        let mut order: Vec<usize> = (0..cl.len()).collect();
-        order.sort_by(|&a, &b| cl[b].4.cmp(&cl[a].4).then(cl[b].1.total_cmp(&cl[a].1)));
-        let xmin = cl.iter().map(|c| c.0 - c.2).fold(f32::MAX, f32::min);
-        let xmax = cl.iter().map(|c| c.0 + c.2).fold(f32::MIN, f32::max);
-        let ymax = cl.iter().map(|c| c.1 + c.3).fold(f32::MIN, f32::max);
-        let mut keys: Vec<P> = vec![];
-        // leaves: each clump's edge is scalloped into rounded lobes, and its inside is read as
-        // a heap of small leaf tufts (each lit on its upper left, with a dark crease beneath)
-        let (lobe_px, amp) = if small { (2.0, 0.9) } else { (2.6 * kx.max(1.0), 1.5 * kx.max(1.0)) };
-        let lobes: Vec<(f32, f32)> = cl.iter().enumerate().map(|(k, c)| ((c.2 + c.3) / lobe_px, hs(k as f32, 9.1) * 6.3)).collect();
-        let tc = if small { 3.0 } else { 4.6 * kx.clamp(0.8, 1.3) };
-        for y in (oy as i32 - 2)..(ymax.round() as i32 + 3) {
-            for x in (xmin as i32 - 3)..(xmax as i32 + 3) {
-                for &i in &order {
-                    let (cx, cy, rx, ry, layer) = cl[i];
-                    let (nx, ny) = ((x as f32 - cx) / rx, (y as f32 - cy) / ry);
-                    let d = nx.hypot(ny);
-                    if d > 2.2 {
-                        continue;
-                    }
-                    let (n, ph) = lobes[i];
-                    let bump = ((ny.atan2(nx) * n * 0.5 + ph).sin().abs() - 0.45) * amp * (0.5 + 0.5 * smooth(0.4, -0.5, ny));
-                    let dn = d - ((hs(x as f32, y as f32) - 0.5) * 1.1 + bump) / rx.min(ry);
-                    if dn <= 1.0 {
-                        let (tl, crease) = tuft(x as f32, y as f32, tc);
-                        g.crown.insert((x, y), CrownPx { layer, nx, ny, edge: (1.0 - dn) * rx.min(ry), tl, crease });
-                        keys.push((x, y));
-                        break;
+        let (stx, sty) = (r * 1.22, r * 0.95);
+        let seed = 11.0;
+        // each pad is filled row by row (rows spread over its own height, staggered, balls
+        // spread across each row's width), with a little jitter; balls the next pad already
+        // placed close by are left out
+        let mut cents: Vec<(f32, f32, f32)> = vec![];
+        for (pi, &(cx, cy, rx, ry)) in pads.iter().enumerate() {
+            let rows = ((2.0 * ry / sty).round() as i32 + 1).max(1);
+            for row in 0..rows {
+                let v = if rows == 1 { 0.0 } else { -1.0 + 2.0 * row as f32 / (rows - 1) as f32 };
+                let y = cy + v * ry;
+                let half = rx * (1.0 - v * v * 0.6).max(0.0).sqrt();
+                let cols = ((2.0 * half / stx).round() as i32 + 1).max(1);
+                for col in 0..cols {
+                    let u = if cols == 1 { 0.0 } else { -1.0 + 2.0 * col as f32 / (cols - 1) as f32 };
+                    let x = cx + u * half + if row % 2 == 1 && cols > 1 { stx * 0.25 } else { 0.0 };
+                    let (jx, jy) = ((hs(x + seed, y + pi as f32) - 0.5) * r * 0.4, (hs(y + seed, x) - 0.5) * r * 0.3);
+                    let (bx, by) = (x + jx, y + jy);
+                    if cents.iter().all(|c| (c.0 - bx).hypot((c.1 - by) * 1.2) > stx * 0.62) {
+                        cents.push((bx, by, r * (0.82 + 0.3 * hs(bx, by + seed))));
                     }
                 }
             }
         }
+        cents.sort_by(|a, b| a.1.total_cmp(&b.1).then(a.0.total_cmp(&b.0)));
         if low {
-            g.crown.retain(|k, v| {
-                let r = hs((k.0.div_euclid(2)) as f32 * 1.7, (k.1.div_euclid(2)) as f32 * 2.3);
-                !((v.edge < 2.0 && r < 0.55) || (v.edge < 3.5 && r < 0.14))
-            });
-            keys.retain(|k| g.crown.contains_key(k));
+            // low disk: the crown thins. About a third of the upper balls (the free ones: fruit
+            // fills from the bottom) fall away and the bare limbs show
+            let n = cents.len();
+            let keep: Vec<(f32, f32, f32)> =
+                cents.iter().enumerate().filter(|(i, _)| hs(*i as f32, 5.5) >= 0.35 || *i as f32 >= n as f32 * 0.75).map(|c| *c.1).collect();
+            if keep.len() >= 3 {
+                cents = keep;
+            }
         }
-        let mut front: Vec<(P, f32)> = keys
+        let mut crown: HashMap<P, CrownPx> = HashMap::new();
+        let bk = g.bk;
+        let ball = |crown: &mut HashMap<P, CrownPx>, cx: f32, cy: f32, rr: f32, layer: u8, bi: u16, sd: f32, tex: f32| {
+            for y in (cy - rr - 2.0) as i32..=(cy + rr + 2.0) as i32 {
+                for x in (cx - rr - 2.0) as i32..=(cx + rr + 2.0) as i32 {
+                    let (dx, dy) = (x as f32 - cx, y as f32 - cy);
+                    let a = dy.atan2(dx);
+                    let re = rr * (1.0 + 0.11 * (5.0 * a + sd).sin() + 0.05 * (9.0 * a + sd * 1.7).sin());
+                    let d = dx.hypot(dy);
+                    if d > re {
+                        continue;
+                    }
+                    let q = (dx * -0.55 + dy * -0.83) / re;
+                    let mut tone: u8 = if q < -0.5 || (d / re > 0.88 && dy > 0.0) {
+                        0
+                    } else if q < -0.05 {
+                        1
+                    } else if q < 0.45 {
+                        2
+                    } else if q < 0.75 || hs(x.div_euclid(bk) as f32, y.div_euclid(bk) as f32 * 1.3) < 0.45 {
+                        3
+                    } else {
+                        4
+                    };
+                    if tone > 0 && q > -0.4 && hs(x.div_euclid(bk) as f32 * 1.1, y.div_euclid(bk) as f32) < tex {
+                        tone -= 1; // leaf gaps: a shade darker, never in the crease
+                    }
+                    crown.insert((x, y), CrownPx { layer, ball: bi, ny: dy / re, tone });
+                }
+            }
+        };
+        for (i, &(cx, cy, rr)) in cents.iter().enumerate() {
+            if hs(i as f32, 2.0) < 0.6 {
+                ball(&mut crown, cx + rr * 0.35, cy - rr * 0.3, rr * 0.95, 0, 0, seed + i as f32, 0.05);
+            }
+        }
+        for (i, &(cx, cy, rr)) in cents.iter().enumerate() {
+            ball(&mut crown, cx, cy, rr, 1, i as u16, seed + i as f32 * 1.37, 0.09);
+        }
+        let mut keys: Vec<P> = crown.keys().copied().collect();
+        keys.sort_by(|a, b| a.1.cmp(&b.1).then(a.0.cmp(&b.0)));
+        g.cgrid = Grid::of(&keys);
+        g.owner = vec![0; g.cgrid.v.len()];
+        g.balls = cents
             .iter()
-            .filter(|k| g.crown[k].layer >= 1)
-            .map(|&k| (k, -(k.1 as f32 + 1.2 * (k.0 as f32 * 0.45).sin() + 0.7 * (k.0 as f32 * 1.3 + 1.0).sin())))
+            .map(|&(cx, cy, rr)| {
+                let n = ((rr / (2.6 * bk as f32)) as usize).max(2);
+                let fruit = (0..n)
+                    .map(|i| {
+                        let a = (40.0 + 100.0 * (i as f32 + 0.5) / n as f32).to_radians();
+                        ((cx + a.cos() * rr * 0.78).round() as i32, (cy + a.sin() * rr * 0.62).round() as i32)
+                    })
+                    .collect();
+                Ball { x: cx, y: cy, r: rr, px: vec![], fruit }
+            })
             .collect();
-        front.sort_by(|a, b| a.1.total_cmp(&b.1));
-        let n = front.len().max(1) as f32;
-        for (i, (k, _)) in front.iter().enumerate() {
-            g.rank.insert(*k, i as f32 / n);
+        for k in &keys {
+            let c = crown[k];
+            if c.layer == 1 {
+                let gi = ((k.1 - g.cgrid.y0) * g.cgrid.w + k.0 - g.cgrid.x0) as usize;
+                g.owner[gi] = c.ball + 1;
+                g.balls[c.ball as usize].px.push(*k);
+            }
         }
-        let order_px: Vec<P> = front.iter().map(|f| f.0).collect();
+        g.crown = crown;
         // rim: the silhouette's top pixels, spaced
         let mut cand: Vec<P> = keys.iter().copied().filter(|k| !g.crown.contains_key(&(k.0, k.1 - 1)) && g.crown[k].ny < 0.2 && k.1 >= 1).collect();
         cand.sort();
@@ -585,30 +627,82 @@ impl Geo {
             let b = g.bottom.entry(k.0).or_insert(k.1);
             *b = (*b).max(k.1);
         }
-        g.cgrid = Grid::of(&keys);
-        g.cpx = keys.iter().map(|k| (*k, CrownPx { ..g.crown[k] }, g.rank.get(k).copied().unwrap_or(1.0))).collect();
-        // ---- roots
-        g.tx = fx(TRUNK_PTS[0].0);
-        let sy = (h - gy) as f32 / 8.0;
+        // the gaps between leaf balls count as crown too (what flies behind it doesn't flicker
+        // through them): a column gets the lower of the nearest undersides either side
+        let raw = g.bottom.clone();
+        if let (Some(&xa), Some(&xb)) = (raw.keys().min(), raw.keys().max()) {
+            let reach = (r * 1.5).ceil() as i32;
+            for x in xa..=xb {
+                let l = (1..=reach).find_map(|d| raw.get(&(x - d)).copied());
+                let rr = (1..=reach).find_map(|d| raw.get(&(x + d)).copied());
+                if let (Some(l), Some(rr)) = (l, rr) {
+                    let b = g.bottom.entry(x).or_insert(l.min(rr));
+                    *b = (*b).max(l.min(rr));
+                }
+            }
+        }
+        g.cpx = keys.iter().map(|k| (*k, g.crown[k])).collect();
+        g.x0 = keys.iter().map(|k| k.0).min().unwrap_or(0) as f32;
+        g.x1 = keys.iter().map(|k| k.0).max().unwrap_or(0) as f32;
+        // ---- roots: they fan out from the trunk's foot through the knoll's soil; deep soil
+        // (tall gardens) lets them dive
+        let soil = (h - gy) as f32;
+        let deep = soil >= 20.0 * kd;
+        let depth = (soil + ka - 3.0 * kd).max(2.0);
+        let spread = cw * 0.45;
+        let nr = if deep { 8 } else { 6 };
+        let ff = foot as f32;
+        let mut roots: Vec<(Vec<(f32, f32)>, u8)> = vec![];
+        for i in 0..nr {
+            let fi = i as f32;
+            let side = if i % 2 == 0 { -1.0 } else { 1.0 };
+            let kk = (i / 2 + 1) as f32 / (nr as f32 / 2.0 + 0.5);
+            let l = spread * (0.45 + 0.55 * kk) * (0.85 + 0.3 * hs(fi, 3.0)) * if side < 0.0 { 2.2 } else { 0.8 };
+            let dmax = if deep { depth * (0.4 + 0.6 * hs(fi * 3.0, 3.0)) } else { depth * (0.35 + 0.65 * (1.0 - kk)) };
+            let q: Vec<(f32, f32)> = (0..=8)
+                .map(|st| {
+                    let t = st as f32 / 8.0;
+                    let (x, y) = if deep && i < 2 {
+                        (tx + side * (1.0 + l * 0.25 * t) + (t * 5.0 + fi).sin() * 1.2, ff + 1.0 + depth * 0.95 * t)
+                    } else {
+                        (tx + side * (2.0 + l * t), ff + 1.0 + dmax * t.powf(if deep { 0.55 } else { 0.7 }) + (t * 6.0 + fi).sin() * 0.8)
+                    };
+                    let x = x.min(fx(175.0)); // (the right ones end at the scene's edge)
+                    (x, y.max(g.surf(x) + 1.0).min((h - 2) as f32))
+                })
+                .collect();
+            roots.push((q, 2));
+        }
+        // side roots off the long left ones
+        for i in [0usize, 2] {
+            let (q0, side) = (roots[i].0.clone(), -1.0);
+            for (j, f) in [3usize, 6].iter().enumerate() {
+                let (x, y) = q0[*f];
+                let l = spread * 0.25 * (1.0 + j as f32 * 0.3);
+                let q: Vec<(f32, f32)> =
+                    (0..=4).map(|st| (x + side * l * st as f32 / 4.0, (y + depth * 0.22 * (st as f32 / 4.0).powf(0.8)).min((h - 2) as f32))).collect();
+                roots.push((q, 1));
+            }
+        }
         let mut net: HashMap<P, (f32, u8)> = HashMap::new();
         let mut net_order: Vec<P> = vec![];
-        for (ri, (pts, w)) in ROOTS.iter().enumerate() {
-            let q: Vec<(f32, f32)> = pts.iter().map(|&(dx, dy)| (g.tx + dx * kx, gy as f32 + dy * sy)).collect();
+        for (ri, (q, w)) in roots.iter().enumerate() {
             let k0 = (q[0].0.round() as i32, q[0].1.round() as i32);
             let d0 = net.get(&k0).map(|v| v.0).unwrap_or(0.0);
             let (mut d, mut prev, mut chain) = (d0, q[0], vec![]);
-            for (x, y) in line_px(&q) {
+            for (x, y) in line_px(q) {
                 d += (x - prev.0).hypot(y - prev.1);
                 prev = (x, y);
                 let y = y + 0.75 * (x * 0.62 + ri as f32 * 1.9).sin() * ((d - d0) / 6.0).min(1.0);
                 let ww = if *w == 1 || d > 10.0 * kx { 1 } else { 2 };
                 let kk = (x.round() as i32, y.round() as i32);
-                if gy <= kk.1 && kk.1 < h && chain.last().map(|c: &(i32, i32, f32)| (c.0, c.1) != kk).unwrap_or(true) {
+                let below = |p: P| (p.1 as f32) > g.surf(p.0 as f32) && p.1 < h;
+                if below(kk) && chain.last().map(|c: &(i32, i32, f32)| (c.0, c.1) != kk).unwrap_or(true) {
                     chain.push((kk.0, kk.1, d));
                 }
                 for oy2 in 0..ww {
                     let q = (kk.0, kk.1 + oy2);
-                    if gy <= q.1 && q.1 < h && !net.contains_key(&q) {
+                    if below(q) && !net.contains_key(&q) {
                         net.insert(q, (d, ww as u8));
                         net_order.push(q);
                     }
@@ -624,39 +718,15 @@ impl Geo {
         }
         g.net_grid = Grid::of(&g.net.iter().map(|n| n.p).collect::<Vec<P>>());
         // ---- vessels and the branch paths the beads take
-        for y in (ytop..gy).rev() {
+        for y in (ytop..foot).rev() {
             let (mut xc, _) = g.at(y as f32);
             xc += (y as f32 * 0.5).sin() * 0.35;
             g.xyl.push(((xc - 1.0).round() as i32, y));
             g.phl.push((if small { (xc - 1.0).round() as i32 } else { (xc + 1.0).round() as i32 }, y));
         }
         g.branches = [ipath(&g.limbs[0].0), ipath(&g.limbs[2].0), ipath(&g.limbs[1].0)];
-        let yk = fy(27.0);
+        let yk = fy(27.0).min(foot as f32 - 4.0);
         g.kh = ((g.at(yk).0).round() as i32 + if small { 1 } else { 2 }, yk.round() as i32);
-        g.x0 = xmin;
-        g.x1 = xmax;
-        // ---- fruit slots (bottom-up through the front pads)
-        let fr2 = !small;
-        let (sxl, syl) = if fr2 { (4, 3) } else { (3, 2) };
-        let mut taken: HashSet<P> = HashSet::new();
-        for &(x, y) in &order_px {
-            if y.rem_euclid(syl) != 0 || (x + (y.div_euclid(syl)) * if fr2 { 2 } else { 1 }).rem_euclid(sxl) != 0 {
-                continue;
-            }
-            let j = if fr2 { ((hs(x as f32, y as f32 * 3.1) - 0.5) * 2.2).round() as i32 } else { 0 };
-            let jy = if fr2 && hs(x as f32 * 2.7, y as f32) > 0.7 { 1 } else { 0 };
-            let (x2, y2) = (x + j, y + jy);
-            if [(x2 - 1, y2), (x2 + 2, y2), (x2, y2 - 1), (x2, y2 + 2)].iter().any(|c| taken.contains(c)) {
-                continue;
-            }
-            let cells: Vec<P> = if fr2 { vec![(x2, y2), (x2 + 1, y2), (x2, y2 + 1), (x2 + 1, y2 + 1)] } else { vec![(x2, y2)] };
-            if cells.iter().any(|c| !g.rank.contains_key(c)) {
-                continue;
-            }
-            taken.extend(cells.iter().copied());
-            let r = g.rank[&(x2, y2)];
-            g.slots.push(Slot { x: x2, y: y2, cells, r });
-        }
         // big blossom spots along the top of the rim, spread out
         let tx = g.tx;
         let mut top: Vec<P> = g.rim.iter().copied().filter(|k| k.1 >= 2).collect();
@@ -688,6 +758,17 @@ pub struct In<'a> {
     pub acts: Acts,
     /// 0..1: how much ambient motion is held back while a stage event plays
     pub duck: f32,
+    /// winter: snow on the leaf balls' top edges (the season never changes the crown's colours)
+    pub snow: bool,
+    /// the crown's wind wave runs (not in calm mode)
+    pub wave: bool,
+}
+
+impl In<'_> {
+    /// Calm mode (no ambient motion): values snap on the tick, nothing crossfades.
+    fn wave_off(&self) -> bool {
+        !self.wave
+    }
 }
 
 /// Pixels the static paint hands to the per-frame overlay.
@@ -696,7 +777,15 @@ struct Stash {
     grooves: Vec<P>,
     flick: Vec<(P, Rgb)>,
     sm: Vec<P>,
+    /// the ripe fruit (top-left pixel each), and per front ball the pixels of its own fruit
+    fruit: Vec<P>,
+    bfruit: Vec<Vec<P>>,
+    /// pixels the wind wave leaves alone (blossoms, other balls' fruit, snow)
+    deco: HashSet<P>,
 }
+
+/// A cached static layer: (pixel index, colour, the background under it), sorted by pixel.
+type Layer = Vec<(usize, Rgb, Rgb)>;
 
 /// A fitted tree's (width, crown height, trunk height) scales.
 type Fit = (f32, f32, f32);
@@ -707,10 +796,20 @@ fn fit_key(f: Option<Fit>) -> [i32; 3] {
 #[derive(Default)]
 pub struct Tree {
     pub geo: Option<Geo>,
+    /// the ground stays flat left of this x (the beds; the knoll rises right of it)
+    pub clear: Option<i32>,
+    /// scene density (`Canvas::density`)
+    pub density: i32,
     /// a whole tree fitted to its canvas (`Tree::fit`), not the garden's sizing
     fit: Option<Fit>,
     key: Vec<i32>,
-    layer: Vec<(usize, Rgb)>,
+    /// the cached static layer: (pixel index, colour, the background under it)
+    layer: Layer,
+    /// motion: a repainted layer crossfades in from the one before it (new fruit, the crown
+    /// thinning on low disk, the light changing): (start, seconds, the old layer)
+    fade: Option<(f64, f64, Layer)>,
+    /// the canvas size and the low state the layer was painted for
+    layer_for: (i32, i32, bool),
     stash: Stash,
     paths: Paths,
     /// the Disk view panel's backdrop cache (only that panel's tree uses it)
@@ -783,8 +882,10 @@ impl Tree {
     /// Build (or keep) the geometry for this garden: `ax` = the tree's right edge.
     pub fn prepare(&mut self, gy: i32, h: i32, ax: i32, low: bool) {
         let fk = fit_key(self.fit);
-        if self.geo.as_ref().map(|g| g.key != (gy, h, ax, low, fk)).unwrap_or(true) {
-            self.geo = Some(Geo::build(gy, h, ax, low, self.fit));
+        let k = self.density.max(1);
+        let clear = if self.fit.is_some() { None } else { self.clear };
+        if self.geo.as_ref().map(|g| g.key != (gy, h, ax, low, fk, clear.unwrap_or(-1), k)).unwrap_or(true) {
+            self.geo = Some(Geo::build(gy, h, ax, low, self.fit, clear, k));
             self.key.clear();
             self.paths = Paths::default();
         }
@@ -816,6 +917,18 @@ impl Tree {
         self.prepare(gy, h, ax, low);
         (gy, ax)
     }
+    /// The ground's surface at x (the knoll rises under the trunk; flat elsewhere).
+    pub fn surf(&self, x: f32) -> f32 {
+        self.geo.as_ref().map(|g| g.surf(x)).unwrap_or(0.0)
+    }
+    /// The trunk's x.
+    pub fn trunk_x(&self) -> f32 {
+        self.geo.as_ref().map(|g| g.tx).unwrap_or(0.0)
+    }
+    /// A key for what the ground under the tree depends on (the knoll's shape).
+    pub fn ground_key(&self) -> [u32; 4] {
+        self.geo.as_ref().map(|g| [g.tx.to_bits(), g.knoll.0.to_bits(), g.knoll.1.to_bits(), g.knoll.2.to_bits()]).unwrap_or([0; 4])
+    }
     /// Left edge of the crown in scene px (for the dock, the lane and the eclipse).
     pub fn crown_x0(&self) -> f32 {
         self.geo.as_ref().map(|g| g.x0).unwrap_or(108.0)
@@ -836,6 +949,11 @@ impl Tree {
         // the rim is sorted by x: the leaves on the crown's near (left) side, toward the beds
         let at = |k: usize| (g.rim[k.min(n - 1)].0 as f32, g.rim[k.min(n - 1)].1 as f32);
         Some([at(1), at(3), at(5)])
+    }
+    /// Is (x, y) behind the crown? The crown counts as solid down to its underside (what flies
+    /// behind it doesn't flicker through the gaps between its leaves).
+    pub fn covers(&self, x: i32, y: i32) -> bool {
+        self.geo.as_ref().is_some_and(|g| g.bottom.get(&x).is_some_and(|&b| y <= b))
     }
     pub fn crown_bottom(&self, x: i32) -> Option<i32> {
         self.geo.as_ref().and_then(|g| g.bottom.get(&x).copied())
@@ -879,6 +997,7 @@ impl Tree {
                 q(d.swap, 50.0),
                 d.big_fruit as i32,
                 q(d.tok_m, 10.0),
+                i.snow as i32,
             ];
             key.extend(d.cats.iter().map(|c| q(*c, 100.0)));
             key.extend(d.tok_split.iter().map(|c| q(c.1, 20.0)));
@@ -889,21 +1008,61 @@ impl Tree {
                 let snap: Vec<Rgb> = (0..cv.h).flat_map(|y| (bx0..bx1).map(move |x| (x, y))).map(|(x, y)| cv.get(x, y)).collect();
                 self.stash = Stash::default();
                 paint_static(cv, &g, &In { acts: Acts::default(), ..*i }, &mut self.stash);
-                self.layer.clear();
+                let old = std::mem::take(&mut self.layer);
                 let bw = (bx1 - bx0) as usize;
                 for y in 0..cv.h {
                     for x in bx0..bx1 {
                         let k = (y * cv.w + x) as usize;
-                        if cv.px[k] != snap[y as usize * bw + (x - bx0) as usize] {
-                            self.layer.push((k, cv.px[k]));
+                        let bg = snap[y as usize * bw + (x - bx0) as usize];
+                        if cv.px[k] != bg {
+                            self.layer.push((k, cv.px[k], bg));
                         }
                     }
                 }
+                // (a new size starts fresh; the same size crossfades from what was shown)
+                if !old.is_empty() && (self.layer_for.0, self.layer_for.1) == (cv.w, cv.h) && !i.wave_off() {
+                    let dur = if self.layer_for.2 != low { 1.5 } else { 0.8 };
+                    self.fade = Some((i.t, dur, old));
+                } else {
+                    self.fade = None;
+                }
+                self.layer_for = (cv.w, cv.h, low);
                 self.key = key;
             } else {
-                for &(k, c) in &self.layer {
+                for &(k, c, _) in &self.layer {
                     if k < cv.px.len() {
                         cv.px[k] = c;
+                    }
+                }
+            }
+            if let Some((t0, dur, old)) = &self.fade {
+                let u = smooth(0.0, 1.0, ((i.t - t0) / dur) as f32);
+                if u >= 1.0 || i.t < *t0 {
+                    self.fade = None;
+                } else {
+                    // both layers are sorted by pixel: walk them together
+                    let (new, n) = (&self.layer, cv.px.len());
+                    let (mut a, mut b) = (0, 0);
+                    while a < old.len() || b < new.len() {
+                        let ka = old.get(a).map(|e| e.0).unwrap_or(usize::MAX);
+                        let kb = new.get(b).map(|e| e.0).unwrap_or(usize::MAX);
+                        if ka == kb {
+                            if ka < n {
+                                cv.px[ka] = mix(old[a].1, new[b].1, u);
+                            }
+                            a += 1;
+                            b += 1;
+                        } else if ka < kb {
+                            if ka < n {
+                                cv.px[ka] = mix(old[a].1, cv.px[ka], u); // it was tree, now it is what lies behind
+                            }
+                            a += 1;
+                        } else {
+                            if kb < n {
+                                cv.px[kb] = mix(new[b].2, new[b].1, u); // it was what lay behind
+                            }
+                            b += 1;
+                        }
                     }
                 }
             }
@@ -914,13 +1073,14 @@ impl Tree {
     }
 }
 
-fn pals(md: Mood, low: bool) -> ([Rgb; 4], [Rgb; 4], [Rgb; 4]) {
+/// The leaf ramps: (front balls, back layer).
+fn pals(md: Mood, low: bool) -> ([Rgb; 5], [Rgb; 5]) {
     if md.hot {
-        (EMBER, CHAR, ASH)
+        (CHAR, CHAR.map(|c| mix(c, BLACK, 0.35)))
     } else if low {
-        (autumn(), DRY, DRY.map(|c| mix(c, hex(0x1a1410), 0.4)))
+        (autumn(), DRY.map(|c| mix(c, hex(0x1a1410), 0.4)))
     } else {
-        (LUSH, HEAVY, BACK)
+        (LUSH, BACK)
     }
 }
 
@@ -959,9 +1119,11 @@ fn paint_static(cv: &mut Canvas, g: &Geo, i: &In, st: &mut Stash) {
     let pal = if hot { BARK_CHAR } else { BARK };
     let l = |c: Rgb| if hot { c } else { lit(c, md, 0.0) };
     if !hot {
+        // the crown's shade on the grass
         for x in (g.x0.round() as i32 + 4)..(i.ax + 1) {
             if hs(x as f32, 3.3) > 0.3 {
-                cv.pa(x as f32, (gy - 1) as f32, BLACK, if night { 0.1 } else { 0.18 });
+                let y = g.surf(x as f32).round();
+                cv.pa(x as f32, y, BLACK, if night { 0.1 } else { 0.18 });
             }
         }
     }
@@ -990,11 +1152,11 @@ fn paint_static(cv: &mut Canvas, g: &Geo, i: &In, st: &mut Stash) {
             }
         }
     }
-    let ymin = gy - if night { 1 } else { 0 };
+    let lift = if night { 1 } else { 0 };
     for n in g.net.iter().filter(|n| n.d <= reach) {
         for &(ox, oy, av) in &kern {
             let (qx, qy) = (n.p.0 + ox, n.p.1 + oy);
-            if qy >= ymin {
+            if qy >= g.surf(qx as f32).round() as i32 - lift {
                 let k = ((qy - fy0) * fw + qx - fx0) as usize;
                 if av > field[k] {
                     field[k] = av;
@@ -1005,7 +1167,7 @@ fn paint_static(cv: &mut Canvas, g: &Geo, i: &In, st: &mut Stash) {
     for (k, &av) in field.iter().enumerate() {
         let (qx, qy) = (fx0 + k as i32 % fw, fy0 + k as i32 / fw);
         if av > 0.0 && !ng.has(qx, qy) {
-            cv.pa(qx as f32, qy as f32, sapc, av * if qy < gy { 0.6 } else { 1.0 });
+            cv.pa(qx as f32, qy as f32, sapc, av * if qy < g.surf(qx as f32).round() as i32 + 1 { 0.6 } else { 1.0 });
         }
     }
     for n in &g.net {
@@ -1046,7 +1208,7 @@ fn paint_static(cv: &mut Canvas, g: &Geo, i: &In, st: &mut Stash) {
         if up <= 2 && (p < 0.08 || p > 0.92) {
             lv = 1;
         }
-        let mut c = lit(pal[lv as usize], md, up as f32 / 30.0);
+        let mut c = lit(pal[lv as usize], md, (up as f32 / 30.0).min(1.0));
         if hot && groove && hs(x as f32, y as f32) > 0.35 {
             st.grooves.push((x + if up > 3 { shud } else { 0 }, y));
             c = hex(0x8a1a10);
@@ -1111,57 +1273,21 @@ fn paint_static(cv: &mut Canvas, g: &Geo, i: &In, st: &mut Stash) {
     }
     // ================================================= CROWN: disk
     let used = 1.0 - i.free;
-    let mut bounds = vec![];
-    let mut acc = 0.0;
-    for (k, s) in i.d.cats.iter().enumerate() {
-        bounds.push((acc, acc + s, k));
-        acc += s;
-    }
-    let cat_at = |r: f32| bounds.iter().find(|b| b.0 <= r && r < b.1).map(|b| b.2);
-    let (free_pal, used_pal, back_pal) = pals(md, low);
+    let (free_pal, back_pal) = pals(md, low);
     let gust = a(Kind::Wyrm);
-    for &((x, y), cp, rank) in &g.cpx {
-        // the clump's own roundness, then the leaf tuft's (lit top left, a crease beneath)
-        let lsh = -(cp.nx * 0.55 + cp.ny * 0.85) * 0.7 + cp.tl * 0.6;
-        let mut lv: usize = if lsh > 0.62 {
-            3
-        } else if lsh > 0.02 {
-            2
-        } else if lsh > -0.6 {
-            1
-        } else {
-            0
-        };
-        if cp.crease && cp.edge > 0.8 {
-            lv = lv.saturating_sub(1);
+    for &((x, y), cp) in &g.cpx {
+        let lv = cp.tone as usize;
+        let mut c = if cp.layer == 0 { back_pal[lv] } else { free_pal[lv] };
+        if hot && cp.layer == 1 && (lv >= 3 || hs(x as f32 * 0.9, y as f32 * 1.7) < 0.08) {
+            // charred leaves with embers glowing in them (they flicker)
+            st.flick.push(((x, y), EMBER[(lv + 1).min(4)]));
         }
-        if cp.edge < 1.0 && cp.ny > 0.15 {
-            lv = 0;
-        }
-        let r = hs(x as f32 * 0.7, y as f32 * 1.3);
-        if r < 0.06 || ((x + 2 * y).rem_euclid(7) == 0 && lv == 2 && cp.tl > 0.3) {
-            lv = (lv + 1).min(3);
-        } else if r > 0.94 {
-            lv = lv.saturating_sub(1);
-        }
-        let mut c;
-        if cp.layer == 0 {
-            c = back_pal[lv];
-        } else {
-            let heavy = rank < used;
-            c = if heavy { used_pal[lv] } else { free_pal[lv] };
-            if hot && !heavy {
-                st.flick.push(((x, y), free_pal[(lv + 1).min(3)]));
-            }
-        }
-        if gust.is_some() && cp.layer == 2 && cp.ny < -0.3 && window(gust, 0.05, 0.25) > 0.3 && (x + y).rem_euclid(3) == 0 {
-            c = free_pal[(lv + 1).min(3)]; // the wyrm's passing breath stirs the top
+        if gust.is_some() && cp.layer == 1 && cp.ny < -0.3 && (x + y).rem_euclid(3) == 0 {
+            // the wyrm's passing breath stirs the top (eased in and out, never switched)
+            c = mix(c, free_pal[(lv + 1).min(4)], smooth(0.2, 0.8, window(gust, 0.05, 0.25)));
         }
         if !hot {
             c = lit(c, md, 0.0);
-            if !night && !g.cgrid.has(x - 1, y - 1) && lv >= 2 && cp.layer >= 1 {
-                c = mix(c, hex(0xd8e8b0), 0.18);
-            }
             if dusk && !g.cgrid.has(x - 1, y) {
                 c = mix(c, hex(0xF0997B), 0.35);
             }
@@ -1171,24 +1297,94 @@ fn paint_static(cv: &mut Canvas, g: &Geo, i: &In, st: &mut Stash) {
         }
         px(cv, x, y, c);
     }
-    // fruit, tinted by category, filling the pads bottom-up
-    for s in &g.slots {
-        if s.r >= used {
+    // winter: snow on the leaf balls' top edges only (the fruit below stays readable)
+    if i.snow && !hot {
+        for &((x, y), _) in &g.cpx {
+            if !g.cgrid.has(x, y - 1) {
+                px(cv, x, y, lit(hex(0xf4f8ff), md, 0.0));
+                st.deco.insert((x, y));
+                if hs(x as f32, 4.0) < 0.5 && g.cgrid.has(x, y + 1) {
+                    px(cv, x, y + 1, lit(hex(0xdfe8f4), md, 0.0));
+                    st.deco.insert((x, y + 1));
+                }
+            }
+        }
+    }
+    // fruit: the balls ripen from the bottom up by the area they show, until `used` of the
+    // crown is covered; a ripe ball carries an arc of fruit along its underside in its
+    // category's colour, and the last one only part of its arc
+    let area: Vec<f32> = g.balls.iter().map(|b| b.px.len() as f32).collect();
+    let total: f32 = area.iter().sum::<f32>().max(1.0);
+    let mut order: Vec<usize> = (0..g.balls.len()).collect();
+    order.sort_by(|&a, &b| g.balls[b].y.total_cmp(&g.balls[a].y).then(g.balls[a].x.total_cmp(&g.balls[b].x)));
+    let cat_used: f32 = i.d.cats.iter().sum();
+    let mut bounds = vec![];
+    let mut acc = 0.0;
+    for (k, c) in i.d.cats.iter().enumerate() {
+        acc += c / cat_used.max(1e-6);
+        bounds.push((acc, k));
+    }
+    let target = used.clamp(0.0, 1.0) * total;
+    st.bfruit = vec![vec![]; g.balls.len()];
+    let mut acc = 0.0;
+    for &bi in &order {
+        if acc >= target || area[bi] <= 0.0 {
+            if acc >= target {
+                break;
+            }
             continue;
         }
-        let Some(ci) = cat_at(s.r) else { continue };
+        let b = &g.balls[bi];
+        let fill = ((target - acc) / area[bi]).clamp(0.0, 1.0);
+        let mid = (acc + area[bi].min(target - acc) / 2.0) / target.max(1e-6);
+        acc += area[bi];
+        let ci = bounds.iter().find(|bd| mid <= bd.0 + 1e-6).map(|bd| bd.1).unwrap_or(5);
+        let n = b.fruit.len();
+        let k = if fill > 0.05 { ((n as f32 * fill).round() as usize).max(1) } else { 0 };
         let base = fruit_tint(CATS[ci]);
-        let shades = if fr2 { vec![mix(base, WHITE, 0.30), base, base, mix(base, BLACK, 0.28)] } else { vec![base] };
-        for (&(cx, cy), &c) in s.cells.iter().zip(shades.iter()) {
-            let c = if hot {
-                mix(mix(c, BLACK, 0.45), RED, 0.18)
-            } else if night {
-                mix(mix(c, hex(0xFFE2A8), 0.22), NIGHT, 0.16)
-            } else {
-                lit(c, md, 0.0)
+        for &(fx, fy) in b.fruit.iter().take(k) {
+            let cells: &[(i32, i32, f32)] = if fr2 { &[(0, 0, 0.4), (1, 0, 0.0), (0, 1, 0.0), (1, 1, -0.28)] } else { &[(0, 0, 0.0)] };
+            let stem = if hot { hex(0x2a1a14) } else { lit(hex(0x3a4a22), md, 0.0) };
+            // (drawn in blocks of the crown's art pixel)
+            let bk = g.bk;
+            let block = |cv: &mut Canvas, bx: i32, by: i32, c: Rgb, st: &mut Stash| {
+                for yy in 0..bk {
+                    for xx in 0..bk {
+                        px(cv, bx + xx, by + yy, c);
+                        st.bfruit[bi].push((bx + xx, by + yy));
+                    }
+                }
             };
-            px(cv, cx, cy, c);
+            block(cv, fx, fy - bk, stem, st);
+            for &(ox, oy, sh) in cells {
+                let c = if sh > 0.0 { mix(base, WHITE, sh) } else { mix(base, BLACK, -sh) };
+                let c = if hot {
+                    mix(mix(c, BLACK, 0.45), RED, 0.18)
+                } else if night {
+                    mix(mix(c, hex(0xFFE2A8), 0.22), NIGHT, 0.16)
+                } else {
+                    lit(c, md, 0.0)
+                };
+                block(cv, fx + ox * bk, fy + oy * bk, c, st);
+            }
+            if night && !hot {
+                // a faint glow after dark, so the disk still reads
+                for (ox, oy) in [(-1, 0), (2, 0), (0, -1), (1, 2), (-1, 1), (2, 1)] {
+                    for yy in 0..bk {
+                        for xx in 0..bk {
+                            let q = (fx + ox * bk + xx, fy + oy * bk + yy);
+                            if !st.bfruit[bi].contains(&q) {
+                                cv.pa(q.0 as f32, q.1 as f32, mix(base, hex(0xFFE2A8), 0.4), 0.16);
+                            }
+                        }
+                    }
+                }
+            }
+            st.fruit.push((fx, fy));
         }
+    }
+    for f in &st.bfruit {
+        st.deco.extend(f.iter().copied());
     }
     // ================================================= TRUNK: the swap vessels' resting fill
     let nv = (i.d.swap.min(1.0) * g.xyl.len() as f32).round() as usize;
@@ -1272,14 +1468,17 @@ fn paint_static(cv: &mut Canvas, g: &Geo, i: &In, st: &mut Stash) {
         for &(ox, oy) in cells {
             cv.p(lj.0 + ox, lj.1 + oy, pale);
         }
+        // fallen leaves lie on the grass under the thinned crown
         let au = autumn();
-        for k in 0..(if small { 8 } else { 16 }) {
-            let x = g.x0 + 2.0 + hs(k as f32, 7.0) * (g.x1 - g.x0 - 4.0);
-            if (x - g.tx).abs() < 7.0 {
+        let n = ((g.x1 - g.x0) / 3.0).max(8.0) as i32;
+        for k in 0..n {
+            let x = (g.x0 + 2.0 + hs(k as f32, 7.0) * (g.x1 - g.x0 - 4.0)).round();
+            if (x - g.tx).abs() < 7.0 * g.kx {
                 continue;
             }
-            let c = if k % 4 != 0 { au[2 + (k % 2) as usize] } else { fruit_tint(CATS[(k % 6) as usize]) };
-            cv.p(x, (gy - 1) as f32, if hot { mix(c, BLACK, 0.5) } else { lit(c, md, 0.0) });
+            let c = if k % 5 != 0 { au[2 + (k % 3) as usize] } else { fruit_tint(CATS[(k % 6) as usize]) };
+            let y = g.surf(x).round() - if hs(k as f32, 2.0) < 0.3 { 1.0 } else { 0.0 };
+            cv.p(x, y, if hot { mix(c, BLACK, 0.5) } else { lit(c, md, 0.0) });
         }
     }
 }
@@ -1385,6 +1584,21 @@ fn paint_rim(cv: &mut Canvas, g: &Geo, i: &In, st: &mut Stash) {
             cv.pa(x, y, hon, op);
         }
     }
+    // (the wind wave leaves the blossoms where they are)
+    let mut box_at = |x: i32, y: i32| {
+        for yy in y - 3..=y + 1 {
+            for xx in x - 2..=x + 2 {
+                st.deco.insert((xx, yy));
+            }
+        }
+    };
+    for k in 0..smalls.min(10) {
+        let (x, y) = sm[(k * sm.len() / 10).min(sm.len() - 1)];
+        box_at(x, y);
+    }
+    for spot in spots.iter().take(nbig) {
+        box_at(spot.0, spot.1);
+    }
     st.sm = sm;
 }
 
@@ -1461,22 +1675,35 @@ impl Paths {
         }
         self.reach = rq;
         let maxd = g.maxd;
+        // (each path is joined end to end with short bridges, so a bead never jumps where a
+        // root meets the trunk or the trunk meets a limb)
+        let join = |parts: [Vec<P>; 3]| -> Vec<P> {
+            let mut v: Vec<P> = vec![];
+            for part in parts {
+                if let (Some(&a), Some(&b)) = (v.last(), part.first())
+                    && ((a.0 - b.0).abs() > 1 || (a.1 - b.1).abs() > 1)
+                {
+                    let mid = ipath(&[(a.0 as f32, a.1 as f32), (b.0 as f32, b.1 as f32)]);
+                    v.extend(mid.into_iter().skip(1).take_while(|p| *p != b));
+                }
+                v.extend(part);
+            }
+            v
+        };
         self.up = (0..8)
             .map(|k| {
                 let ch = &g.chains[[0, 1, 2, 3][k % 4]];
-                let mut v: Vec<P> = ch.iter().filter(|c| c.2 <= reach.min(14.0)).map(|c| (c.0, c.1)).rev().collect();
-                v.extend(g.xyl.iter().copied());
-                v.extend(g.branches[k % 3].iter().copied());
-                v
+                let roots: Vec<P> = ch.iter().filter(|c| c.2 <= reach.min(14.0)).map(|c| (c.0, c.1)).rev().collect();
+                join([roots, g.xyl.clone(), g.branches[k % 3].clone()])
             })
             .collect();
         self.down = (0..8)
             .map(|k| {
                 let ch = &g.chains[[1, 0, 3, 2][k % 4]];
-                let mut v: Vec<P> = g.branches[k % 3].iter().rev().copied().collect();
-                v.extend((if g.small { &g.xyl } else { &g.phl }).iter().rev().copied());
-                v.extend(ch.iter().filter(|c| c.2 <= (maxd * 0.8).min(24.0)).map(|c| (c.0, c.1)));
-                v
+                let br: Vec<P> = g.branches[k % 3].iter().rev().copied().collect();
+                let vessel: Vec<P> = (if g.small { &g.xyl } else { &g.phl }).iter().rev().copied().collect();
+                let roots: Vec<P> = ch.iter().filter(|c| c.2 <= (maxd * 0.8).min(24.0)).map(|c| (c.0, c.1)).collect();
+                join([br, vessel, roots])
             })
             .collect();
         self.litc = g.chains.iter().flatten().copied().filter(|p| 3.0 < p.2 && p.2 <= reach).collect();
@@ -1497,6 +1724,38 @@ fn paint_dynamic(cv: &mut Canvas, g: &Geo, i: &In, st: &Stash, paths: &mut Paths
     let pr = i.d.pressure.min(2) as usize;
     let reach = reach_of(g, i);
     let maxd = g.maxd;
+    // ================================================= CROWN: the wind wave
+    // each front leaf ball steps 1 px up and right, holds, then steps back; the next column of
+    // balls follows 0.15 s later, so a soft wave crosses the crown every 7 s. A ball's fruit
+    // rides with it; blossoms, snow and other balls' fruit stay put, and a ball never steps
+    // over one drawn in front of it.
+    if i.wave && amb > 0.9 && !g.balls.is_empty() {
+        const PERIOD: f64 = 7.0;
+        const HOLD: f64 = 0.45;
+        let col = (g.balls[0].r * 1.22).max(1.0);
+        let mut moved: Vec<(P, Rgb, u16, bool)> = vec![];
+        for (bi, b) in g.balls.iter().enumerate() {
+            let delay = ((b.x - g.x0) / col).floor() as f64 * 0.15;
+            if (t - delay).rem_euclid(PERIOD) >= HOLD {
+                continue;
+            }
+            let own = st.bfruit.get(bi).map(|v| v.as_slice()).unwrap_or(&[]);
+            moved.extend(b.px.iter().map(|&p| ((p.0 + 1, p.1 - 1), cv.get(p.0, p.1), bi as u16 + 1, false)));
+            moved.extend(own.iter().map(|&p| ((p.0 + 1, p.1 - 1), cv.get(p.0, p.1), bi as u16 + 1, true)));
+        }
+        for (q, c, b, fruit) in moved {
+            let own = |q: &P| st.bfruit.get(b as usize - 1).is_some_and(|v| v.contains(q));
+            let ok = if fruit {
+                !st.deco.contains(&q) || own(&q)
+            } else {
+                let o = g.owner_at(q.0, q.1);
+                (o == 0 || o <= b) && (!st.deco.contains(&q) || own(&q))
+            };
+            if ok {
+                px(cv, q.0, q.1, c);
+            }
+        }
+    }
     // ================================================= ROOTS: sap reach (RAM), colour (pressure)
     // (distance, colour, strength): motion: each band fades in and out at its window's edges
     let edge = |u: f32, a: f32, b: f32| smooth(a, a + 0.06, u) * (1.0 - smooth(b - 0.06, b, u));
@@ -1575,18 +1834,19 @@ fn paint_dynamic(cv: &mut Canvas, g: &Geo, i: &In, st: &Stash, paths: &mut Paths
                 dust = window(up, at, at + 0.3);
             }
             let x = (g.tx + dx as f32 * g.kx).round() as i32;
+            let sy = g.surf(x as f32).round() as i32;
             let zz = if j % 2 == 1 { [0, 1, 1, 0] } else { [0, -1, -1, 0] };
             for (k, z) in zz.iter().enumerate().take(2 + j % 3) {
-                px(cv, x + z, gy + k as i32, hex(0x140d08));
+                px(cv, x + z, sy + k as i32, hex(0x140d08));
                 if night || hot {
-                    cv.pa((x + z + 1) as f32, (gy + k as i32) as f32, sapc, 0.25);
+                    cv.pa((x + z + 1) as f32, (sy + k as i32) as f32, sapc, 0.25);
                 }
             }
-            let base = cv.get(x + 2, gy + 1);
-            px(cv, x + 1, gy - 1, mix(base, WHITE, 0.08));
+            let base = cv.get(x + 2, sy + 1);
+            px(cv, x + 1, sy - 1, mix(base, WHITE, 0.08));
             if dust > 0.0 {
                 for q in 0..3 {
-                    cv.pa((x + q - 1) as f32, (gy - 2 - q % 2) as f32 - dust * 2.0, mix(base, WHITE, 0.3), 0.7 * dust);
+                    cv.pa((x + q - 1) as f32, (sy - 2 - q % 2) as f32 - dust * 2.0, mix(base, WHITE, 0.3), 0.7 * dust);
                 }
             }
         }
@@ -1595,7 +1855,7 @@ fn paint_dynamic(cv: &mut Canvas, g: &Geo, i: &In, st: &Stash, paths: &mut Paths
         // tell: an amber line flashes along the soil
         let av = window(up, 0.0, 0.2);
         for x in (g.tx - maxd).round() as i32..i.ax {
-            cv.pa(x as f32, gy as f32, tab[1], 0.7 * av);
+            cv.pa(x as f32, g.surf(x as f32).round(), tab[1], 0.7 * av);
         }
     }
     // hellscape: the bark's grooves glow; ember leaves flicker
@@ -1641,17 +1901,19 @@ fn paint_dynamic(cv: &mut Canvas, g: &Geo, i: &In, st: &Stash, paths: &mut Paths
         }
     };
     let fruit_near = |pt: P, n: usize| -> Vec<P> {
-        let mut v: Vec<(f32, P)> =
-            g.slots.iter().filter(|s| s.r < 1.0 - i.free).map(|s| (((s.x - pt.0) as f32).hypot((s.y - pt.1) as f32), (s.x, s.y))).collect();
+        let mut v: Vec<(f32, P)> = st.fruit.iter().map(|s| (((s.0 - pt.0) as f32).hypot((s.1 - pt.1) as f32), *s)).collect();
         v.sort_by(|a, b| a.0.total_cmp(&b.0));
         v.into_iter().take(n).map(|v| v.1).collect()
     };
     let flow = |cv: &mut Canvas, out: bool, tv: usize, ph: f64| {
         let n = ([0.0, 1.0, 3.0, 6.0][tv] * if tv <= 1 { 1.0 } else { amb }).round() as usize;
-        let sp = [0.0, 0.22, 0.42, 0.75][tv];
+        let sp: f64 = [0.0, 0.22, 0.42, 0.75][tv];
         for k in 0..n {
-            let s = frac(ph * sp + k as f64 / n.max(1) as f64);
             let path = if out { up_path(k) } else { down_path(k) };
+            // (at most ~11 px/s along its path: a long trunk in a tall garden never makes a
+            // bead step more than a pixel a frame)
+            let sp = sp.min(11.0 / path.len().max(1) as f64);
+            let s = frac(ph * sp + k as f64 / n.max(1) as f64);
             bead(cv, path, s, if out { out_c } else { in_c }, tv, [0.0, 0.0, 0.15, 0.3][tv], 1.0);
         }
         if tv == 3 {
@@ -1735,7 +1997,7 @@ fn paint_dynamic(cv: &mut Canvas, g: &Geo, i: &In, st: &Stash, paths: &mut Paths
     }
     if let Some(u) = up.filter(|u| 0.3 < *u && *u < 0.8) {
         // the spike shakes a few leaves loose
-        let (fp, _, _) = pals(md, low);
+        let (fp, _) = pals(md, low);
         for k in 0..4 {
             let v = (u - 0.3) / 0.5;
             let kf = k as f32;
@@ -1870,7 +2132,7 @@ mod tests {
             let gy = h - 8;
             let d = TreeData::mock(0.42, 0.0);
             let t0 = std::time::Instant::now();
-            let _ = Geo::build(gy, h, w - 4, false, None);
+            let _ = Geo::build(gy, h, w - 4, false, None, Some(w - 40), 1);
             eprintln!("{w}x{h} px: geometry built in {:.1} ms", t0.elapsed().as_secs_f64() * 1e3);
             let cases: [(&str, Option<(Kind, f32)>); 4] = [
                 ("at rest", None),
@@ -1894,7 +2156,19 @@ mod tests {
                         for (k, p) in cv.px.iter_mut().enumerate() {
                             *p = [60.0 + (k % 7) as f32, 120.0, 200.0]; // a fresh sky each frame
                         }
-                        let i = In { gy, ax: w - 4, d: &d, md: Mood::default(), free: 0.42, low: false, t: (rep * n + f) as f64 / 12.0, acts, duck: 0.0 };
+                        let i = In {
+                            gy,
+                            ax: w - 4,
+                            d: &d,
+                            md: Mood::default(),
+                            free: 0.42,
+                            low: false,
+                            t: (rep * n + f) as f64 / 12.0,
+                            acts,
+                            duck: 0.0,
+                            snow: false,
+                            wave: true,
+                        };
                         tree.draw(&mut cv, &i);
                     }
                     best = best.min(t0.elapsed().as_secs_f64() / n as f64 * 1e6);

@@ -382,6 +382,7 @@ fn garden_strip(buf: &mut Buffer, area: Rect, app: &mut App, rows: u16) {
     app.garden_rows = rows as i32;
     app.cv.pxc = pxc;
     app.cv.pyr = pyr;
+    app.cv.density = app.caps.density();
     app.cv.resize(w, h);
     // a garden too short to draw (a terminal only a few rows tall): leave it out rather than
     // draw a sky with no room below it (the scene needs its 8-px soil plus some sky)
@@ -415,6 +416,7 @@ fn garden_strip(buf: &mut Buffer, area: Rect, app: &mut App, rows: u16) {
         right_x: app.right_x,
         compact: app.compact,
         fade,
+        season: app.season,
     };
     // v2 closeup: the close-up (or its crossfade) replaces the garden while it's open
     if !app.closeup.frame(&mut app.cv, &mut app.garden, &si, &app.m.tracker, app.calm) {
@@ -821,6 +823,8 @@ fn run_table(buf: &mut Buffer, area: Rect, app: &App, fade: f32) -> u16 {
             if !tiny {
                 p.put_bg(c_ph, y, &fmt::trunc(&r.phase, (c_bar - c_ph - 1) as usize), if lb { TEAL2 } else { DIM }, rowbg, false);
             }
+            // the bar and its percentage glide to each new progress reading
+            let f = gv(app, &format!("run·{}", r.path.display()), f);
             bar(&mut p, c_bar, y, bar_w, f, r.status, lb, app.t, app.heat, rowbg);
             let pct = format!("{:.0}%", (f * 100.0).floor());
             p.put_bg(c_pct - pct.chars().count() as u16, y, &pct, TX, rowbg, false);
@@ -1539,6 +1543,39 @@ fn machine(buf: &mut Buffer, area: Rect, app: &mut App, fade: f32) {
     }
 }
 
+/// The value to draw for `key`: it glides toward each new reading between data ticks.
+fn gv(app: &App, key: &str, v: f32) -> f32 {
+    app.vals.borrow_mut().get(key, v)
+}
+
+/// A bar `w` cells wide, filled left to right by `segs` (value, colour) out of `total`, to an eighth
+/// of a cell: the cell where one segment ends shows it and the next one side by side. The empty
+/// track after the last segment is drawn in `track`.
+fn stacked(p: &mut Pen, x: u16, y: u16, w: u16, segs: &[(f32, Rgb)], total: f32, track: Rgb) {
+    let total = total.max(1e-6);
+    let w8 = w as f32 * 8.0;
+    let mut acc = 0.0f32;
+    let ends: Vec<(u32, Rgb)> = segs
+        .iter()
+        .map(|(v, c)| {
+            acc += v.max(0.0);
+            ((acc / total * w8).round().clamp(0.0, w8) as u32, *c)
+        })
+        .collect();
+    let col_at = |e: u32| ends.iter().find(|(end, _)| e < *end).map(|(_, c)| *c);
+    for k in 0..w {
+        let a = k as u32 * 8;
+        match (col_at(a), col_at(a + 7)) {
+            (None, _) => p.cell(x + k, y, "░", track, BG),
+            (Some(l), Some(r)) if l == r => p.cell(x + k, y, "█", l, BG),
+            (Some(l), r) => {
+                let e = ends.iter().map(|(e, _)| *e).find(|e| *e > a).unwrap_or(a + 8) - a;
+                p.cell(x + k, y, EIGHTHS[(e as usize).clamp(1, 7)], l, r.unwrap_or(BG));
+            }
+        }
+    }
+}
+
 /// Draw one Machine group at row `y` of the panel, in the column starting at `x0`, `cw` wide.
 fn machine_block(p: &mut Pen, app: &App, k: MB, x0: u16, y: u16, cw: u16, h: u16) {
     let s = &app.m.snap;
@@ -1599,28 +1636,21 @@ fn machine_block(p: &mut Pen, app: &App, k: MB, x0: u16, y: u16, cw: u16, h: u16
             let sys = (s.machine * total - s.user_cpu).max(0.0);
             segs.push(("other".into(), restu, hex(0xB4B2A9)));
             segs.push(("sys".into(), sys, DIM));
+            // every segment glides to its new share between ticks
+            for (name, v, _) in segs.iter_mut() {
+                *v = gv(app, &format!("who·{name}"), *v);
+            }
             p.put(x0 + 1, y, "WHO", FAINT);
-            let bwf = bw as f32;
-            let mut acc = 0.0;
-            let mut x = lab;
+            let bar: Vec<(f32, Rgb)> = segs.iter().map(|(_, v, c)| (*v, *c)).collect();
+            stacked(p, lab, y, bw, &bar, total, hex(0x3a3a36));
             let mut legend = lab;
             for (name, v, col) in &segs {
-                let n = ((acc + v) / total * bwf).round() - (acc / total * bwf).round();
-                for _ in 0..n as i32 {
-                    p.cell(x, y, "█", *col, BG);
-                    x += 1;
-                }
-                acc += v;
                 let l = format!("{} {:.0}%  ", name, v / total * 100.0);
                 if *v / total > 0.02 && legend + l.trim_end().chars().count() as u16 <= xr {
                     legend = p.put(legend, y + 1, &l, *col);
                 }
             }
-            while x < lab + bw {
-                p.cell(x, y, "░", hex(0x3a3a36), BG);
-                x += 1;
-            }
-            let idle = format!("idle {:.0}%", (1.0 - s.machine) * 100.0);
+            let idle = format!("idle {:.0}%", (1.0 - gv(app, "who·idle", s.machine)) * 100.0);
             if legend + idle.len() as u16 <= xr {
                 p.put(legend, y + 1, &idle, FAINT);
             }
@@ -1697,27 +1727,18 @@ fn machine_block(p: &mut Pen, app: &App, k: MB, x0: u16, y: u16, cw: u16, h: u16
             let used = m.app + m.wired + m.compressed;
             let mem_lab_col = if m.pressure >= 1 { mix(FAINT, ORG, breath(app, 1.6)) } else { FAINT };
             p.put(x0 + 1, y, "MEMORY", mem_lab_col);
-            let mut x = lab;
-            let mut acc = 0f32;
-            let bwm = bw.saturating_sub(12) as f32;
+            let bwm = bw.saturating_sub(12);
+            let bar: Vec<(f32, Rgb)> = msegs.iter().map(|(name, v, col)| (gv(app, &format!("mem·{name}"), *v as f32), *col)).collect();
+            stacked(p, lab, y, bwm, &bar, tot, hex(0x3a3a36));
+            let x = lab + bwm;
             let mut lx = lab;
             for (name, v, col) in msegs {
-                let n = ((acc + v as f32) / tot * bwm).round() - (acc / tot * bwm).round();
-                for _ in 0..n.max(0.0) as i32 {
-                    p.cell(x, y, "█", col, BG);
-                    x += 1;
-                }
-                acc += v as f32;
                 let item = format!("{} {}  ", name, gib(v));
                 if lx + item.trim_end().chars().count() as u16 <= xr {
                     lx = p.put(lx, y + 1, &item, col);
                 } else {
                     lx = xr;
                 }
-            }
-            while x < lab + bwm as u16 {
-                p.cell(x, y, "░", hex(0x3a3a36), BG);
-                x += 1;
             }
             p.put(x + 2, y, &format!("{} / {}", gib(used), gib(m.total)), TX);
             let fr = format!("free {}", gib(m.free));
@@ -1765,13 +1786,10 @@ fn machine_block(p: &mut Pen, app: &App, k: MB, x0: u16, y: u16, cw: u16, h: u16
             };
             let x = p.put(gx, gy, "GPU", FAINT);
             let x = if h >= 2 && !th_down { lab } else { x + 1 };
-            let g = s.gpu.unwrap_or(0.0);
+            let g = gv(app, "gpu", s.gpu.unwrap_or(0.0));
             let gw = 16u16.min(xr.saturating_sub(x + 6));
-            let filled = (g / 100.0 * gw as f32).round() as u16;
-            for k in 0..gw {
-                p.cell(x + k, gy, if k < filled { "█" } else { "░" }, if k < filled { TIP } else { hex(0x3a3a36) }, BG);
-            }
-            p.put(x + gw + 1, gy, &s.gpu.map(|g| format!("{g:.0}%")).unwrap_or("n/a".into()), TX);
+            stacked(p, x, gy, gw, &[(g, TIP)], 100.0, hex(0x3a3a36));
+            p.put(x + gw + 1, gy, &s.gpu.map(|_| format!("{g:.0}%")).unwrap_or("n/a".into()), TX);
         }
         MB::Graph => {
             // CPU history braille graph (and the live strip); tall panels give it more rows (up
@@ -1808,6 +1826,7 @@ fn machine_block(p: &mut Pen, app: &App, k: MB, x0: u16, y: u16, cw: u16, h: u16
                 let y = y + 1 + i as u16;
                 p.put(x0 + 1, y, &fmt::trunc(name, (10 + name_w - 8) as usize), *col);
                 let bx = lab + name_w;
+                let cpu = &gv(app, &format!("top·{name}"), *cpu);
                 let f = (cpu / maxc * bar_w as f32).round() as u16;
                 for k in 0..bar_w {
                     p.cell(bx + k, y, if k < f.max(1) { "▆" } else { " " }, if k < f.max(1) { heat_col(cpu / 100.0) } else { TX }, BG);

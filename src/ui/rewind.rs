@@ -182,7 +182,7 @@ pub fn tick(app: &mut App) {
 /// Crossfade from the frame on screen over what differs between `old` and the beds now drawn.
 fn refade(app: &mut App, old: &[Bed], full: bool) {
     let mut rects = std::mem::take(&mut app.rw.rects);
-    diff_rects(old, &app.rw.beds, app.cv.h - 8, &mut rects);
+    diff_rects(old, &app.rw.beds, app.garden.land.gy, &mut rects);
     if !full && rects.is_empty() {
         app.rw.rects = rects;
         return;
@@ -481,7 +481,7 @@ fn add_gone(app: &App, t: f64, beds: &mut Vec<Bed>, holes: &mut Vec<(usize, i32)
         let front = beds.iter().find(|b| b.name == proj && b.lift == 0);
         if let Some(f) = front
             && !beds.iter().any(|b| b.name == terrace)
-            && scene_h - 8 >= 34
+            && app.ground_y(app.cv.w, scene_h) >= 34
         {
             let dx = 13;
             let n = (((f.x1 - f.x0 - 14) / dx) + 1).max(1) as usize;
