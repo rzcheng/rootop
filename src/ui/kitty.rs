@@ -23,6 +23,14 @@ pub struct Caps {
     pub cell_h: u32,
 }
 
+impl Caps {
+    /// Scene density: scene px per today-px. The one place it comes from; fixed at 1 (an HD
+    /// look for graphics terminals would return 2 here).
+    pub fn density(&self) -> i32 {
+        1
+    }
+}
+
 struct Tile {
     id: u32,
     /// cells, absolute (terminal coordinates)

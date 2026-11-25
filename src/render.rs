@@ -211,6 +211,7 @@ pub fn mock_scene(
         right_x: (w - 36).max(135),
         compact: false,
         fade: 1.0,
+        season: crate::ui::garden::Season::now(),
     };
     if let Some((ev, at)) = event {
         // draw once to establish geometry, then fire the event at t - at and redraw at each step

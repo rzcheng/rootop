@@ -133,6 +133,7 @@ fn draw_scene(app: &mut App, cols: i32, rows: i32) {
         right_x: app.right_x,
         compact: app.compact,
         fade: ((app.t / 0.6) as f32).clamp(0.0, 1.0),
+        season: app.season,
     };
     app.garden.draw(&mut app.cv, &si);
     for x in 0..w {
@@ -157,6 +158,8 @@ pub fn capture(cfg: Config, demo: bool, cols: u16, rows: u16, warm: f64, n: usiz
     app.term = (cols, rows);
     app.calm = false;
     app.garden_rows = rows as i32;
+    // a 12-fps GIF of ~9.5 s: the Seedwyrm crosses in 6 s, so the loop closes once it is gone
+    app.garden.wyrm_secs = Some(6.0);
     if !demo && let Ok(mut g) = app.disk.sh.lock() {
         g.recent.clear(); // the quiet disk stand-in has made-up files: none on a real card
     }

@@ -987,6 +987,7 @@ mod tests {
             right_x: 360,
             compact: false,
             fade: 1.0,
+            season: Default::default(),
         };
         let n = 160;
         let t0 = std::time::Instant::now();

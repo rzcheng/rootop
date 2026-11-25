@@ -374,3 +374,78 @@ mod tests {
         l.end();
     }
 }
+
+/// Displayed numbers (bar lengths, percentages) eased toward each new reading every frame, so a
+/// data tick shows as a glide instead of a jump. Keyed by a stable name; entries not drawn for a
+/// while are dropped. `snap` (calm mode, or no frames between ticks) shows readings as they are.
+#[derive(Default)]
+pub struct Values {
+    m: std::collections::HashMap<String, (f32, f64)>,
+    dt: f32,
+    t: f64,
+    snap: bool,
+}
+
+impl Values {
+    /// Time constant of the glide (s): about 90% of the way in 0.6 s.
+    pub const TAU: f32 = 0.25;
+
+    /// Start a frame: `dt` seconds since the last one, `t` the app clock.
+    pub fn frame(&mut self, dt: f32, t: f64, snap: bool) {
+        self.dt = dt.max(0.0);
+        self.t = t;
+        self.snap = snap;
+        if self.m.len() > 96 {
+            self.m.retain(|_, (_, seen)| t - *seen < 10.0);
+        }
+    }
+
+    /// The value to draw for `key` this frame, gliding toward `target`.
+    pub fn get(&mut self, key: &str, target: f32) -> f32 {
+        if !target.is_finite() {
+            return target;
+        }
+        let (dt, t, snap) = (self.dt, self.t, self.snap);
+        match self.m.get_mut(key) {
+            Some((v, seen)) => {
+                // a value not drawn for a while (another view, a row that left) starts where it is
+                if snap || t - *seen > 2.0 || !v.is_finite() {
+                    *v = target;
+                } else {
+                    *v += (target - *v) * (1.0 - (-dt / Self::TAU).exp());
+                    if (target - *v).abs() <= 1e-3 * target.abs().max(1.0) {
+                        *v = target;
+                    }
+                }
+                *seen = t;
+                *v
+            }
+            None => {
+                self.m.insert(key.to_string(), (target, t));
+                target
+            }
+        }
+    }
+}
+
+#[cfg(test)]
+mod values_tests {
+    use super::Values;
+
+    #[test]
+    fn values_glide_toward_a_new_reading_and_snap_when_asked() {
+        let mut v = Values::default();
+        v.frame(1.0 / 16.0, 0.0, false);
+        assert_eq!(v.get("cpu", 10.0), 10.0); // first sight: as read
+        let mut last = 10.0;
+        for k in 1..=16 {
+            v.frame(1.0 / 16.0, k as f64 / 16.0, false);
+            let x = v.get("cpu", 50.0);
+            assert!(x > last && x <= 50.0, "monotone glide: {last} -> {x}");
+            last = x;
+        }
+        assert!(last > 45.0, "nearly there after a second: {last}");
+        v.frame(1.0 / 16.0, 1.1, true);
+        assert_eq!(v.get("cpu", 20.0), 20.0); // snap
+    }
+}

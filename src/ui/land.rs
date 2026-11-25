@@ -1,0 +1,569 @@
+//! The land behind the garden (A2 · Hearth Hill): how the garden's height is shared out
+//! (soil, horizon, hills), the far range and the forested ridge, overlapping hills with slope
+//! light and groves, a footpath, a far lake, meadow flowers and a lone tree, each only where
+//! there is room. Every plane is mixed toward the sky's horizon colour (farther is hazier), so
+//! the land follows the clock and the weather for free. All of it is static: the garden caches
+//! it with the sky rows and rebuilds it only when its inputs change.
+//!
+//! Sizes are written in today's scene pixels times `k`, the scene density (`Canvas::density`,
+//! 1 for now; an HD look would set 2).
+use super::color::*;
+
+/// The calendar season. It tints only the land (hills, crest and far trees, the grass lip, and
+/// snow on edges), never the Guardian's crown colours, which belong to the data.
+#[derive(Clone, Copy, PartialEq, Eq, Debug, Default, Hash)]
+pub enum Season {
+    Spring,
+    #[default]
+    Summer,
+    Autumn,
+    Winter,
+}
+
+impl Season {
+    /// The season of a month (0 = January), northern hemisphere.
+    pub fn of_month(m: u32) -> Season {
+        match m {
+            2..=4 => Season::Spring,
+            5..=7 => Season::Summer,
+            8..=10 => Season::Autumn,
+            _ => Season::Winter,
+        }
+    }
+    /// The season at a unix time (local date). `ROOTOP_SEASON=winter|spring|summer|autumn`
+    /// overrides it (for renders and checks).
+    pub fn at(unix: f64) -> Season {
+        if let Some(s) = Self::forced() {
+            return s;
+        }
+        let t = unix as libc::time_t;
+        let mut tm: libc::tm = unsafe { std::mem::zeroed() };
+        unsafe { libc::localtime_r(&t, &mut tm) };
+        Self::of_month(tm.tm_mon.clamp(0, 11) as u32)
+    }
+    pub fn now() -> Season {
+        let t = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_secs_f64()).unwrap_or(0.0);
+        Self::at(t)
+    }
+    fn forced() -> Option<Season> {
+        static F: std::sync::OnceLock<Option<Season>> = std::sync::OnceLock::new();
+        *F.get_or_init(|| match std::env::var("ROOTOP_SEASON").unwrap_or_default().to_lowercase().as_str() {
+            "spring" => Some(Season::Spring),
+            "summer" => Some(Season::Summer),
+            "autumn" | "fall" => Some(Season::Autumn),
+            "winter" => Some(Season::Winter),
+            _ => None,
+        })
+    }
+    pub fn id(self) -> u32 {
+        self as u32
+    }
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum Kind {
+    Hill,
+    Grass,
+    FarTree,
+}
+
+/// Tint a land colour for the season (never in the hellscape).
+pub fn season_tint(c: Rgb, s: Season, kind: Kind) -> Rgb {
+    match (s, kind) {
+        (Season::Winter, Kind::Hill) => mix(c, hex(0xe8eef6), 0.55),
+        (Season::Winter, Kind::Grass) => mix(c, hex(0xe8eef6), 0.75),
+        (Season::Winter, Kind::FarTree) => mix(c, hex(0xe8eef6), 0.35),
+        (Season::Autumn, Kind::Hill) => mix(c, hex(0xd8a24a), 0.22),
+        (Season::Autumn, Kind::FarTree) => mix(sat(c, 1.3), hex(0xe8902a), 0.55),
+        (Season::Spring, Kind::FarTree) => mix(c, hex(0xf4c0d1), 0.3),
+        _ => c,
+    }
+}
+
+/// Is a `w`×`h` px garden (at `pxc`×`pyr` px per cell) a portrait one? (cells are twice as tall
+/// as wide: a tall, narrow panel)
+pub fn is_portrait(w: i32, h: i32, pxc: i32, pyr: i32) -> bool {
+    let (cw, ch) = (w as f32 / pxc.max(1) as f32, h as f32 / pyr.max(1) as f32 * 2.0);
+    ch >= 0.75 * cw
+}
+
+/// One rolling hill: it rises on one side (alternating), overlaps the one behind it.
+#[derive(Clone, Copy, Debug)]
+pub struct Hill {
+    pub base: f32,
+    pub amp: f32,
+    pub cx: f32,
+    pub sig: f32,
+    pub seed: f32,
+    /// 0 far .. 1 nearest
+    pub near: f32,
+    /// haze: how much of the sky's horizon colour it takes
+    pub depth: f32,
+}
+
+impl Hill {
+    pub fn top(&self, x: f32, k: f32) -> f32 {
+        let g = ((x - self.cx) / self.sig).powi(2);
+        self.base - self.amp * (0.22 + 0.78 * (-g).exp()) - 1.2 * k * (x * 0.09 / k + self.seed).sin()
+    }
+}
+
+/// How the garden's height is shared out.
+#[derive(Clone, Debug)]
+pub struct Land {
+    /// scene density (px per today-px)
+    pub k: f32,
+    pub w: i32,
+    pub h: i32,
+    pub portrait: bool,
+    /// soil rows below the ground line `gy`
+    pub soil: i32,
+    pub gy: i32,
+    /// where the land meets the sky (about halfway down the air)
+    pub horizon: i32,
+    /// the far range's height above the horizon
+    pub mh: f32,
+    pub hills: Vec<Hill>,
+}
+
+/// Share the height out: soil about 15% (22% in portrait), never under 8 px; the horizon
+/// halfway down the air (46% in portrait); one hill per ~24 px of land, at most 4.
+pub fn layout(w: i32, h: i32, portrait: bool, k: i32) -> Land {
+    let soil = ((h as f32 * if portrait { 0.22 } else { 0.15 }).round() as i32).max(8 * k.max(1));
+    layout_at(w, h, h - soil, portrait, k)
+}
+
+/// The same sharing out above a given ground line (the Disk view's panel fits its own).
+pub fn layout_at(w: i32, h: i32, gy: i32, portrait: bool, k: i32) -> Land {
+    let kf = k.max(1) as f32;
+    let soil = h - gy;
+    let air = gy as f32;
+    let horizon = gy - ((air * if portrait { 0.46 } else { 0.5 }).round() as i32).max(4 * k.max(1));
+    let span = (gy - horizon) as f32;
+    let n = ((span / (24.0 * kf)).round() as i32).clamp(1, 4) as usize;
+    let mh = (4.0 * kf).max((horizon as f32 * 0.5).min(40.0 * kf));
+    let wf = w as f32;
+    let hills = (0..n)
+        .map(|i| {
+            let near = (i + 1) as f32 / n as f32;
+            let base = horizon as f32 + span * near.powf(1.15);
+            let cx = wf * (if i % 2 == 0 { 0.22 } else { 0.74 } + 0.08 * (hs(i as f32, 3.0) - 0.5));
+            let sig = if portrait { wf * (0.45 + 0.1 * i as f32) } else { wf * (0.3 + 0.08 * i as f32) };
+            let amp = if n > 1 { span / n as f32 * (1.1 + 0.6 * near) } else { span * 0.7 };
+            Hill { base, amp, cx, sig, seed: 2.0 + i as f32 * 1.7, near, depth: 0.48 * (1.0 - near) + 0.08 }
+        })
+        .collect();
+    Land { k: kf, w, h, portrait, soil, gy, horizon, mh, hills }
+}
+
+impl Land {
+    /// The far range's top edge (rounded mountains, two-thirds lost in haze).
+    pub fn far_top(&self, x: f32) -> f32 {
+        let f = 0.03 / self.k;
+        let v = (0.5 + 0.5 * (x * f + 1.0).cos()).powf(1.6) * 0.8 + 0.2 * (0.5 + 0.5 * (x * f * 2.3 + 1.0).sin());
+        self.horizon as f32 + 2.0 * self.k - self.mh * v
+    }
+    /// The forested ridge in front of it.
+    pub fn ridge_top(&self, x: f32) -> f32 {
+        let f = 0.05 / self.k;
+        let v = 0.55 + 0.3 * (x * f + 3.3).sin() + 0.15 * (x * f * 2.7 + 3.3 * 2.3).sin();
+        self.horizon as f32 + 3.0 * self.k - self.mh * 0.42 * v
+    }
+    /// The hill the hellscape's volcano and flame wall take (the second one, or the only one).
+    pub fn volcano_hill(&self) -> usize {
+        1.min(self.hills.len().saturating_sub(1))
+    }
+    /// The volcano: its x, the crest it stands on, and its height.
+    pub fn volcano(&self) -> (f32, f32, f32) {
+        // (between the beds and the tree, where today's garden has always had it)
+        let hl = &self.hills[self.volcano_hill()];
+        let vc = (self.w as f32 * 0.72).round();
+        let vh = 15.0 * self.fire_scale();
+        (vc, hl.top(vc, self.k), vh)
+    }
+    /// How big the hellscape's set pieces are drawn (the volcano, the flame wall): with the far
+    /// range's height, so they stay in proportion to the land in a big window.
+    pub fn fire_scale(&self) -> f32 {
+        (self.mh / 10.0).clamp(0.6, 1.8)
+    }
+    /// The volcano's skyline at x (its crater dips 2 px).
+    pub fn volcano_top(&self, x: f32) -> f32 {
+        let (vc, base, vh) = self.volcano();
+        let d = (x - vc).abs();
+        let mut h = (vh - d * 0.62).max(0.0);
+        if d < 2.5 * self.k {
+            h -= 2.0 * self.k;
+        }
+        let hl = &self.hills[self.volcano_hill()];
+        (base.min(hl.top(x, self.k)) - h).round()
+    }
+}
+
+pub fn hs(a: f32, b: f32) -> f32 {
+    let x = ((a as f64) * 12.9898 + (b as f64) * 78.233).sin() * 43758.5453;
+    (x - x.floor()) as f32
+}
+fn sm(a: f32, b: f32, x: f32) -> f32 {
+    let t = ((x - a) / (b - a)).clamp(0.0, 1.0);
+    t * t * (3.0 - 2.0 * t)
+}
+pub fn sat(c: Rgb, k: f32) -> Rgb {
+    let g = (c[0] + c[1] + c[2]) / 3.0;
+    [g + (c[0] - g) * k, g + (c[1] - g) * k, g + (c[2] - g) * k]
+}
+
+/// Grading of a land material for the light: the time of day (phase weights dawn, day, dusk,
+/// night, as the sky crossfades them), busy and sweaty warmth, a calm garden's extra colour,
+/// the desert's yellow cast, then haze toward the sky's horizon colour by depth.
+#[derive(Clone, Copy, Debug)]
+pub struct Grade {
+    pub w: [f32; 4],
+    pub warm: f32,
+    pub calm: f32,
+    pub desert: f32,
+    pub bot: Rgb,
+}
+
+impl Grade {
+    pub fn g(&self, c: Rgb, depth: f32) -> Rgb {
+        let [wa, wd, wk, wn] = self.w;
+        let mut o = [0.0f32; 3];
+        let dawn = {
+            let m = mix(c, hex(0xC9A0C8), 0.16);
+            [m[0] * 0.95, m[1] * 0.9, m[2] * 0.95]
+        };
+        let dusk = mix([c[0], c[1] * 0.8, c[2] * 0.82], hex(0x6a3a6a), 0.16);
+        let night = mix([c[0] * 0.5, c[1] * 0.58, c[2] * 0.85], hex(0x0e1430), 0.42);
+        for i in 0..3 {
+            o[i] = dawn[i] * wa + c[i] * wd + dusk[i] * wk + night[i] * wn;
+        }
+        let mut o = mix(o, hex(0xD98A40), 0.16 * self.warm);
+        if self.calm > 0.0 {
+            o = sat(o, 1.0 + 0.06 * self.calm);
+        }
+        o = mix(o, YEL, 0.1 * self.desert);
+        mix(o, self.bot, depth)
+    }
+    /// The night share of the light (for glows that only show after dark).
+    pub fn night(&self) -> f32 {
+        self.w[3]
+    }
+}
+
+/// The exact colour the 256-colour palette shows for `c` (no dither: a flat fill).
+pub fn snap256(c: Rgb) -> Rgb {
+    let i = nearest256(c, 0.0);
+    if i >= 232 {
+        let v = 8.0 + (i - 232) as f32 * 10.0;
+        return [v, v, v];
+    }
+    const CUBE: [f32; 6] = [0.0, 95.0, 135.0, 175.0, 215.0, 255.0];
+    let j = (i - 16) as usize;
+    [CUBE[j / 36], CUBE[(j / 6) % 6], CUBE[j % 6]]
+}
+
+/// A static layer the size of the air (rows 0..gy), set pixel by pixel.
+pub struct Layer {
+    pub w: i32,
+    pub h: i32,
+    pub px: Vec<Option<Rgb>>,
+}
+impl Layer {
+    pub fn new(w: i32, h: i32) -> Self {
+        Layer { w, h, px: vec![None; (w.max(0) * h.max(0)) as usize] }
+    }
+    #[inline]
+    pub fn set(&mut self, x: i32, y: i32, c: Rgb) {
+        if x >= 0 && y >= 0 && x < self.w && y < self.h {
+            self.px[(y * self.w + x) as usize] = Some(c);
+        }
+    }
+    /// Blend over what this layer already holds there (nothing yet: `under`).
+    fn blend(&mut self, x: i32, y: i32, c: Rgb, a: f32, under: Rgb) {
+        if x >= 0 && y >= 0 && x < self.w && y < self.h {
+            let i = (y * self.w + x) as usize;
+            let b = self.px[i].unwrap_or(under);
+            self.px[i] = Some(mix(b, c, a));
+        }
+    }
+    fn disc(&mut self, cx: f32, cy: f32, r: f32, c: Rgb) {
+        for y in (cy - r - 1.0).floor() as i32..=(cy + r + 1.0).ceil() as i32 {
+            for x in (cx - r - 1.0).floor() as i32..=(cx + r + 1.0).ceil() as i32 {
+                if (x as f32 - cx).hypot(y as f32 - cy) <= r {
+                    self.set(x, y, c);
+                }
+            }
+        }
+    }
+}
+
+/// What the land builder needs besides the layout.
+pub struct Look<'a> {
+    pub grade: Grade,
+    pub season: Season,
+    /// the sun's (or moon's) x: slopes facing it are lit, and the light fades out right under it
+    pub sun_x: f32,
+    /// 256 colours: each hill one flat colour (smooth light would band into patches)
+    pub flat: bool,
+    /// where the footpath leaves the garden (between the last bed and the tree)
+    pub gate: f32,
+    /// the trunk's x and the crown's width (groves keep clear of the tree; the lake's size)
+    pub tree_x: f32,
+    pub crown_w: f32,
+    /// the sky colour of a row (for the far cloud streaks)
+    pub sky: &'a dyn Fn(i32) -> Rgb,
+    /// clouds and the path, lake and flowers are left out (the hellscape covers the land)
+    pub quiet: bool,
+}
+
+/// The far planes (cover 1: far range and forested ridge), the near planes (cover 2: hills,
+/// groves, path, lake, flowers, the lone tree) and the far cloud streaks (drawn on the sky rows).
+pub struct Planes {
+    pub far: Layer,
+    pub near: Layer,
+    pub streaks: Layer,
+}
+
+pub fn build(land: &Land, lk: &Look) -> Planes {
+    let (w, gy) = (land.w, land.gy);
+    let k = land.k;
+    let wf = w as f32;
+    let g = &lk.grade;
+    let flat = |c: Rgb| if lk.flat { snap256(c) } else { c };
+    let mut far = Layer::new(w, gy);
+    let mut near = Layer::new(w, gy);
+    let mut streaks = Layer::new(w, gy);
+    let horizon = land.horizon as f32;
+    let sky_h = horizon;
+    // ---- far cloud streaks: flat, barely there, near the horizon (their count follows the sky)
+    if !lk.quiet {
+        let night = g.night();
+        let bot = g.bot;
+        let cc = mix(mix(WHITE, bot, 0.2), mix(hex(0x3a4070), bot, 0.3), night);
+        let n = ((wf * sky_h / 2600.0 / (k * k)) as i32).clamp(1, 12);
+        for i in 0..n {
+            let fi = i as f32;
+            let x = hs(fi, 4.4) * wf;
+            let y = (horizon - 4.0 * k - hs(fi, 6.1) * sky_h * 0.25).round();
+            let len = ((8.0 + hs(fi, 2.0) * 14.0) * k) as i32;
+            for j in 0..len {
+                let xi = (x + j as f32).round() as i32;
+                streaks.blend(xi, y as i32, cc, 0.25, (lk.sky)(y as i32));
+                if (2.0 * k) < j as f32 && (j as f32) < 10.0 * k {
+                    streaks.blend(xi + (2.0 * k) as i32, y as i32 - 1, cc, 0.2, (lk.sky)(y as i32 - 1));
+                }
+            }
+        }
+    }
+    // ---- the far range (snow on its peaks) and the forested ridge before it
+    let far_c = flat(season_tint(g.g(hex(0x5a78a8), 0.6), lk.season, Kind::Hill));
+    let snow = flat(g.g(hex(0xf2f6fb), 0.45));
+    let ridge_c = flat(season_tint(g.g(hex(0x3f6a5a), 0.5), lk.season, Kind::Hill));
+    let ridge_hi = flat(mix(ridge_c, WHITE, 0.08));
+    let ridge_dk = flat(mix(ridge_c, BLACK, 0.06));
+    for x in 0..w {
+        let xf = x as f32;
+        let t = land.far_top(xf).round() as i32;
+        for y in t.max(0)..gy {
+            let peak = (y - t) < (2.0 * k) as i32 && (t as f32) < horizon - land.mh * 0.55;
+            far.set(x, y, if peak { snow } else { far_c });
+        }
+        let t = land.ridge_top(xf).round() as i32;
+        for y in t.max(0)..gy {
+            far.set(x, y, if y == t { ridge_hi } else { ridge_c });
+        }
+    }
+    // the forest along the ridge: tiny round tops on its edge
+    let mut x = 2.0;
+    while x < wf {
+        far.disc(x, land.ridge_top(x) + 0.5 * k, 1.2 * k, ridge_dk);
+        x += (2.0 + hs(x, 5.0) * 3.0) * k;
+    }
+    // ---- the hills, far to near: each lit on its sun-facing slope (fading out under the sun),
+    // a few groves on each, the footpath winding back to the horizon through them
+    let n = land.hills.len();
+    let span = (gy as f32 - horizon).max(1.0);
+    let far_x = wf * if land.portrait { 0.3 } else { 0.42 };
+    let path_on = n >= 2 && !lk.quiet;
+    let path_at = |y: f32| -> (f32, f32) {
+        let kk = ((y - horizon) / span).clamp(0.0, 1.0);
+        let x = far_x + (lk.gate - far_x) * kk.powf(1.6) + (kk * 7.0).sin() * wf * 0.05 * (1.0 - kk * 0.5);
+        (x, (0.4 + 3.2 * kk.powf(1.5)) * k)
+    };
+    const GREENS: [u32; 4] = [0x5e8a58, 0x6a9a50, 0x587f4c, 0x72a052];
+    for (i, hl) in land.hills.iter().enumerate() {
+        let green = hex(GREENS[i % 4]);
+        let dep = hl.depth;
+        let col = season_tint(g.g(green, dep), lk.season, Kind::Hill);
+        let lit_c = mix(col, g.g(hex(0xd8ecc0), dep), 0.18);
+        let shade_c = mix(col, g.g(hex(0x2a4a36), dep), 0.14);
+        let (fcol, ftop) = (flat(col), flat(mix(col, WHITE, 0.1)));
+        for x in 0..w {
+            let xf = x as f32;
+            let top = hl.top(xf, k);
+            let t = top.round() as i32;
+            let slope = (hl.top(xf + 6.0 * k, k) - hl.top(xf - 6.0 * k, k)) / (12.0 * k);
+            let face = (if lk.sun_x > xf { slope } else { -slope }) * sm(0.0, 30.0 * k, (lk.sun_x - xf).abs());
+            let kk = sm(0.05, 0.5, face.abs());
+            for y in t.max(0)..gy {
+                let c = if lk.flat {
+                    if y == t { ftop } else { fcol }
+                } else if y == t {
+                    mix(col, WHITE, 0.06 + if face > 0.0 { 0.06 * kk } else { 0.0 })
+                } else if face > 0.0 {
+                    mix(col, lit_c, kk * if (y - t) < (8.0 * k) as i32 { 1.0 } else { 0.55 })
+                } else {
+                    mix(col, shade_c, kk)
+                };
+                near.set(x, y, c);
+            }
+        }
+        // groves of 3-7 round trees, bigger on nearer hills (the Guardian's own species far off)
+        let tcol = flat(season_tint(g.g(hex(0x3e6c44), dep * 0.9), lk.season, Kind::FarTree));
+        let thi = flat(mix(tcol, WHITE, 0.22));
+        let tdk = flat(mix(tcol, BLACK, 0.22));
+        let tlit = flat(mix(tcol, WHITE, 0.1));
+        // (bigger on nearer hills, and smaller in a short land, where they would crowd the beds)
+        let r0 = (0.9 + 2.8 * hl.near) * k * (span / (60.0 * k)).clamp(0.4, 1.0);
+        let groves = 2 + if wf > 300.0 * k { 1 } else { 0 };
+        for gi in 0..groves {
+            let gx = wf * hs((gi + i * 7) as f32, 5.3);
+            if i == n - 1 && (gx - lk.tree_x).abs() < lk.crown_w * 0.6 {
+                continue;
+            }
+            let m = 3 + (hs(gi as f32, (i + 1) as f32) * 5.0) as usize;
+            for j in 0..m {
+                let jf = j as f32;
+                let x = gx + (jf - m as f32 / 2.0) * r0 * 1.5 + hs(jf, gi as f32) * r0;
+                let r = r0 * (0.7 + 0.6 * hs(x, i as f32));
+                let y = hl.top(x, k) - r * 0.5 + 0.6 + if j % 2 == 1 { hs(jf, 9.0) * r0 } else { 0.0 };
+                near.disc(x, y, r, tcol);
+                if r > 2.2 * k {
+                    // round: a lit cap at the top left, a shaded underside at the bottom right
+                    near.disc(x - r * 0.3, y - r * 0.35, r * 0.5, tlit);
+                    near.disc(x + r * 0.35, y + r * 0.4, r * 0.45, tdk);
+                }
+                near.set((x - r * 0.4).round() as i32, (y - r * 0.5).round() as i32, thi);
+            }
+        }
+        // a lone tree on the nearest crest
+        if i == n - 1 && n >= 2 {
+            let lx = (wf * if land.portrait { 0.12 } else { 0.08 }).round();
+            let ly = hl.top(lx, k);
+            let bark = flat(g.g(hex(0x5a463a), dep));
+            for kk in 0..(r0 * 1.2) as i32 {
+                for q in 0..k as i32 {
+                    near.set(lx as i32 + q, (ly - kk as f32).round() as i32, bark);
+                }
+            }
+            near.disc(lx, ly - r0 * 2.0, r0 * 1.3, tcol);
+            near.set((lx - r0 * 0.5).round() as i32, (ly - r0 * 2.6).round() as i32, thi);
+        }
+        // the footpath, where this hill shows (nearer hills cover it in turn)
+        if path_on {
+            let pc = flat(g.g(mix(hex(0xc8b48a), green, 0.25), dep * 0.8));
+            let y0 = (hl.base - hl.amp - 2.0 * k).max(horizon) as i32;
+            for y in y0..gy {
+                let (px, pw) = path_at(y as f32);
+                let (xa, xb) = ((px - pw / 2.0).round() as i32, (px + pw / 2.0).round() as i32);
+                for x in xa..=xb.max(xa) {
+                    if y > hl.top(x as f32, k).round() as i32 {
+                        near.set(x, y, pc);
+                    }
+                }
+            }
+        }
+        // a far lake in tall gardens: it catches the sky
+        if i == 0 && n >= 3 && !lk.quiet {
+            let lx0 = wf * 0.08;
+            let lx1 = lx0 + (wf * 0.28).min(lk.crown_w * 0.8);
+            let ly = hl.top((lx0 + lx1) / 2.0, k) + 2.0 * k;
+            for y in ly as i32..(ly + 3.0 * k) as i32 {
+                let dy = y as f32 - ly;
+                for x in (lx0 + dy * 3.0) as i32..(lx1 - dy * 4.0) as i32 {
+                    if (y as f32) > hl.top(x as f32, k) + k {
+                        let mut c = mix(g.bot, g.g(hex(0x2b5a6a), 0.0), 0.2 + 0.12 * dy / k);
+                        if y == ly as i32 + 1 && hs((x / 2) as f32, y as f32) < 0.3 {
+                            c = mix(c, WHITE, 0.35);
+                        }
+                        near.set(x, y, flat(c));
+                    }
+                }
+            }
+        }
+        // meadow flowers in the nearest hill
+        if i == n - 1 && n >= 2 && !lk.quiet && lk.season != Season::Winter {
+            let fl = [hex(0xf4c0d1), hex(0xfbeaf0), hex(0xfac775)];
+            for j in 0..(wf / 6.0 / k) as i32 {
+                let jf = j as f32;
+                let fx = hs(jf, 1.9) * wf;
+                let top = hl.top(fx, k);
+                let fy = top + 2.0 * k + hs(jf, 4.2) * (gy as f32 - top - 3.0 * k);
+                if fy < gy as f32 - k {
+                    near.set(fx.round() as i32, fy.round() as i32, flat(g.g(fl[j as usize % 3], dep * 0.6)));
+                }
+            }
+        }
+    }
+    Planes { far, near, streaks }
+}
+
+/// The hellscape's land: every plane a black ridge lit crimson along its top, hazed toward the
+/// burning horizon by depth. Returns each pixel's cover: 1 the far planes (and the hills
+/// behind the volcano's), 2 the volcano's hill and nearer ones (the flame wall burns behind
+/// them), 3 the volcano (its smoke rises behind it). `px` is the hell canvas (w × gy).
+pub fn hell(land: &Land, px: &mut [Rgb], cover: &mut [u8], haze: Rgb) {
+    let (w, gy) = (land.w, land.gy);
+    let k = land.k;
+    let tone = |c: Rgb, depth: f32| mix(c, haze, depth);
+    let mut put = |x: i32, y: i32, c: Rgb, cv: u8| {
+        if x >= 0 && y >= 0 && x < w && y < gy {
+            let i = (y * w + x) as usize;
+            px[i] = c;
+            cover[i] = cv;
+        }
+    };
+    let plane = |top: f32, y: i32, depth: f32| -> Rgb {
+        let t = top.round() as i32;
+        tone(
+            if y == t {
+                hex(0x6a1a18)
+            } else if y == t + 1 {
+                hex(0x3a0c12)
+            } else {
+                hex(0x24070c)
+            },
+            depth,
+        )
+    };
+    for x in 0..w {
+        let xf = x as f32;
+        let t = land.far_top(xf);
+        for y in (t.round() as i32).max(0)..gy {
+            put(x, y, plane(t, y, 0.45), 1);
+        }
+        let t = land.ridge_top(xf);
+        for y in (t.round() as i32).max(0)..gy {
+            put(x, y, plane(t, y, 0.35), 1);
+        }
+    }
+    let v = land.volcano_hill();
+    for (i, hl) in land.hills.iter().enumerate() {
+        for x in 0..w {
+            let t = hl.top(x as f32, k);
+            for y in (t.round() as i32).max(0)..gy {
+                put(x, y, plane(t, y, hl.depth * 0.55), if i < v { 1 } else { 2 });
+            }
+        }
+    }
+    // the volcano: a cone on the crest of its hill
+    let (vc, _, vh) = land.volcano();
+    let hl = land.hills[v];
+    for x in (vc - vh / 0.62 - 1.0) as i32..=(vc + vh / 0.62 + 1.0) as i32 {
+        let top = land.volcano_top(x as f32).round() as i32;
+        let floor = hl.top(x as f32, k).round() as i32;
+        for y in top.max(0)..=floor {
+            put(x, y, if y == top { hex(0x5c1818) } else { hex(0x1a0608) }, 3);
+        }
+    }
+}

@@ -207,7 +207,7 @@ pub fn load() -> (Config, Option<String>) {
         Ok(s) => match toml::from_str::<Config>(&s) {
             Ok(mut c) => {
                 c.tick_secs = c.tick_secs.clamp(MIN_TICK, 10.0);
-                c.fps = c.fps.clamp(4.0, 30.0);
+                c.fps = c.fps.clamp(4.0, 60.0);
                 c.fps_unfocused = c.fps_unfocused.clamp(2.0, c.fps);
                 (c, None)
             }

@@ -40,8 +40,24 @@ fn orphans(a: &Canvas, b: &Canvas) -> Vec<(i32, i32)> {
 
 /// Clusters (8-connected) of at least 2 px among pixels that appeared or vanished.
 pub fn pops(a: &Canvas, b: &Canvas) -> Vec<(usize, (i32, i32))> {
+    clusters([orphans(a, b), orphans(b, a)], b.h)
+}
+
+/// The pops of one actor: pixels it drew (they differ from `ta` / `tb`, the same frames without
+/// it) that appeared or vanished with nothing alike within 2 px, where the garden itself held
+/// still. Background it covers or uncovers as it moves is not its pop, nor is a bee crossing it.
+fn actor_pops(a: &Canvas, b: &Canvas, ta: &Canvas, tb: &Canvas) -> Vec<(usize, (i32, i32))> {
+    let still = |x: i32, y: i32| (-1..=1).all(|dy| (-1..=1).all(|dx| d(ta.get(x + dx, y + dy), tb.get(x + dx, y + dy)) <= T_HARD));
+    let mut appear = orphans(a, b);
+    appear.retain(|&(x, y)| d(b.get(x, y), tb.get(x, y)) > T_HARD && still(x, y));
+    let mut vanish = orphans(b, a);
+    vanish.retain(|&(x, y)| d(a.get(x, y), ta.get(x, y)) > T_HARD && still(x, y));
+    clusters([appear, vanish], b.h)
+}
+
+fn clusters(sets: [Vec<(i32, i32)>; 2], h: i32) -> Vec<(usize, (i32, i32))> {
     let mut res = vec![];
-    for mut s in [orphans(a, b), orphans(b, a)] {
+    for mut s in sets {
         while let Some(p) = s.pop() {
             let (mut st, mut n) = (vec![p], 1);
             while let Some((x, y)) = st.pop() {
@@ -58,7 +74,8 @@ pub fn pops(a: &Canvas, b: &Canvas) -> Vec<(usize, (i32, i32))> {
             }
             // (through the soil line is the way sprouts leave and arrive: sinking into it, or
             // rising out of it, is the exit and the entrance, not a pop)
-            let soil = (b.h - 8 - 2..=b.h - 8).contains(&p.1);
+            let gy = crate::ui::land::layout(1000, h, false, 1).gy;
+            let soil = (gy - 2..=gy).contains(&p.1);
             if n >= 2 && !soil {
                 res.push((n, p));
             }
@@ -79,19 +96,25 @@ struct Scene {
     g: Garden,
     cv: Canvas,
     prev: Option<Canvas>,
+    hour: f64,
+    /// names its frames in MOTION_DUMP
+    tag: String,
 }
 
 impl Scene {
     fn new(w: i32) -> Self {
         let mut g = Garden::new();
         g.tree_data = super::super::tree::TreeData::mock(0.4, 0.0);
-        Scene { g, cv: Canvas::new(w, 52), prev: None }
+        Scene { g, cv: Canvas::new(w, 52), prev: None, hour: 13.0, tag: String::new() }
+    }
+    fn sized(w: i32, h: i32, hour: f64) -> Self {
+        Scene { cv: Canvas::new(w, h), hour, ..Scene::new(w) }
     }
     /// Draw one frame; returns the pops against the previous frame (same size only).
     fn frame(&mut self, beds: &[Bed], t: f64, heat: f32) -> Vec<(usize, (i32, i32))> {
         let si = SceneIn {
             t,
-            hour: 13.0,
+            hour: self.hour,
             heat,
             change_t: -9.0,
             mem: 0.0,
@@ -103,9 +126,10 @@ impl Scene {
             right_x: self.cv.w - 36,
             compact: false,
             fade: 1.0,
+            season: Default::default(),
         };
         self.g.draw(&mut self.cv, &si);
-        dump(&self.cv, &format!("{}-{:.4}", std::thread::current().name().unwrap_or("x").rsplit("::").next().unwrap_or("x"), t));
+        dump(&self.cv, &format!("{}{}-{:.4}", std::thread::current().name().unwrap_or("x").rsplit("::").next().unwrap_or("x"), self.tag, t));
         let p = match &self.prev {
             Some(a) if a.w == self.cv.w && a.h == self.cv.h => pops(a, &self.cv),
             _ => vec![],
@@ -203,7 +227,7 @@ fn the_seedwyrm_cut_by_a_storm_fades_and_its_act_ends_softly() {
     let mut t = 10.0;
     s.frame(&beds, t, 1.0);
     s.g.ev_tree(Kind::Wyrm, t, Some(28.0));
-    while t < 10.0 + 7.0 {
+    while t < 10.0 + 40.0 {
         t += dt;
         let p = s.frame(&beds, t, 1.0);
         let playing = !s.g.choreo.active(t).0.is_empty();
@@ -211,6 +235,118 @@ fn the_seedwyrm_cut_by_a_storm_fades_and_its_act_ends_softly() {
         if was && !playing {
             assert_smooth("wyrm end", t, &p);
         }
+    }
+}
+
+/// Every look, a whole flight at the app's 16 fps, frame by frame: out of the crown, wings,
+/// ribbons and tails, the face, the seed's fall and landing, and out over the left edge. By day,
+/// at night in the hellscape, and in a short garden (the 6-px form in front of the sprouts).
+#[test]
+fn every_seedwyrm_look_flies_a_whole_flight_without_a_pop() {
+    let beds = [bed("demo-lab", 4, 90, vec![sprout("a", 8), sprout("b", 23)], 0, 0)];
+    for (w, h, hour, heat) in [
+        (170, 52, 13.0, 1.0),
+        (170, 52, 23.0, 1.0),
+        (170, 52, 23.0, 3.0),
+        (120, 26, 13.0, 1.0),
+        (120, 26, 23.0, 3.0),
+        (240, 70, 19.0, 2.0),
+        (80, 40, 23.0, 1.0),
+    ] {
+        for look in 0..crate::ui::sky::N_LOOKS as u32 {
+            let mut s = Scene::sized(w, h, hour);
+            s.tag = format!("-l{look}-{w}x{h}-h{hour}");
+            s.g.choreo.wyrm_n = look;
+            // the same garden with the same flight, not drawn: only what the wyrm drew counts
+            // (bees, the sprouts' flame hats and the crown's flicker on fire are the garden's)
+            let mut base = Scene::sized(w, h, hour);
+            let dt = 1.0 / 16.0;
+            let mut t = 10.0;
+            for _ in 0..8 {
+                s.frame(&beds, t, heat); // settle (the bees, the eased heat)
+                base.frame(&beds, t, heat);
+                t += dt;
+            }
+            s.g.ev_tree(Kind::Wyrm, t, Some(28.0));
+            base.g.ev_tree(Kind::Wyrm, t, Some(28.0));
+            let (mut flew, mut px) = (0, None::<f32>);
+            let copy = |c: &Canvas| {
+                let mut k = Canvas::new(c.w, c.h);
+                k.px.copy_from_slice(&c.px);
+                k
+            };
+            let (mut wa, mut ta) = (copy(&s.cv), copy(&base.cv));
+            loop {
+                s.frame(&beds, t, heat);
+                crate::ui::sky::GHOST.with(|g| g.set(true));
+                base.frame(&beds, t, heat);
+                crate::ui::sky::GHOST.with(|g| g.set(false));
+                let mut p = actor_pops(&wa, &s.cv, &ta, &base.cv);
+                (wa, ta) = (copy(&s.cv), copy(&base.cv));
+                // (passing behind the thermometer's glass, the sun in a short garden, and out past
+                // the left edge, is occlusion, not a pop: features slip behind an edge; nothing
+                // else is excused)
+                let small = s.g.tree.small();
+                let (x0, y0, x1, y1) = Dock::bbox(s.g.dock.pos.0.round(), s.g.dock.pos.1.round(), small);
+                // (and, in a short garden, behind the sun's disc)
+                let (sx, sy) = (s.g.sunx, s.g.suny);
+                let short = s.g.tree.short();
+                let sun = |x: i32, y: i32| short && (x as f32 - sx).powi(2) + (y as f32 - sy).powi(2) <= 12.0f32.powi(2);
+                p.retain(|&(_, (x, y))| !((x0 - 3.0..=x1 + 3.0).contains(&(x as f32)) && (y0 - 3.0..=y1 + 3.0).contains(&(y as f32))) && x > 2 && !sun(x, y));
+                if std::env::var("WYRM_ALL").is_ok() {
+                    if !p.is_empty() {
+                        eprintln!("POP look {look} {w}x{h} h{hour} heat {heat} t={t:.4}: {p:?}");
+                    }
+                } else {
+                    assert_smooth(&format!("look {look} {w}x{h} h{hour} heat {heat}"), t, &p);
+                }
+                match s.g.choreo.flight(t) {
+                    Some((u, dur, _, _, _)) => {
+                        flew += 1;
+                        // under a pixel a frame along its path
+                        let x = s.g.choreo.wyrm_dur.map(|_| u * dur).unwrap_or(0.0);
+                        if let Some(l) = px {
+                            assert!(x >= l, "time runs on");
+                        }
+                        px = Some(x);
+                    }
+                    None if flew > 0 => break,
+                    None => {}
+                }
+                t += dt;
+                assert!(t < 120.0, "the flight ends");
+            }
+            assert!(flew > 16 * 6, "look {look}: flew {flew} frames");
+        }
+    }
+}
+
+/// A resize mid-flight: the wyrm finishes its path in the new layout from where it was (mapped
+/// by width, like every actor), without restarting, and its seed still lands on the bed.
+#[test]
+fn the_seedwyrm_keeps_flying_through_a_resize() {
+    let beds = [bed("demo-lab", 4, 90, vec![sprout("a", 8), sprout("b", 23)], 0, 0)];
+    let mut s = Scene::new(170);
+    let dt = 1.0 / 16.0;
+    let mut t = 10.0;
+    s.frame(&beds, t, 1.0);
+    s.g.ev_tree(Kind::Wyrm, t, Some(28.0));
+    let mut last: Option<(f32, f32)> = None;
+    for k in 0..(16 * 40) {
+        if k == 16 * 4 {
+            s.cv = Canvas::new(200, 52); // the window widens mid-flight
+        }
+        s.frame(&beds, t, 1.0);
+        let Some((u, dur, ..)) = s.g.choreo.flight(t) else { break };
+        let (x, _) = crate::ui::sky::AT.with(|a| a.get());
+        if let Some((lu, lx)) = last {
+            assert!(u > lu, "it never restarts");
+            // mapped by width: at most the 30 px the window grew, once; else under 2 px a frame
+            let step = (x - lx).abs();
+            assert!(step < 2.0 || (k == 16 * 4 && step <= 31.0), "jumped {step} px at {t:.3} (u {u} of {dur} s)");
+        }
+        last = Some((u, x));
+        t += dt;
     }
 }
 
@@ -282,6 +418,37 @@ fn a_resize_keeps_every_actor_on_its_way() {
         t += dt;
         let p = s.frame(&beds(230), t, 1.0);
         assert_smooth("after resize", t, &p);
+    }
+}
+
+/// A2 land: every resize (narrower, wider, taller as `g` expands the garden, portrait, and
+/// back) lays the land out again for the new size at once: the soil, horizon and hills follow
+/// `land::layout`, the knoll stays clear of the beds, every cache rebuilds in that same frame, and
+/// nothing changes afterwards (the frames after it hold still apart from the garden's own motion).
+#[test]
+fn the_land_follows_every_resize_and_settles_at_once() {
+    let mut s = Scene::new(170);
+    let dt = 1.0 / 16.0;
+    let mut t = 10.0;
+    let sizes = [(170, 52), (120, 26), (240, 70), (240, 140), (170, 96), (160, 272), (80, 40), (170, 52)];
+    for (w, h) in sizes {
+        s.cv = Canvas::new(w, h);
+        s.prev = None;
+        let x1 = (w - 40).min(90);
+        let beds = [bed("demo-lab", 4, x1, vec![sprout("a", 8)], 1, 1)];
+        s.frame(&beds, t, 1.0);
+        let land = crate::ui::land::layout(w, h, crate::ui::land::is_portrait(w, h, 1, 2), 1);
+        assert_eq!((s.g.gy, s.g.land.horizon, s.g.land.hills.len()), (land.gy, land.horizon, land.hills.len()), "{w}x{h}: the land's layout");
+        for x in 0..=x1 + 2 {
+            assert_eq!(s.g.tree.surf(x as f32).round() as i32, land.gy, "{w}x{h}: the beds stay flat at x {x}");
+        }
+        for _ in 0..24 {
+            t += dt;
+            let mut p = s.frame(&beds, t, 1.0);
+            // (slipping out past the canvas edge is occlusion, as in the Seedwyrm's test)
+            p.retain(|&(_, (x, _))| x > 1 && x < w - 2);
+            assert_smooth(&format!("{w}x{h} after the resize"), t, &p);
+        }
     }
 }
 

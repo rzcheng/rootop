@@ -35,6 +35,9 @@ pub struct Canvas {
     /// its opaque layers while the things drawn behind them are drawn on top of it.
     pub mask: Vec<u8>,
     pub mask_lvl: u8,
+    /// scene density: scene px per today-px (1; an HD look would draw at 2). The scene's
+    /// constants are written in today's px times this (see `kitty::Caps::density`).
+    pub density: i32,
 }
 
 impl Canvas {
@@ -51,14 +54,16 @@ impl Canvas {
             pyr: 2,
             mask: vec![],
             mask_lvl: 0,
+            density: 1,
         }
     }
     pub fn resize(&mut self, w: i32, h: i32) {
         if w != self.w || h != self.h {
-            let (pxc, pyr) = (self.pxc, self.pyr);
+            let (pxc, pyr, k) = (self.pxc, self.pyr, self.density);
             *self = Canvas::new(w, h);
             self.pxc = pxc;
             self.pyr = pyr;
+            self.density = k;
         }
     }
     /// Text anchored at a scene-pixel position (converted to the cell grid of the current mode).

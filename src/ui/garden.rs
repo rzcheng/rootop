@@ -4,6 +4,8 @@
 use super::canvas::{Canvas, jsround};
 use super::choreo::{Choreo, Kind};
 use super::color::*;
+pub use super::land::Season;
+use super::land::{self, Land};
 use super::sky;
 use super::tree::{Acts, In as TreeIn, Mood, Tree, TreeData};
 use std::collections::HashMap;
@@ -59,6 +61,8 @@ pub struct SceneIn<'a> {
     pub right_x: i32,
     pub compact: bool,
     pub fade: f32, // startup sky fade-in 0..1
+    /// the calendar season (from the local date, on the data tick): it tints only the land
+    pub season: Season,
 }
 
 const BODYMAP: [&str; 10] =
@@ -128,8 +132,17 @@ struct Butterfly {
 
 pub struct Garden {
     m_key: String,
+    /// the land's cached planes: far cloud streaks (on the sky rows), the far range and ridge
+    /// (cover 1), the hills and what stands on them (cover 2)
+    m0: Vec<Option<Rgb>>,
     m1: Vec<Option<Rgb>>,
     m2: Vec<Option<Rgb>>,
+    /// how the garden's height is shared out (soil, horizon, hills)
+    pub land: Land,
+    /// the season last drawn (the Disk view's panel uses it too)
+    season: Season,
+    /// 256 colours: the land draws flat colours (no smooth light to band into patches)
+    pub flat: bool,
     hell: Canvas,
     /// cached static backdrops (exact: rebuilt whenever any input of the cached pixels changes)
     bg: Backdrops,
@@ -153,6 +166,10 @@ pub struct Garden {
     /// v2 trails: working bees' flights and the silk threads
     pub trails: super::trails::Trails,
     pub choreo: Choreo,
+    /// the app's ambient frame rate: the Seedwyrm glides under a pixel a frame at it
+    pub fps: f32,
+    /// a fixed Seedwyrm flight length (s), for the postcard's short loop (else paced by `fps`)
+    pub wyrm_secs: Option<f32>,
     /// calm mode: no ambient bob on the dock
     pub calm: bool,
     /// a 30-fps event started: the app keeps burst frames on until this time
@@ -306,9 +323,10 @@ struct Backdrops {
     sky_key: (Vec<u32>, String, i32),
     sky: Vec<Rgb>,
     sky_cover: Vec<u8>,
-    /// the 8 soil rows
+    /// the soil, the knoll and the grass lip (rows from just above the knoll's top down;
+    /// `None` leaves the land behind showing)
     ground_key: Vec<u32>,
-    ground: Vec<Rgb>,
+    ground: Vec<Option<Rgb>>,
     /// hell sky rows + eclipse + backlit ridges + volcano; cover 1 ridge, 2 volcano
     hell_key: Vec<u32>,
     hell: Vec<Rgb>,
@@ -500,8 +518,12 @@ impl Garden {
     pub fn new() -> Self {
         Garden {
             m_key: String::new(),
+            m0: vec![],
             m1: vec![],
             m2: vec![],
+            land: land::layout(170, 52, false, 1),
+            season: Season::default(),
+            flat: false,
             hell: Canvas::new(1, 1),
             bg: Backdrops::default(),
             anims: HashMap::new(),
@@ -521,6 +543,8 @@ impl Garden {
             tree_data: TreeData::default(),
             trails: Default::default(), // v2 trails
             choreo: Choreo::new(),
+            fps: 16.0,
+            wyrm_secs: None,
             calm: false,
             burst_req: 0.0,
             dock_x: 0.0,
@@ -651,9 +675,19 @@ impl Garden {
     pub fn draw(&mut self, cv: &mut Canvas, si: &SceneIn) {
         let w = cv.w;
         let h = cv.h;
-        let gy = h - 8;
+        // share the height out: soil, the horizon, the hills (they grow with the window)
+        let k = cv.density.max(1);
+        let portrait = land::is_portrait(w, h, cv.pxc, cv.pyr);
+        if (self.land.w, self.land.h, self.land.portrait, self.land.k as i32) != (w, h, portrait, k) {
+            self.land = land::layout(w, h, portrait, k);
+        }
+        let gy = self.land.gy;
         self.w = w;
         self.gy = gy;
+        self.season = si.season;
+        // the knoll rises right of the beds; the tree is drawn at the scene's density
+        self.tree.clear = Some(si.right_x - 2);
+        self.tree.density = k;
         cv.overlays.clear();
         cv.ox = 0;
         cv.oy = 0;
@@ -672,19 +706,32 @@ impl Garden {
         self.tree.prepare(gy, h, w - 4, si.disk_low > 0.5);
         let small = self.tree.small();
         let (dock_x, _) = sky::dock_at(self.tree.crown_x0(), self.tree.oy(), small, self.tree.short());
+        // the Seedwyrm's flight over this layout (its length is fixed when it sets off)
+        let crown = self.tree.crown_box().map(|b| (b.0, b.1)).unwrap_or((self.tree.crown_x0(), w as f32));
+        let mut plan = sky::Flight::plan(crown, self.tree.short(), self.fps);
+        if let Some(secs) = self.wyrm_secs {
+            plan.dur = secs;
+        }
+        self.choreo.wyrm_dur = Some(plan.dur as f64);
         for d in self.choreo.step(si.t) {
             self.burst_req = self.burst_req.max(si.t + d);
         }
         let (playing, duck) = self.choreo.active(si.t);
         self.trails.advance(si.t, 1.0 - 0.65 * duck); // v2 trails: working bees duck too
         let mut acts = Acts::default();
-        let mut seeds: Vec<f32> = vec![];
-        for (k, u, args) in playing {
+        // the beds this flight seeds (runs finishing together merge into one flight)
+        let mut seeds_a = [0.0f32; 8];
+        let mut n_seeds = 0;
+        for (k, u, _) in playing {
             acts.set(k, u);
-            if k == Kind::Wyrm {
-                seeds = args.to_vec();
-            }
         }
+        let flight = self.choreo.flight(si.t).map(|(u, dur, look, vis, args)| {
+            n_seeds = args.len().min(seeds_a.len());
+            seeds_a[..n_seeds].copy_from_slice(&args[..n_seeds]);
+            // the tree's gust as it leaves the crown keys off the act's first 6 s
+            acts.set(Kind::Wyrm, u * dur / 6.0);
+            (u, dur, look, vis)
+        });
         #[cfg(test)]
         prof.mark("prep");
         self.draw_sky(cv, si, &ctx);
@@ -744,18 +791,32 @@ impl Garden {
         #[cfg(test)]
         prof.mark("weeds");
         let flat_x0 = self.hud_right(2 * cv.pyr).map(|x| (x - 30 * cv.pxc) as f32).unwrap_or(dock_x - 7.0);
-        let lane = sky::Lane { right: (w - 4) as f32, crown_x0: self.tree.crown_x0(), dock_x, flat_x0, pill_bottom, oy: self.tree.oy(), ky: self.tree.ky() };
+        let sun_disc = if self.hh > 0.5 { 10.0 } else { 6.0 }; // the disc (the eclipse with its ring)
+        let lane = sky::Lane {
+            right: (w - 4) as f32,
+            crown_x0: self.tree.crown_x0(),
+            dock_x,
+            flat_x0,
+            pill_bottom,
+            oy: self.tree.oy(),
+            ky: self.tree.ky(),
+            sun: (self.sunx, self.suny, sun_disc),
+        };
         let small_sky = self.tree.short();
-        let wyrm_u = acts.get(Kind::Wyrm);
-        let wyrm_vis = self.choreo.vis(Kind::Wyrm, si.t);
-        if let Some(u) = wyrm_u {
-            sky::wyrm(cv, u, si.t, md, &lane, gy, &seeds, small_sky, false, wyrm_vis); // it slips out from behind the crown
+        let wyrm_u = flight.map(|f| f.0);
+        let wyrm_in =
+            flight.map(|(u, dur, look, vis)| sky::WyrmIn { u, dur, look, t: si.t, md, gy, beds: &seeds_a[..n_seeds], small: small_sky, vis, fps: self.fps });
+        let wyrm_f = flight.map(|(_, dur, _, _)| sky::Flight { dur, ..plan });
+        if let (Some(wi), Some(f)) = (&wyrm_in, &wyrm_f) {
+            let tree = &self.tree;
+            sky::wyrm(cv, wi, &lane, f, false, &|x, y| tree.covers(x, y)); // it slips out from behind the crown
         }
         // the crown's fill comes from the per-tick category totals (steady between ticks), so the
         // cached tree layer is only repainted when the data really changes
         let used: f32 = self.tree_data.cats.iter().sum();
         let free = if used > 0.0 { 1.0 - used } else { si.disk };
-        let ti = TreeIn { gy, ax: w - 4, d: &self.tree_data, md, free, low: si.disk_low > 0.5, t: si.t, acts, duck };
+        let snow = si.season == Season::Winter && ctx.hh < 0.5;
+        let ti = TreeIn { gy, ax: w - 4, d: &self.tree_data, md, free, low: si.disk_low > 0.5, t: si.t, acts, duck, snow, wave: !self.calm };
         #[cfg(test)]
         prof.mark("wyrm");
         self.tree.draw(cv, &ti);
@@ -811,8 +872,10 @@ impl Garden {
         #[cfg(test)]
         prof.mark("particles");
         // the sky channel: the Seedwyrm's seeds land, then the dock floats over everything
-        if let Some(u) = wyrm_u {
-            sky::wyrm(cv, u, si.t, md, &lane, gy, &seeds, small_sky, true, wyrm_vis);
+        if let (Some(wi), Some(f)) = (&wyrm_in, &wyrm_f) {
+            // (a short garden's wyrm flies in front of the sprouts, still behind the crown)
+            let tree = &self.tree;
+            sky::wyrm(cv, wi, &lane, f, true, &|x, y| tree.covers(x, y));
         }
         #[cfg(test)]
         prof.mark("wyrm");
@@ -867,6 +930,21 @@ impl Garden {
     fn sk(&self, y: f32) -> f32 {
         y * self.gy as f32 / 44.0
     }
+    /// The sky's own scale: the sun's and moon's arcs, the stars and the clouds live above the
+    /// land (authored for a sunrise at y = 30, just behind the far range).
+    fn ska(&self, y: f32) -> f32 {
+        y * (self.land.horizon as f32 + 2.0 * self.land.k) / 30.0
+    }
+    /// The light the land is graded in.
+    fn grade(&self, hour: f64, c: &Ctx) -> land::Grade {
+        land::Grade {
+            w: [phase_w(hour, "dawn"), phase_w(hour, "day"), phase_w(hour, "dusk"), phase_w(hour, "night")],
+            warm: c.hw,
+            calm: 1.0 - cl(c.heat * 2.0),
+            desert: cl(c.mem - 1.0),
+            bot: self.sky_bot,
+        }
+    }
 
     fn draw_sky(&mut self, cv: &mut Canvas, si: &SceneIn, c: &Ctx) {
         let gy = self.gy;
@@ -875,51 +953,61 @@ impl Garden {
         let hw = c.hw;
         let t = c.t;
         let m2 = cl(c.mem - 1.0);
-        // the sky rows (cheap: one colour per row); the per-pixel fill comes from the cache below
+        let k = self.land.k;
+        // the sky's gradient runs down to the horizon (the land covers the rest)
+        let hz = (self.land.horizon + (4.0 * k) as i32).min(gy).max(2);
         let mut rows_key: Vec<u32> = Vec::with_capacity(gy.max(0) as usize * 3);
         for y in 0..gy {
-            let mut col = mix(t0, t1, y as f32 / (gy - 1) as f32);
-            if y > gy - 8 {
-                col = mix(col, WHITE, 0.06 * (y - (gy - 8)) as f32 / 8.0 * if ph == "night" { 0.3 } else { 1.0 });
+            let yy = y.min(hz - 1);
+            let mut col = mix(t0, t1, yy as f32 / (hz - 1) as f32);
+            if yy > hz - 8 {
+                col = mix(col, WHITE, 0.06 * (yy - (hz - 8)) as f32 / 8.0 * if ph == "night" { 0.3 } else { 1.0 });
             }
             col = mix(col, ORG, 0.38 * hw);
             col = mix(col, YEL, 0.06 * hw * (0.5 + 0.5 * s(y as f64 * 0.7 - tb(t) * 1.6)));
             col = mix(col, YEL, 0.12 * m2);
             bits(&mut rows_key, col);
-            if y == gy - 1 {
+            if y == hz - 1 {
                 self.sky_bot = col;
             }
         }
-        // the sun's (or moon's) place, needed by the mountain key. motion: around 20:00 and
-        // 5:30 the two crossfade over the sky's 20 minutes (`nw`, the moon's weight) instead of
-        // swapping in one frame; the brighter of the two is the one things look at
+        // the sun's (or moon's) place. motion: around 20:00 and 5:30 the two crossfade over the
+        // sky's 20 minutes (`nw`, the moon's weight) instead of swapping in one frame; the
+        // brighter of the two is the one things look at
         let nw = phase_w(si.hour, "night");
         let moon = {
             let u = cl((((si.hour - 18.0) + 24.0) % 24.0) as f32 / 12.0);
-            (self.sx(10.0 + u * 150.0), jsround(self.sk(24.0 - (PI * u).sin() * 17.0)) as f32)
+            (self.sx(10.0 + u * 150.0), jsround(self.ska(24.0 - (PI * u).sin() * 17.0)) as f32)
         };
         let sun = {
             let u = cl(((si.hour - 6.0) / 12.0) as f32);
-            (self.sx(10.0 + u * 150.0), jsround(self.sk(30.0 - (PI * u).sin() * 22.0)) as f32)
+            (self.sx(10.0 + u * 150.0), jsround(self.ska(30.0 - (PI * u).sin() * 22.0)) as f32)
         };
         (self.sunx, self.suny) = if nw >= 0.5 { moon } else { sun };
-        // static mountain layers, rebuilt at most when time-of-day / heat / soil state changes
+        // the land's static planes, rebuilt at most when the light, heat, soil state, season,
+        // size or the tree's place changes
         let key = format!(
-            "{}|{}|{}|{}|{}|{}|{}",
+            "{}|{}|{}|{}|{}|{}|{}|{}|{:?}|{}|{}|{}",
             ph,
             (c.heat * 10.0).round() as i32,
             (c.mem * 2.0).round() as i32,
             (self.sunx / 4.0).round() as i32,
             self.w,
             gy,
-            (si.hour * 6.0).floor() as i32
+            (si.hour * 6.0).floor() as i32,
+            self.land.h,
+            self.season,
+            self.flat,
+            si.right_x,
+            self.tree.trunk_x().round() as i32
         );
         if key != self.m_key {
             self.m_key = key;
-            self.build_mountains(c, si.hour);
+            let rows: Vec<Rgb> = rows_key.chunks(3).map(|v| [f32::from_bits(v[0]), f32::from_bits(v[1]), f32::from_bits(v[2])]).collect();
+            self.build_land(c, si.hour, si.right_x, &rows);
         }
-        // the opaque stack (rows, far mountains, near hills) is cached; what moves in between
-        // (stars, sun or moon, clouds) is drawn on top, skipping the pixels a later layer covers
+        // the opaque stack (rows, the land's planes) is cached; what moves in between (stars,
+        // sun or moon, clouds) is drawn on top, skipping the pixels a later layer covers
         let (w, n) = (self.w, (self.w * gy).max(0) as usize);
         let key = (rows_key, self.m_key.clone(), w);
         if key != self.bg.sky_key || self.bg.sky.len() != n || bg_cache_off() {
@@ -930,7 +1018,7 @@ impl Garden {
                 self.bg.sky.extend(std::iter::repeat_n(c, w as usize));
             }
             self.bg.sky_cover = vec![0; n];
-            for (lvl, l) in [(1u8, &self.m1), (2u8, &self.m2)] {
+            for (lvl, l) in [(0u8, &self.m0), (1u8, &self.m1), (2u8, &self.m2)] {
                 for (i, p) in l.iter().enumerate().take(n) {
                     if let Some(c) = p {
                         self.bg.sky[i] = *c;
@@ -942,14 +1030,15 @@ impl Garden {
         }
         cv.px[..n].copy_from_slice(&self.bg.sky);
         std::mem::swap(&mut cv.mask, &mut self.bg.sky_cover);
-        cv.mask_lvl = 1; // behind both mountain layers
-        let skyat = |y: f32| mix(t0, t1, y / (gy - 1) as f32);
+        cv.mask_lvl = 1; // behind the whole land
+        let skyat = |y: f32| mix(t0, t1, (y / (hz - 1) as f32).min(1.0));
+        let sky_h = self.land.horizon as f32;
         if nw > 0.0 {
-            let n = (38.0 * self.w as f32 / 170.0) as i32;
-            for k in 0..n {
-                let kf = k as f32;
+            let n = ((self.w as f32 * sky_h / 120.0 / (k * k)) as i32).clamp(10, 160);
+            for kk in 0..n {
+                let kf = kk as f32;
                 let a = (0.5 + 0.35 * s(tb(t) * 1.2 + kf as f64 * 2.3)) * (1.0 - hw) * if hs(kf, 4.0) > 0.8 { 1.0 } else { 0.55 };
-                cv.pa(hs(kf, 1.0) * self.w as f32, hs(kf, 2.0) * self.sk(24.0), WHT, a * nw);
+                cv.pa(hs(kf, 1.0) * self.w as f32, hs(kf, 2.0) * self.ska(24.0), WHT, a * nw);
             }
             let (sx, sy) = moon;
             cv.disc(sx, sy, 5, WHT, 0.06 * nw);
@@ -982,35 +1071,43 @@ impl Garden {
                 }
             }
         }
-        cv.mask_lvl = 2; // behind the near hills only
+        cv.mask_lvl = 2; // behind the hills only
+        // a few cumulus drift across the open sky (more in a bigger sky)
         let ca = (0.7 - 0.52 * nw) * (1.0 - hw);
         let cc = mix(mix(WHITE, t1, 0.4), WHITE, phase_w(si.hour, "day"));
         if ca > 0.02 {
             let per = (self.w + 50) as f64;
             let sb = self.sky_bot;
-            cloud(cv, ((t * 0.5) % per) as f32 - 30.0, self.sk(6.0).round(), mix(cc, sb, 0.2), ca, false, sb);
-            cloud(cv, ((t * 0.5 + per * 0.55) % per) as f32 - 30.0, self.sk(11.0).round(), mix(cc, sb, 0.35), ca * 0.7, true, sb);
+            let nc = ((self.w as f32 * sky_h / 5200.0 / (k * k)) as i32).clamp(2, 7);
+            for i in 0..nc {
+                let fi = i as f32;
+                let x = ((t * 0.5 + per * hs(fi, 7.7) as f64) % per) as f32 - 30.0;
+                let y = if i < 2 { self.ska([6.0, 11.0][i as usize]) } else { sky_h * (0.12 + 0.35 * hs(fi, 3.1)) }.round();
+                let small = i % 3 == 1 || sky_h < 30.0 * k;
+                cloud(cv, x, y, mix(cc, sb, if small { 0.35 } else { 0.2 }), ca * if small { 0.7 } else { 1.0 }, small, sb);
+            }
         }
         cv.mask_lvl = 0;
         std::mem::swap(&mut cv.mask, &mut self.bg.sky_cover);
         if nw < 1.0 && c.mem < 1.5 {
             let n = (5.0 * self.w as f32 / 170.0).round() as i32;
-            for k in 0..n {
-                let kf = k as f64;
+            for kk in 0..n {
+                let kf = kk as f64;
                 let x = ((kf * 33.0 + t * 1.4) % self.w as f64) as f32;
-                let y = self.sk(16.0 + (k % 3) as f32 * 6.0) + s(t * 1.1 + kf) * 1.5;
+                let y = self.ska(16.0 + (kk % 3) as f32 * 6.0) + s(t * 1.1 + kf) * 1.5;
                 // motion: it drifts out at the right and in at the left, fading at both edges
                 let edge = cl(x.min(self.w as f32 - 1.0 - x) / 8.0);
                 cv.pa(x, y, YEL, 0.45 * (1.0 - hw) * (1.0 - cl(c.mem - 0.5)) * edge * (1.0 - nw));
             }
         }
-        // fireflies at night (from event-animations), time-based
+        // fireflies over the meadow at night, more in a bigger meadow (time-based)
         if nw > 0.0 && c.hh < 0.5 {
-            let n = (6.0 * self.w as f32 / 170.0).round() as i32;
-            for k in 0..n {
-                let kf = k as f64;
-                let x = self.sx(12.0 + k as f32 * 14.0 * 170.0 / (6.0 * 14.0 + 12.0)) + s(t * 0.33 + kf * 1.7) * 6.0;
-                let y = (gy - 8 - (k % 3) * 4) as f32 + s(t * 0.6 + kf) * 2.0;
+            let meadow = (gy - self.land.horizon) as f32;
+            let n = ((self.w as f32 * meadow / 1500.0 / (k * k)) as i32).clamp(3, 40);
+            for kk in 0..n {
+                let kf = kk as f64;
+                let x = hs(kk as f32, 1.0) * self.w as f32 * 0.9 + s(t * 0.33 + kf * 1.7) * 6.0;
+                let y = self.land.horizon as f32 + 2.0 * k + hs(kk as f32, 2.0) * (meadow - 6.0 * k).max(2.0) + s(t * 0.6 + kf) * 2.0;
                 let g = 0.5 + 0.5 * s(t * 1.25 + kf * 3.0);
                 cv.disc(x, y, 1, YEL, 0.10 * g * (1.0 - c.hh * 2.0) * nw);
                 cv.pa(x, y, YEL, (0.55 + 0.45 * g) * (1.0 - c.hh * 2.0) * nw);
@@ -1019,11 +1116,11 @@ impl Garden {
         // vultures circling over the desert
         let vul = cl(c.mem - 1.0) * (1.0 - cl((c.heat - 2.0) * 2.0));
         if vul > 0.02 {
-            for k in 0..2 {
-                let a = t * 0.5 + k as f64 * std::f64::consts::PI;
+            for kk in 0..2 {
+                let a = t * 0.5 + kk as f64 * std::f64::consts::PI;
                 let x = self.sx(70.0) + a.cos() as f32 * 22.0;
-                let y = self.sk(9.0) + a.sin() as f32 * 4.0;
-                let up = ((t * 3.0 + k as f64).floor() as i64 % 2) == 1;
+                let y = self.ska(9.0) + a.sin() as f32 * 4.0;
+                let up = ((t * 3.0 + kk as f64).floor() as i64 % 2) == 1;
                 for (dx, dy) in [(-2.0, if up { -1.0 } else { 1.0 }), (-1.0, 0.0), (0.0, 0.0), (1.0, 0.0), (2.0, if up { -1.0 } else { 1.0 })] {
                     cv.pa(x + dx, y + dy, SHADE, vul);
                 }
@@ -1031,89 +1128,28 @@ impl Garden {
         }
     }
 
-    fn peaks(&self, which: u8) -> Vec<(f32, f32, f32)> {
-        let base: &[(f32, f32, f32)] = match which {
-            1 => &[(12.0, 15.0, 20.0), (50.0, 21.0, 26.0), (90.0, 15.0, 20.0), (131.0, 20.0, 25.0), (168.0, 14.0, 18.0)],
-            2 => &[(30.0, 10.0, 18.0), (72.0, 12.0, 20.0), (114.0, 9.0, 16.0), (153.0, 11.0, 18.0)],
-            _ => &[(10.0, 7.0, 16.0), (40.0, 9.0, 18.0), (72.0, 6.0, 14.0), (150.0, 8.0, 18.0), (176.0, 7.0, 14.0)],
+    /// The land's static planes for this light, heat, season and size (see `land`).
+    fn build_land(&mut self, c: &Ctx, hour: f64, right_x: i32, rows: &[Rgb]) {
+        let grade = self.grade(hour, c);
+        let tx = self.tree.trunk_x();
+        let crown_w = self.tree.crown_box().map(|b| b.1 - b.0).unwrap_or(60.0);
+        let rx = right_x as f32;
+        let sky = |y: i32| rows.get(y.max(0) as usize).copied().unwrap_or(self.sky_bot);
+        let lk = land::Look {
+            grade,
+            season: if c.hh > 0.5 { Season::Summer } else { self.season },
+            sun_x: self.sunx,
+            flat: self.flat,
+            gate: rx + (tx - rx) * 0.35,
+            tree_x: tx,
+            crown_w,
+            sky: &sky,
+            quiet: c.hh > 0.5,
         };
-        let sc = (self.gy as f32 / 44.0).max(0.45);
-        let mut out = vec![];
-        // tile the 170-px pattern across the width; heights scale with the sky
-        let mut off = 0.0;
-        while off < self.w as f32 + 30.0 {
-            for &(c, h, w) in base {
-                out.push((c + off, h * sc, w * sc.max(0.7)));
-            }
-            off += 170.0;
-        }
-        out
-    }
-
-    fn build_mountains(&mut self, c: &Ctx, hour: f64) {
-        let (w, gy) = (self.w, self.gy);
-        let n = (w.max(0) * gy.max(0)) as usize;
-        self.m1 = vec![None; n];
-        self.m2 = vec![None; n];
-        let ph = phase_of(hour);
-        let hw = c.hw;
-        let (tints, k): ([Rgb; 4], [f32; 4]) = match ph {
-            "day" => ([hex(0x378ADD), hex(0x185FA5), hex(0x3B6D11), hex(0xffffff)], [0.26, 0.3, 0.45, 0.55]),
-            "dawn" => ([hex(0x7F77DD), hex(0x534AB7), hex(0x27500A), hex(0xFBEAF0)], [0.38, 0.48, 0.55, 0.45]),
-            "dusk" => ([hex(0x534AB7), hex(0x3C3489), hex(0x173404), hex(0xF5C4B3)], [0.38, 0.48, 0.55, 0.45]),
-            _ => ([hex(0x0b1024), hex(0x0b1024), hex(0x04080f), hex(0xB5D4F4)], [0.35, 0.55, 0.6, 0.3]),
-        };
-        let m2f = cl(c.mem - 1.0);
-        let warm = |col: Rgb| mix(mix(col, YEL, 0.1 * m2f), ORG, hw * 0.3);
-        let sb = self.sky_bot;
-        let far = warm(mix(sb, tints[0], k[0]));
-        let mid = warm(mix(sb, tints[1], k[1]));
-        let near = warm(mix(sb, tints[2], k[2]));
-        let snow = mix(far, tints[3], k[3]);
-        let dl = self.sunx;
-        let pk1 = self.peaks(1);
-        let pk2 = self.peaks(2);
-        let sc = (gy as f32 / 44.0).max(0.45);
-        let set = |v: &mut Vec<Option<Rgb>>, x: i32, y: i32, col: Rgb| {
-            if x >= 0 && x < w && y >= 0 && y < gy {
-                v[(y * w + x) as usize] = Some(col);
-            }
-        };
-        for x in 0..w {
-            let xf = x as f32;
-            let top = range(xf, &pk1, (gy - 4) as f32, 1.0);
-            let hgt = gy - 4 - top;
-            let sl = range(xf + 1.0, &pk1, (gy - 4) as f32, 1.0) - range(xf - 1.0, &pk1, (gy - 4) as f32, 1.0);
-            let lit = (sl < 0 && dl < xf) || (sl > 0 && dl > xf);
-            let big = (12.0 * sc) as i32;
-            let bigger = (17.0 * sc) as i32;
-            for y in top..gy {
-                let mut col = if lit { mix(far, WHITE, 0.07) } else { mix(far, BLACK, 0.04) };
-                let cap = (if hgt > bigger { 3 } else { 2 }) - if x % 3 == 0 { 1 } else { 0 };
-                if hgt > big && y - top < cap {
-                    col = if lit { snow } else { mix(snow, far, 0.3) };
-                }
-                col = mix(col, sb, cl((y - (gy - 9)) as f32 / 9.0) * 0.35);
-                set(&mut self.m1, x, y, col);
-            }
-        }
-        for x in 0..w {
-            let xf = x as f32;
-            let top = range(xf, &pk2, (gy - 3) as f32, 1.0);
-            let sl = range(xf + 1.0, &pk2, (gy - 3) as f32, 1.0) - range(xf - 1.0, &pk2, (gy - 3) as f32, 1.0);
-            let lit = (sl < 0 && dl < xf) || (sl > 0 && dl > xf);
-            for y in top..gy {
-                let col = mix(if lit { mix(mid, WHITE, 0.06) } else { mid }, sb, cl((y - (gy - 6)) as f32 / 6.0) * 0.2);
-                set(&mut self.m2, x, y, col);
-            }
-        }
-        for x in 0..w {
-            let xf = x as f64;
-            let top = jsround((gy - 4) as f32 + 1.2 * s(xf * 0.07 + 2.0) + 0.8 * s(xf * 0.21 + 0.5));
-            for y in top..gy {
-                set(&mut self.m2, x, y, if y == top { mix(near, WHITE, 0.05) } else { near });
-            }
-        }
+        let pl = land::build(&self.land, &lk);
+        self.m0 = pl.streaks.px;
+        self.m1 = pl.far.px;
+        self.m2 = pl.near.px;
     }
 
     fn draw_hell(&mut self, cv: &mut Canvas, c: &Ctx, beds: &[Bed], sky_right: i32, dock_right: f32) {
@@ -1127,7 +1163,7 @@ impl Garden {
         let mut ey = (10.0 * sc).round().max(6.0);
         let mut occ: Vec<(f32, f32)> = beds.iter().filter(|b| !b.sprouts.is_empty()).map(|b| (b.x0 as f32 - 9.0, b.x1 as f32 + 9.0)).collect();
         if !occ.is_empty() {
-            let vcx = (122.0 * w as f32 / 170.0).round();
+            let vcx = self.land.volcano().0;
             occ.push((vcx - 13.0, vcx + 13.0));
             occ.push((0.0, dock_right)); // the thermometer's corner
             occ.sort_by(|a, b| a.0.total_cmp(&b.0));
@@ -1158,39 +1194,24 @@ impl Garden {
             self.sunx = ex;
             self.suny = ey;
         }
-        // backlit ridges
-        let pkh: Vec<(f32, f32, f32)> = {
-            let base = [(10.0, 7.0, 16.0), (40.0, 9.0, 18.0), (72.0, 6.0, 14.0), (150.0, 8.0, 18.0), (176.0, 7.0, 14.0)];
-            let mut v = vec![];
-            let mut off = 0.0;
-            while off < w as f32 + 30.0 {
-                for (a, b, cc) in base {
-                    v.push((a + off, b * sc.max(0.5), cc));
-                }
-                off += 170.0;
-            }
-            v
-        };
-        // volcano
-        let vc = (122.0 * w as f32 / 170.0).round();
-        let vh = 15.0 * sc.max(0.6);
-        let volc = |x: f32| -> f32 {
-            let d = (x - vc).abs();
-            let mut h = (vh - d * 0.62).max(0.0);
-            if d < 2.5 {
-                h -= 2.0;
-            }
-            jsround(gy as f32 - h) as f32
-        };
-        // the static stack (sky rows, eclipse, backlit ridges, volcano) is cached per 4-Hz step;
-        // the flame wall and the smoke, drawn between those layers, go on top through the mask
-        let key: Vec<u32> = vec![w as u32, gy as u32, tb(t).to_bits() as u32, (tb(t).to_bits() >> 32) as u32, ex.to_bits(), ey.to_bits()];
+        // the volcano takes the second hill; the flame wall burns behind that hill
+        let (vc, _, _) = self.land.volcano();
+        let vhill = self.land.hills[self.land.volcano_hill()];
+        let kd = self.land.k;
+        let fsc = self.land.fire_scale();
+        let land = &self.land;
+        let volc = |x: f32| -> f32 { land.volcano_top(x) };
+        // the static stack (sky rows, eclipse, the land as black ridges lit crimson, the
+        // volcano) is cached per 4-Hz step; the flame wall and the smoke, drawn between those
+        // layers, go on top through the mask
+        let key: Vec<u32> = vec![w as u32, gy as u32, land.h as u32, tb(t).to_bits() as u32, (tb(t).to_bits() >> 32) as u32, ex.to_bits(), ey.to_bits()];
         let n = (w * gy).max(0) as usize;
+        let hz = (land.horizon + (4.0 * kd) as i32).min(gy).max(2);
         if key != self.bg.hell_key || self.bg.hell.len() != n || bg_cache_off() {
             let hv = &mut self.hell;
             let mut cover = vec![0u8; n];
             for y in 0..gy {
-                let k = y as f32 / (gy - 1) as f32;
+                let k = (y as f32 / (hz - 1) as f32).min(1.0);
                 let mut col = if k < 0.55 { mix(hex(0x14040c), hex(0x4a0d14), k / 0.55) } else { mix(hex(0x4a0d14), hex(0xc2361f), (k - 0.55) / 0.45) };
                 col = mix(col, ORG, 0.07 * k * (0.5 + 0.5 * s(y as f64 * 0.55 - tb(t) * 1.4)));
                 hv.row(y, col);
@@ -1201,34 +1222,7 @@ impl Garden {
             hv.disc(ex, ey, 6, mix(ORG, YEL, pul), 1.0);
             hv.disc(ex, ey, 5, hex(0x14040c), 1.0);
             hv.pa(ex - 3.0, ey - 3.0, mix(YEL, WHITE, 0.5), 0.7);
-            for x in 0..w {
-                let top = range(x as f32, &pkh, (gy - 3) as f32, 0.0);
-                for y in top..gy {
-                    if y >= 0 && y < gy {
-                        cover[(y * w + x) as usize] = 1;
-                    }
-                    hv.set(
-                        x,
-                        y,
-                        if y == top {
-                            hex(0x6a1a18)
-                        } else if y == top + 1 {
-                            hex(0x3a0c12)
-                        } else {
-                            hex(0x24070c)
-                        },
-                    );
-                }
-            }
-            for x in (vc as i32 - 22)..=(vc as i32 + 22) {
-                let top = volc(x as f32) as i32;
-                for y in top..gy {
-                    if y >= 0 && y < gy && x >= 0 && x < w {
-                        cover[(y * w + x) as usize] = 2;
-                    }
-                    hv.set(x, y, if y == top { hex(0x5c1818) } else { hex(0x1a0608) });
-                }
-            }
+            land::hell(land, &mut hv.px, &mut cover, hex(0xc2361f));
             self.bg.hell.clear();
             self.bg.hell.extend_from_slice(&hv.px);
             self.bg.hell_cover = cover;
@@ -1237,12 +1231,11 @@ impl Garden {
         let hv = &mut self.hell;
         hv.px.copy_from_slice(&self.bg.hell);
         std::mem::swap(&mut hv.mask, &mut self.bg.hell_cover);
-        hv.mask_lvl = 1; // behind the ridges and the volcano
-        // flame wall
+        hv.mask_lvl = 2; // the flame wall: behind the volcano's hill (and nearer), over the far land
         for x in 0..w {
             let xf = x as f64;
-            let hgt = (9.0 + 5.0 * s(xf * 0.19 + t * 0.8) + 3.5 * s(xf * 0.47 - t * 1.2) + 2.0 * s(xf * 1.05 + t * 0.55)) * sc;
-            let base = (gy - 5) as f32;
+            let hgt = (9.0 + 5.0 * s(xf * 0.19 + t * 0.8) + 3.5 * s(xf * 0.47 - t * 1.2) + 2.0 * s(xf * 1.05 + t * 0.55)) * fsc;
+            let base = vhill.top(x as f32, kd).round() + 2.0;
             let mut j = 0.0;
             while j < hgt {
                 let fr = j / hgt;
@@ -1254,12 +1247,12 @@ impl Garden {
                 j += 1.0;
             }
         }
-        hv.mask_lvl = 2; // the smoke rises behind the volcano only
+        hv.mask_lvl = 3; // the smoke rises behind the volcano only
         for k in 0..5 {
             let kf = k as f64;
             let u = frac(t * 0.1 + kf / 5.0);
             let x = vc + u * 16.0 + s(t * 0.4 + kf) * 2.0;
-            let y = volc(vc) - 2.0 - u * 24.0 * sc;
+            let y = volc(vc) - 2.0 - u * 24.0 * fsc;
             let sz = jsround(1.0 + u * 2.5);
             for a in 0..sz {
                 for b in 0..sz {
@@ -1284,7 +1277,7 @@ impl Garden {
         for k in 0..4 {
             let u = frac(((t * 0.8 + k as f64 * 0.6) % 2.4) / 2.4);
             let x = vc + (k as f32 - 1.5) * u * 7.0;
-            let y = cy - (22.0 * u - 22.0 * u * u) * sc.max(0.6);
+            let y = cy - (22.0 * u - 22.0 * u * u) * fsc;
             if y < volc(x) {
                 hv.pa(x, y, mix(YEL, RED, u), 1.0 - u * 0.5);
             }
@@ -1294,7 +1287,7 @@ impl Garden {
             let kf = k as f32;
             let u = frac(t * 0.14 + hs(kf, 3.0) as f64);
             let x = hs(kf, 1.0) * w as f32 + s(t * 0.8 + kf as f64) * 2.5;
-            let y = (gy - 2) as f32 - u * 40.0 * sc;
+            let y = (gy - 2) as f32 - u * 40.0 * fsc;
             hv.pa(x, y, mix(YEL, ORG, u), (1.0 - u) * 0.85);
         }
         // blend the hell sky over the scene (the same arithmetic as `Canvas::blend`, a row slice
@@ -1316,12 +1309,15 @@ impl Garden {
     }
 
     fn draw_ground(&mut self, cv: &mut Canvas, si: &SceneIn, c: &Ctx) {
-        let (w, gy) = (self.w, self.gy);
+        let (w, gy, h) = (self.w, self.gy, cv.h);
+        let k = self.land.k;
+        let ki = k as i32;
         let t = c.t;
-        let bases = [hex(0x3a2a1c), hex(0x6e5338), hex(0xc4a46c)];
         let m = c.mem.clamp(0.0, 2.0);
-        let base = if m <= 1.0 { mix(bases[0], bases[1], m) } else { mix(bases[1], bases[2], m - 1.0) };
         let hh = c.hh;
+        // the cached soil takes its eased inputs in small steps (invisible), so it is rebuilt
+        // only when they really move, not on every frame of an ease
+        let (mq, hq) = ((m * 25.0).round() / 25.0, (hh * 20.0).round() / 20.0);
         let mut lights = vec![];
         let mut wet = vec![];
         for b in si.beds {
@@ -1334,70 +1330,164 @@ impl Garden {
                 }
             }
         }
-        let wetk = (1.0 - cl(m * 2.0)) * (1.0 - hh);
+        let wetk = ((1.0 - cl(mq * 2.0)) * (1.0 - hq) * 10.0).round() / 10.0;
+        // (on fire: the burning sprouts' light flickers at 4 Hz, drawn over the cached soil)
         let fl = 0.88 + 0.12 * s(tb(t) * 5.3) * s(tb(t) * 3.1);
-        let gp = 0.85 + 0.15 * s(tb(t) * 1.3);
-        // the soil rows are cached: rebuilt only when one of their inputs changes (the glow terms
-        // step at 4 Hz, and only matter while it is hot)
-        // (the glow terms have no effect while it is not hot, so they only key the cache then)
-        let hot = hh > 0.0;
-        let mut key: Vec<u32> = vec![w as u32, gy as u32, wetk.to_bits(), hh.to_bits(), if hot { fl.to_bits() } else { 0 }, if hot { gp.to_bits() } else { 0 }];
-        bits(&mut key, base);
+        let grade = self.grade(si.hour, c);
+        let g = |c: Rgb| grade.g(c, 0.0);
+        let season = if hq > 0.5 { Season::Summer } else { self.season };
+        // the soil and the grass lip are cached: rebuilt only when one of their inputs changes
+        let tree = &self.tree;
+        let surf = |x: f32| tree.surf(x);
+        let top = (0..w).map(|x| surf(x as f32).round() as i32).min().unwrap_or(gy).min(gy) - 3 * ki;
+        let top = top.max(0);
+        let mut key: Vec<u32> = vec![w as u32, h as u32, gy as u32, wetk.to_bits(), hq.to_bits()];
+        key.extend_from_slice(&[(mq * 25.0).round() as u32, season.id(), self.flat as u32, (si.hour * 6.0).floor() as u32, (c.heat * 10.0).round() as u32]);
+        key.extend_from_slice(&self.tree.ground_key());
+        for v in grade.w {
+            key.push((v * 100.0).round() as u32);
+        }
         key.push(wet.len() as u32);
         key.extend(wet.iter().map(|v| v.to_bits()));
-        key.push(lights.len() as u32);
-        key.extend(lights.iter().map(|v| v.to_bits()));
-        let n0 = (gy * w).max(0) as usize;
+        // soil bands: deeper soil (tall gardens) gains gravel and bedrock
+        let soil = self.land.soil as f32;
+        let bands: &[(f32, Rgb)] = if soil >= 20.0 * k {
+            &[(0.22, hex(0x4a3324)), (0.45, hex(0x664630)), (0.7, hex(0x7a6450)), (1.2, hex(0x4c4a54))]
+        } else {
+            &[(0.3, hex(0x4a3324)), (0.62, hex(0x664630)), (1.1, hex(0x553a28))]
+        };
+        // memory pressure dries the soil (drought, then desert) and straws the grass, in colour only
+        let dry = if mq <= 1.0 { hex(0x6e5338) } else { mix(hex(0x6e5338), hex(0xc4a46c), mq - 1.0) };
+        let flat = self.flat;
+        // 256 colours: each band pinned to the nearest of a few of the palette's warm browns
+        // (and darks for the night), one flat colour: a nearest match over the whole palette
+        // would turn them grey, a dither would band
+        let pin = |c: Rgb, _x: i32, _y: i32| -> Rgb {
+            if !flat {
+                return c;
+            }
+            let warm = [
+                hex(0x5f0000),
+                hex(0x5f5f00),
+                hex(0x875f00),
+                hex(0x875f5f),
+                hex(0x87875f),
+                hex(0xaf875f),
+                hex(0x5f5f5f),
+                hex(0x8a8a8a),
+                hex(0x3a3a3a),
+                hex(0x1c1c1c),
+            ];
+            let d = |p: Rgb| (p[0] - c[0]).powi(2) * 0.3 + (p[1] - c[1]).powi(2) * 0.59 + (p[2] - c[2]).powi(2) * 0.11;
+            warm.iter().copied().min_by(|a, b| d(*a).total_cmp(&d(*b))).unwrap_or(c)
+        };
+        let n0 = (top * w).max(0) as usize;
         if key != self.bg.ground_key || bg_cache_off() {
-            self.bg.ground.clear();
-            for y in gy..gy + 8 {
-                for x in 0..w {
+            let rows = (h - top).max(0);
+            let mut out: Vec<Option<Rgb>> = vec![None; (rows * w) as usize];
+            let lip =
+                [hex(0x8cc063), hex(0x5f9a44), hex(0x3f6e30)].map(|c| land::season_tint(mix(c, hex(0xb8a050), cl(mq / 2.0) * 0.8), season, land::Kind::Grass));
+            let hell_lip = [hex(0x5a1a12), hex(0x3a1010), hex(0x241012)];
+            let lipc = |i: usize| {
+                let c = mix(g(lip[i]), hell_lip[i], hq);
+                if flat { land::snap256(c) } else { c }
+            };
+            for x in 0..w {
+                let sy = surf(x as f32).round() as i32;
+                let s0 = sy + 2 * ki;
+                let depth = (h - s0).max(1) as f32;
+                let mut put = |y: i32, c: Rgb| {
+                    if y >= top && y < h {
+                        out[((y - top) * w + x) as usize] = Some(c);
+                    }
+                };
+                for y in sy..h {
                     let r = hs(x as f32, y as f32);
-                    let mut col = base;
-                    if r < 0.08 {
-                        col = mix(base, BLACK, 0.12);
-                    } else if r > 0.94 {
-                        col = mix(base, WHITE, 0.06);
-                    }
-                    if y < gy + 2 && wetk > 0.0 && wet.iter().any(|&wx| (x as f32 - wx).abs() < 6.0) {
-                        col = mix(col, BLACK, 0.14 * wetk);
-                    }
-                    if hh > 0.0 {
-                        let o = mix(if r < 0.1 { hex(0x170d10) } else { hex(0x1f1214) }, hex(0x5c1a10), 0.4 * (1.0 - (y - gy) as f32 / 8.0) * gp);
-                        col = mix(col, o, hh);
-                    }
-                    if !lights.is_empty() && y < gy + 4 {
-                        let mut g: f32 = 0.0;
-                        for &lx in &lights {
-                            let d = (x as f32 - lx).abs() + (y - gy) as f32 * 1.6;
-                            if d < 10.0 {
-                                g = g.max(1.0 - d / 10.0);
+                    let mut col;
+                    if y < s0 + if hs(x as f32, 3.0) < 0.5 { ki } else { 0 } {
+                        // the grass lip: a bright top, a mid row, a shadow under it
+                        col = lipc(((y - sy) / ki).min(2) as usize);
+                    } else {
+                        let f = (y - s0) as f32 / depth + 0.06 * (x as f32 * 0.11 + y as f32 * 0.05).sin();
+                        col = bands.iter().find(|b| f < b.0).map(|b| b.1).unwrap_or(bands[bands.len() - 1].1);
+                        col = mix(col, dry, 0.45 * mq);
+                        if !flat {
+                            if r < 0.07 {
+                                col = mix(col, BLACK, 0.18);
+                            } else if r > 0.965 {
+                                col = mix(col, WHITE, 0.10);
                             }
                         }
-                        if g > 0.0 {
-                            col = mix(col, ORG, 0.38 * g * fl * hh);
+                        if y < gy + 2 * ki && wetk > 0.0 && wet.iter().any(|&wx| (x as f32 - wx).abs() < 6.0) {
+                            col = mix(col, BLACK, 0.14 * wetk);
                         }
+                        col = g(col);
+                        if hq > 0.0 {
+                            let o = mix(if r < 0.1 { hex(0x170d10) } else { hex(0x1f1214) }, hex(0x5c1a10), 0.34 * (1.0 - (y - sy) as f32 / depth));
+                            col = mix(col, o, hq);
+                        }
+                        col = pin(col, x, y);
                     }
-                    if y == gy {
-                        col = mix(col, BLACK, 0.1);
+                    put(y, col);
+                }
+                // sparse blades over the lip (thicker nearest)
+                if hs(x as f32, 7.7) < 0.32 && hq < 0.5 {
+                    let hg = 1 + (hs(x as f32, 2.2) * 2.0) as i32;
+                    for j in 1..=hg {
+                        put(sy - j, if j == hg { lipc(1) } else { lipc(0) });
                     }
-                    self.bg.ground.push(col);
                 }
             }
+            // pebbles in the loam
+            let pc = g(hex(0x8c7a66));
+            let np = (w as f32 / k / if soil < 20.0 * k { 10.0 } else { 5.0 }) as i32;
+            for i in 0..np {
+                let fi = i as f32;
+                let x = (hs(fi, 1.0) * w as f32) as i32;
+                let y = (gy as f32 + soil * 0.45 + hs(fi * 1.3, 5.0) * soil * 0.23).round() as i32;
+                if y <= surf(x as f32).round() as i32 + 2 * ki {
+                    continue;
+                }
+                let big = hs(fi, 10.0) < 0.4;
+                let cells: &[(i32, i32, f32)] =
+                    if big { &[(0, 0, 0.0), (1, 0, -0.25), (0, -1, 0.25), (1, -1, 0.0), (2, 0, -0.35)] } else { &[(0, 0, 0.0), (1, 0, -0.25), (0, -1, 0.25)] };
+                for &(ox, oy, sh) in cells {
+                    let c = if sh > 0.0 { mix(pc, WHITE, sh) } else { mix(pc, BLACK, -sh) };
+                    let c = mix(c, hex(0x2a1a14), hq);
+                    let c = if flat { land::snap256(c) } else { c };
+                    let (xx, yy) = (x + ox, y + oy);
+                    if xx >= 0 && xx < w && yy >= top && yy < h {
+                        out[((yy - top) * w + xx) as usize] = Some(c);
+                    }
+                }
+            }
+            self.bg.ground = out;
             self.bg.ground_key = key;
         }
-        if cv.px.len() >= n0 + self.bg.ground.len() {
-            cv.px[n0..n0 + self.bg.ground.len()].copy_from_slice(&self.bg.ground);
+        for (i, p) in self.bg.ground.iter().enumerate() {
+            if let Some(c) = p
+                && n0 + i < cv.px.len()
+            {
+                cv.px[n0 + i] = *c;
+            }
         }
-        // sparse pebbles
-        for (px_, dy) in [(31.0, 5.0), (88.0, 4.0), (146.0, 3.0)] {
-            let x = self.sx(px_).round();
-            cv.p(x, gy as f32 + dy, mix(mix(base, hex(0x857262), 0.5), hex(0x2a1a14), hh));
-            cv.pa(x + 1.0, gy as f32 + dy - 1.0, mix(mix(base, hex(0xa39282), 0.4), hex(0x3a2414), hh), 0.5);
+        // the burning sprouts light the soil around them
+        if !lights.is_empty() && hh > 0.0 {
+            for y in gy..(gy + 4).min(h) {
+                for x in 0..w {
+                    let gl = lights.iter().map(|&lx| 1.0 - ((x as f32 - lx).abs() + (y - gy) as f32 * 1.6) / 10.0).fold(0.0f32, f32::max);
+                    if gl > 0.0 {
+                        cv.pa(x as f32, y as f32, ORG, 0.38 * gl * fl * hh);
+                    }
+                }
+            }
         }
+        let topsoil = g(mix(hex(0x4a3324), dry, 0.45 * m));
+        let base = mix(topsoil, hex(0x1f1214), hh);
         // beds
         let wd = mix(hex(0x633806), hex(0x2a1a14), hh);
         let wt = mix(hex(0x854F0B), hex(0x3a2414), hh);
+        let (wd, wt) = (g(wd), g(wt));
         let gyf = gy as f32;
         let mut tufts = vec![];
         // raised terraces: a soil ledge with a timber edge, over the hills behind the front beds
@@ -1424,11 +1514,18 @@ impl Garden {
             }
         }
         for b in si.beds.iter().filter(|b| b.lift == 0) {
-            for x in b.x0..=b.x1 {
-                cv.p(x as f32, gyf + 7.0, wd);
+            // tilled, damp soil set into the grass lip, with little furrow mounds
+            for x in (b.x0 + 1)..b.x1 {
+                for kk in 0..2 * ki {
+                    let col = mix(base, BLACK, 0.15 + 0.04 * kk as f32);
+                    cv.p(x as f32, (gy + kk) as f32, pin(col, x, gy + kk));
+                }
+                if hs(x as f32, 1.1) < 0.5 {
+                    cv.p(x as f32, gyf - 1.0, mix(base, WHITE, 0.06));
+                }
             }
             for x in [b.x0, b.x1] {
-                for y in (gy - 2)..(gy + 7) {
+                for y in (gy - 2)..(gy + 6 * ki) {
                     cv.p(x as f32, y as f32, if y == gy - 2 { wt } else { wd });
                 }
             }
@@ -1468,12 +1565,33 @@ impl Garden {
             } else {
                 hex(0x3B6D11)
             };
-            mix(mix(g0, hex(0x97C459), if m > 0.5 { 0.0 } else { 0.25 }), hex(0x412402), hh)
+            g(mix(mix(g0, hex(0x97C459), if m > 0.5 { 0.0 } else { 0.25 }), hex(0x412402), hh))
         };
         for x in tufts {
             let hb = 1 + (hs(x as f32, 9.0) * 2.0).floor() as i32;
+            let sy = self.tree.surf(x as f32).round();
             for j in 1..=hb {
-                cv.p(x as f32 + (s(t * 1.3 + x as f64 * 0.7) * 0.5 * (j as f32 / hb as f32)).round(), gyf - j as f32, gcol);
+                cv.p(x as f32 + (s(t * 1.3 + x as f64 * 0.7) * 0.5 * (j as f32 / hb as f32)).round(), sy - j as f32, gcol);
+            }
+        }
+        // a dozen blades on the lip lean as the crown's wind wave passes over them (the same
+        // wave, the same 7-s cycle: 1 px at the tip, held, then back)
+        if !self.calm && hh < 0.5 {
+            let lipc = g(land::season_tint(mix(hex(0x8cc063), hex(0xb8a050), cl(m / 2.0) * 0.8), season, land::Kind::Grass));
+            let midc = g(land::season_tint(mix(hex(0x5f9a44), hex(0xb8a050), cl(m / 2.0) * 0.8), season, land::Kind::Grass));
+            let x0 = self.tree.crown_x0();
+            let col = 10.0 * k;
+            for j in 0..12 {
+                let x = ((j as f32 + 0.3 + 0.4 * hs(j as f32, 6.0)) / 12.0 * w as f32).round();
+                if si.beds.iter().any(|b| b.lift == 0 && x >= (b.x0 - 1) as f32 && x <= (b.x1 + 1) as f32) {
+                    continue;
+                }
+                let delay = ((x - x0) / col).floor() as f64 * 0.15;
+                let lean = if (t - delay).rem_euclid(7.0) < 0.45 { 1.0 } else { 0.0 };
+                let sy = self.tree.surf(x).round();
+                cv.p(x, sy - 1.0, midc);
+                cv.p(x, sy - 2.0, midc);
+                cv.p(x + lean, sy - 3.0, lipc);
             }
         }
         // tumbleweed (drought and worse), fades with the soil state
@@ -1481,11 +1599,12 @@ impl Garden {
         if tw > 0.02 {
             let per = (w + 90) as f64;
             let tx = ((t * 4.0) % per) as f32 - 20.0;
-            let ty = gyf - 4.0 - (tx * 0.3).sin().abs() * 2.0;
+            let sy = self.tree.surf(tx + 2.0).round();
+            let ty = sy - 4.0 - (tx * 0.3).sin().abs() * 2.0;
             let frame = ((tx / 1.5).floor() as i64).rem_euclid(2) == 1;
             let tws: [&str; 4] = if frame { [".##.", "#..#", "#..#", ".##."] } else { ["#..#", ".##.", ".##.", "#..#"] };
-            for k in 0..4 {
-                cv.pa(tx + k as f32, gyf, BLACK, 0.12 * tw);
+            for kk in 0..4 {
+                cv.pa(tx + kk as f32, sy, BLACK, 0.12 * tw);
             }
             for (ry, row) in tws.iter().enumerate() {
                 for (rx, ch) in row.bytes().enumerate() {
@@ -1520,7 +1639,6 @@ impl Garden {
     }
 
     fn draw_weeds(&mut self, cv: &mut Canvas, si: &SceneIn, c: &Ctx) {
-        let gy = self.gy as f32;
         let hh = c.hh;
         let t = c.t;
         let maxh = (24.0 * (self.gy as f32 / 44.0)).round().max(8.0) as i32;
@@ -1541,7 +1659,8 @@ impl Garden {
             }
             let x0 = if si.compact { si.right_x + 1 + k as i32 * 3 } else { si.right_x + 5 + k as i32 * 5 } as f32;
             // undergrowth: it stays below the tree's crown
-            let room = [-1, 0, 1].iter().filter_map(|d| self.tree.crown_bottom(x0 as i32 + d)).max().map(|b| self.gy - b - 3).unwrap_or(maxh);
+            let gy = self.tree.surf(x0).round();
+            let room = [-1, 0, 1].iter().filter_map(|d| self.tree.crown_bottom(x0 as i32 + d)).max().map(|b| gy as i32 - b - 3).unwrap_or(maxh);
             let hg = jsround(cpu / 5.0).clamp(1, maxh.min(room).max(1));
             let sw = s(t * 1.3 + k as f64) * (hg as f32 / 14.0);
             let mut xt = x0;
@@ -2429,83 +2548,107 @@ impl Garden {
         let sc = (gy as f32 / 44.0).max(0.45);
         let n = (w * h).max(0) as usize;
         let q = |v: f32, k: f32| (v * k).round() as u32;
-        // ---- static layers, cached per state (phase, hour step, heat, memory) and size
-        let key = vec![w as u32, h as u32, gy as u32, (hour * 6.0).floor() as u32, q(hh, 20.0), q(hw, 20.0), q(m, 10.0)];
-        let bg = &mut self.closeup.bg;
-        if bg.key != key || bg.px.len() != n {
+        // ---- static layers, cached per state (phase, hour step, heat, memory, season) and size
+        let key = vec![
+            w as u32,
+            h as u32,
+            gy as u32,
+            (hour * 6.0).floor() as u32,
+            q(hh, 20.0),
+            q(hw, 20.0),
+            q(m, 10.0),
+            self.season.id(),
+            self.flat as u32,
+            cv.density as u32,
+        ];
+        if self.closeup.bg.key != key || self.closeup.bg.px.len() != n {
             let mut px = vec![[0.0f32; 3]; n];
             let mut cover = vec![0u8; n];
             let m2 = cl(m - 1.0);
-            let mut sb = t1;
-            for y in 0..gy {
-                let k = y as f32 / (gy - 1).max(1) as f32;
+            // the same land as the garden's, shared out above the panel's own ground line
+            let lp = land::layout_at(w, h, gy, land::is_portrait(w, h, cv.pxc, cv.pyr), cv.density);
+            let hz = (lp.horizon + (4.0 * lp.k) as i32).min(gy).max(2);
+            let row = |y: i32, hot: bool| -> Rgb {
+                let k = (y as f32 / (hz - 1) as f32).clamp(0.0, 1.0);
+                if hot {
+                    return if k < 0.55 { mix(hex(0x14040c), hex(0x4a0d14), k / 0.55) } else { mix(hex(0x4a0d14), hex(0xc2361f), (k - 0.55) / 0.45) };
+                }
                 let mut c = mix(t0, t1, k);
                 c = mix(c, ORG, 0.38 * hw);
-                c = mix(c, YEL, 0.12 * m2);
-                let hell = if k < 0.55 { mix(hex(0x14040c), hex(0x4a0d14), k / 0.55) } else { mix(hex(0x4a0d14), hex(0xc2361f), (k - 0.55) / 0.45) };
-                c = mix(c, hell, hh);
-                px[(y * w) as usize..((y + 1) * w) as usize].fill(c);
-                sb = c;
-            }
-            // one far range, tinted toward the sky so it stays behind the tree; on fire it
-            // turns into the backlit ridges the flame wall burns behind
-            let (tint, kf, snow) = match ph {
-                "day" => (hex(0x378ADD), 0.22, hex(0xffffff)),
-                "dawn" => (hex(0x7F77DD), 0.32, hex(0xFBEAF0)),
-                "dusk" => (hex(0x534AB7), 0.32, hex(0xF5C4B3)),
-                _ => (hex(0x0b1024), 0.3, hex(0xB5D4F4)),
+                mix(c, YEL, 0.12 * m2)
             };
-            let far = mix(mix(mix(sb, tint, kf), YEL, 0.1 * m2), ORG, hw * 0.3);
-            let tile = 170.0 * sc.max(0.7);
-            let mut pk = vec![];
-            let mut off = 0.0;
-            while off < w as f32 + 30.0 {
-                for (c, hgt, wd) in [(12.0, 15.0, 20.0), (50.0, 21.0, 26.0), (90.0, 15.0, 20.0), (131.0, 20.0, 25.0), (168.0, 14.0, 18.0)] {
-                    pk.push((off + c * sc.max(0.7), hgt * sc * 0.8, wd * sc.max(0.7)));
-                }
-                off += tile;
+            let sb = row(hz - 1, false);
+            for y in 0..gy {
+                px[(y * w) as usize..((y + 1) * w) as usize].fill(row(y, false));
             }
+            let grade = land::Grade {
+                w: [phase_w(hour, "dawn"), phase_w(hour, "day"), phase_w(hour, "dusk"), phase_w(hour, "night")],
+                warm: hw,
+                calm: 1.0 - cl(heat * 2.0),
+                desert: m2,
+                bot: sb,
+            };
+            let tx = self.closeup.trunk_x();
+            let crown_w = self.closeup.crown_box().map(|b| b.1 - b.0).unwrap_or(40.0);
+            let sky = |y: i32| row(y, false);
+            let lk = land::Look { grade, season: self.season, sun_x: w as f32 * 0.3, flat: self.flat, gate: 0.0, tree_x: tx, crown_w, sky: &sky, quiet: true };
+            let pl = land::build(&lp, &lk);
+            for l in [&pl.far.px, &pl.near.px] {
+                for (i, p) in l.iter().enumerate() {
+                    if let Some(c) = p {
+                        px[i] = *c;
+                        cover[i] = 1;
+                    }
+                }
+            }
+            if hh > 0.0 {
+                // on fire: the land turns into black ridges lit crimson (the flames burn behind)
+                let mut hp: Vec<Rgb> = (0..gy).flat_map(|y| std::iter::repeat_n(row(y, true), w as usize)).collect();
+                let mut hc = vec![0u8; (w * gy) as usize];
+                land::hell(&lp, &mut hp, &mut hc, hex(0xc2361f));
+                for (i, c) in hp.iter().enumerate() {
+                    px[i] = mix(px[i], *c, hh);
+                    if hc[i] > 0 {
+                        cover[i] = 1;
+                    }
+                }
+            }
+            // the soil under its grass lip, over the knoll (loam, drought, desert; charred on fire)
+            let g = |c: Rgb| grade.g(c, 0.0);
+            let dry = if m <= 1.0 { hex(0x6e5338) } else { mix(hex(0x6e5338), hex(0xc4a46c), m - 1.0) };
+            let lip = [hex(0x8cc063), hex(0x5f9a44), hex(0x3f6e30)]
+                .map(|c| g(land::season_tint(mix(c, hex(0xb8a050), cl(m / 2.0) * 0.8), self.season, land::Kind::Grass)));
             for x in 0..w {
-                let top = range(x as f32, &pk, (gy - 2) as f32, 0.6);
-                for y in top.max(0)..gy {
-                    let i = (y * w + x) as usize;
-                    let mut c = mix(far, sb, cl((y - (gy - 8)) as f32 / 8.0) * 0.35);
-                    if y - top < 2 && gy - 2 - top > (12.0 * sc) as i32 {
-                        c = mix(c, snow, 0.35 * (1.0 - hw));
-                    }
-                    let ridge = if y == top {
-                        hex(0x6a1a18)
-                    } else if y == top + 1 {
-                        hex(0x3a0c12)
-                    } else {
-                        hex(0x24070c)
-                    };
-                    px[i] = mix(c, ridge, hh);
-                    cover[i] = 1;
-                }
-            }
-            // the soil: loam, drought, desert (cracked), charred when on fire
-            let bases = [hex(0x3a2a1c), hex(0x6e5338), hex(0xc4a46c)];
-            let base = if m <= 1.0 { mix(bases[0], bases[1], m) } else { mix(bases[1], bases[2], m - 1.0) };
-            for y in gy..h {
-                for x in 0..w {
+                let sy = self.closeup.surf(x as f32).round() as i32;
+                for y in sy.max(0)..h {
                     let r = hs(x as f32, y as f32);
-                    let mut c = base;
-                    if r < 0.08 {
-                        c = mix(base, BLACK, 0.12);
-                    } else if r > 0.94 {
-                        c = mix(base, WHITE, 0.06);
-                    }
-                    if m2 > 0.0 && y > gy && (x + 2 * y).rem_euclid(5) == 0 && hs((x / 5) as f32, (y / 2) as f32 + 5.0) > 0.78 {
-                        c = mix(c, BLACK, 0.14 * m2); // desert cracks
-                    }
-                    let o = mix(if r < 0.1 { hex(0x170d10) } else { hex(0x1f1214) }, hex(0x5c1a10), 0.4 * (1.0 - (y - gy) as f32 / (h - gy).max(1) as f32));
+                    let d = (y - sy) as f32 / (h - sy).max(1) as f32;
+                    let mut c = if y - sy < 2 {
+                        lip[(y - sy) as usize]
+                    } else {
+                        let b = if d < 0.4 {
+                            hex(0x4a3324)
+                        } else if d < 0.75 {
+                            hex(0x664630)
+                        } else {
+                            hex(0x553a28)
+                        };
+                        let mut b = mix(b, dry, 0.45 * m);
+                        if r < 0.07 {
+                            b = mix(b, BLACK, 0.18);
+                        } else if r > 0.965 {
+                            b = mix(b, WHITE, 0.10);
+                        }
+                        g(b)
+                    };
+                    let o = mix(if r < 0.1 { hex(0x170d10) } else { hex(0x1f1214) }, hex(0x5c1a10), 0.4 * (1.0 - d));
                     c = mix(c, o, hh);
-                    px[(y * w + x) as usize] = if y == gy { mix(c, BLACK, 0.1) } else { c };
+                    px[(y * w + x) as usize] = if self.flat { land::snap256(c) } else { c };
                 }
             }
-            *bg = crate::ui::tree::PanelBg { key, px, cover };
+            self.closeup.bg = crate::ui::tree::PanelBg { key, px, cover };
         }
+        let bg = &mut self.closeup.bg;
         if cv.px.len() >= n {
             cv.px[..n].copy_from_slice(&bg.px);
         }
@@ -2596,7 +2739,8 @@ impl Garden {
             }
         }
         let md = Mood { night, dusk: matches!(ph, "dusk" | "dawn"), hot: hh > 0.5 };
-        let ti = TreeIn { gy, ax, d: &self.tree_data, md, free: disk, low: disk_low > 0.5, t, acts: Acts::default(), duck: 0.0 };
+        let snow = self.season == Season::Winter && hh < 0.5;
+        let ti = TreeIn { gy, ax, d: &self.tree_data, md, free: disk, low: disk_low > 0.5, t, acts: Acts::default(), duck: 0.0, snow, wave: !self.calm };
         self.closeup.draw(cv, &ti);
     }
 }
@@ -2611,17 +2755,6 @@ fn cloud(cv: &mut Canvas, cx: f32, cy: f32, cc: Rgb, a: f32, small: bool, sky_bo
             }
         }
     }
-}
-
-fn range(x: f32, pk: &[(f32, f32, f32)], base: f32, j: f32) -> i32 {
-    let mut h: f32 = 0.0;
-    for &(c, hh, w) in pk {
-        let d = (x - c).abs() / w;
-        if d < 1.0 {
-            h = h.max(hh * (1.0 - d).powf(1.15));
-        }
-    }
-    jsround(base - h - j * (0.6 * (x * 0.9).sin() + 0.4 * (x * 2.3).sin()))
 }
 
 pub fn phase_of(h: f64) -> &'static str {
