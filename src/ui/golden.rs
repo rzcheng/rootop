@@ -17,7 +17,7 @@ use std::hash::{Hash, Hasher};
 const FPS: f64 = 12.0;
 const SECS: f64 = 100.0; // a full 96 s demo cycle: every strain level, memory and disk state, events
 
-fn snapshot(when: f64) -> Snapshot {
+pub(super) fn snapshot(when: f64) -> Snapshot {
     Snapshot {
         when,
         cores: vec![0.35, 0.4, 0.3, 0.45, 0.8, 0.85, 0.7, 0.9, 0.75, 0.6, 0.65, 0.95],
@@ -47,7 +47,7 @@ fn snapshot(when: f64) -> Snapshot {
 }
 
 /// A fixed instant at the given local hour (so day and night phases are both covered).
-fn when_at(hour: f64) -> f64 {
+pub(super) fn when_at(hour: f64) -> f64 {
     let base = 1_790_000_000.0;
     let h = crate::fmt::local_hour(base);
     base - h * 3600.0 + hour * 3600.0
@@ -74,7 +74,12 @@ fn scene_hash(cv: &Canvas) -> u64 {
 }
 
 /// One data tick, in the live loop's order, on the synthetic snapshot.
-fn sim_tick(app: &mut App, cols: u16, when: f64) {
+pub(super) fn sim_tick(app: &mut App, cols: u16, when: f64) {
+    sim_tick_with(app, cols, when, &mut |_| {});
+}
+
+/// [`sim_tick`] with `act` run right after the demo acts (a scenario's data overrides).
+pub(super) fn sim_tick_with(app: &mut App, cols: u16, when: f64, act: &mut dyn FnMut(&mut App)) {
     app.m.tick_with(snapshot(when));
     app.refresh_tokens();
     if app.fs_at < 0.0 {
@@ -84,19 +89,8 @@ fn sim_tick(app: &mut App, cols: u16, when: f64) {
         app.m.disk_free_frac = app.disk_s;
     }
     app.act_demo();
-    app.disk.poll(app.fs);
-    app.layout(cols as i32);
-    for b in &app.beds {
-        for s in &b.sprouts {
-            app.disp.entry(s.key.clone()).or_insert(s.frac);
-        }
-    }
-    app.handle_run_events();
-    app.tree_tick();
-    app.attention_tick();
-    if app.m.ticks >= 2 {
-        app.startup_popin();
-    }
+    act(app);
+    app.settle_tick(cols as i32);
     app.tick_at = app.t;
     let keep: Vec<String> = app.beds.iter().flat_map(|b| b.sprouts.iter().map(|s| s.key.clone())).collect();
     let keep_ref: Vec<&str> = keep.iter().map(|s| s.as_str()).collect();
@@ -104,17 +98,28 @@ fn sim_tick(app: &mut App, cols: u16, when: f64) {
 }
 
 fn run_case(cols: u16, rows: u16, graphics: bool, view: usize, hour: f64, out: &mut String, png: Option<(&str, &[usize])>) {
+    run_case_hd(cols, rows, graphics, false, view, hour, out, png);
+}
+
+/// HD (beta): a case drawn as the Sky Garden (a Retina-sized cell, `garden_density = "hd"`).
+#[allow(clippy::too_many_arguments)]
+fn run_case_hd(cols: u16, rows: u16, graphics: bool, hd: bool, view: usize, hour: f64, out: &mut String, png: Option<(&str, &[usize])>) {
     DEMO.store(true, std::sync::atomic::Ordering::Relaxed);
     let cfg = Config { graphics: "auto".into(), ..Default::default() };
     let mut app = App::new(cfg, Some(view));
     app.view = view - 1;
     if graphics {
-        app.caps = kitty::Caps { graphics: true, cell_w: 8, cell_h: 17 };
+        app.caps = if hd {
+            kitty::Caps { graphics: true, cell_w: 14, cell_h: 34, hd: true }
+        } else {
+            kitty::Caps { graphics: true, cell_w: 8, cell_h: 17, hd: false }
+        };
     }
+    app.hd.sync = true; // (layers are built at once: every frame is deterministic)
     app.term = (cols, rows);
     let mut term = Terminal::new(ratatui::backend::TestBackend::new(cols, rows)).unwrap();
     let base = when_at(hour);
-    let name = format!("{cols}x{rows} {} v{view} h{hour:.0}", if graphics { "kitty" } else { "blocks" });
+    let name = format!("{cols}x{rows} {}{} v{view} h{hour:.0}", if graphics { "kitty" } else { "blocks" }, if hd { " HD" } else { "" });
     let n = (SECS * FPS) as usize;
     let mut next_tick = 0.0;
     let mut agg = 0xcbf29ce484222325u64;
@@ -126,13 +131,28 @@ fn run_case(cols: u16, rows: u16, graphics: bool, view: usize, hour: f64, out: &
             next_tick += if app.m.ticks == 1 { 0.7 } else { app.tick_secs };
         }
         app.ease((1.0 / FPS) as f32);
+        app.vals.get_mut().frame((1.0 / FPS) as f32, app.t, false);
         app.garden_rect = None;
         app.disk.tower_rect = None;
         term.draw(|f| views::draw(f, &mut app)).unwrap();
         let mut h = std::hash::DefaultHasher::new();
         term.backend().buffer().hash(&mut h);
         let bh = h.finish();
-        let sh = if graphics && app.garden_rect.is_some() { scene_hash(&app.cv) } else { 0 };
+        if hd && std::env::var("GOLDEN_BEDS").is_ok_and(|v| v.parse::<usize>().ok() == Some(k)) {
+            for b in &app.beds {
+                eprintln!("bed {} x0={} x1={} lift={} n={}", b.name.len(), b.x0, b.x1, b.lift, b.sprouts.len());
+            }
+        }
+        let mut sh = if graphics && app.garden_rect.is_some() { scene_hash(&app.cv) } else { 0 };
+        if view == 6 {
+            // the token page's jars (graphics: the pictures the kitty path sends)
+            let art = &app.tokv.art;
+            for (cv, at) in [(&art.jar, art.jar_at), (&art.shelf, art.shelf_at)] {
+                if at.is_some() {
+                    sh = fnv(&scene_hash(cv).to_le_bytes(), sh);
+                }
+            }
+        }
         agg = fnv(&[bh.to_le_bytes(), sh.to_le_bytes()].concat(), agg);
         out.push_str(&format!("{name} f{k:04} {bh:016x} {sh:016x}\n"));
         if let Some((dir, frames)) = png
@@ -144,6 +164,55 @@ fn run_case(cols: u16, rows: u16, graphics: bool, view: usize, hour: f64, out: &
         }
     }
     eprintln!("{name}: {n} frames, digest {agg:016x}");
+}
+
+/// HD (beta): the Disk view's tree panel is the Sky Garden's Guardian at 4×8 px a cell (the
+/// standard look keeps its own close-up): it draws, fills the panel, keeps its world apart from
+/// the garden strip's, and reads at every hour and strain. `DISK_PNG=dir` writes the views.
+#[test]
+fn hd_the_disk_view_draws_its_tree_in_hd() {
+    for (cols, rows, hd) in [(160u16, 50u16, true), (160, 50, false), (90, 70, true)] {
+        DEMO.store(true, std::sync::atomic::Ordering::Relaxed);
+        let cfg = Config { graphics: "auto".into(), ..Default::default() };
+        let mut app = App::new(cfg, Some(5));
+        app.view = 4;
+        app.caps = kitty::Caps { graphics: true, cell_w: 14, cell_h: 34, hd };
+        app.disk.hd.sync = true;
+        app.term = (cols, rows);
+        let mut term = Terminal::new(ratatui::backend::TestBackend::new(cols, rows)).unwrap();
+        let base = when_at(13.0);
+        let mut next_tick = 0.0;
+        for k in 0..24 {
+            app.t = k as f64 / FPS;
+            if app.t >= next_tick - 1e-9 {
+                let when = base + app.t;
+                sim_tick(&mut app, cols, when);
+                next_tick += if app.m.ticks == 1 { 0.7 } else { app.tick_secs };
+            }
+            app.ease((1.0 / FPS) as f32);
+            app.garden_rect = None;
+            app.disk.tower_rect = None;
+            term.draw(|f| views::draw(f, &mut app)).unwrap();
+        }
+        let r = app.disk.tower_rect.expect("the tree panel is drawn");
+        let cv = &app.disk.tower;
+        let (pxc, pyr) = if hd { (4, 8) } else { (2, 4) };
+        assert_eq!((cv.w, cv.h), (r.width as i32 * pxc, r.height as i32 * pyr), "{cols}x{rows} hd={hd}: the panel's scene fills it");
+        // something of a tree: plenty of distinct colours, not one flat fill
+        let mut cols_seen = std::collections::HashSet::new();
+        for p in &cv.px {
+            cols_seen.insert(p.map(|v| v.clamp(0.0, 255.0) as u8));
+        }
+        assert!(cols_seen.len() > 200, "{cols}x{rows} hd={hd}: only {} colours", cols_seen.len());
+        if hd {
+            // its own world, apart from the garden strip's (the strip isn't drawn on this view)
+            assert!(app.disk.hd.layer().is_some(), "the panel built its own layer");
+        }
+        if let Ok(dir) = std::env::var("DISK_PNG") {
+            let imgs: Vec<(&Canvas, Rect)> = vec![(&app.disk.tower, r)];
+            let _ = crate::render::buffer_png_with(&format!("{dir}/disk_{cols}x{rows}_{}.png", if hd { "hd" } else { "std" }), term.backend().buffer(), &imgs);
+        }
+    }
 }
 
 #[test]
@@ -165,10 +234,20 @@ fn golden_frames() {
     for graphics in [false, true] {
         run_case(100, 70, graphics, 3, 13.0, &mut out, png_dir.as_deref().map(|d| (d, frames.as_slice())));
     }
+    // HD (beta): the Sky Garden at 240×60 on a Retina-sized cell, by day, at dusk and at night
+    for hour in [13.0, 18.4, 23.0] {
+        run_case_hd(240, 60, true, true, 3, hour, &mut out, png_dir.as_deref().map(|d| (d, frames.as_slice())));
+    }
     // the garden over the other two garden views
     for view in [1, 2] {
         for graphics in [false, true] {
             run_case(120, 40, graphics, view, 19.0, &mut out, None);
+        }
+    }
+    // the token page (its numbers glide after each publish; jars as pictures in graphics mode)
+    for &(cols, rows) in &[(120u16, 40u16), (60, 50)] {
+        for graphics in [false, true] {
+            run_case(cols, rows, graphics, 6, 13.0, &mut out, None);
         }
     }
     eprintln!("golden: {:.1}s", t0.elapsed().as_secs_f64());
@@ -283,13 +362,26 @@ fn add(name: &'static str, dt: f64) {
 #[test]
 #[ignore]
 fn profile() {
-    for &(cols, rows, graphics) in &[(80u16, 24u16, false), (120, 40, false), (120, 40, true), (80, 60, true), (200, 55, true)] {
+    // (HD (beta): 240×60 on a Retina-sized cell, standard and HD paired)
+    for &(cols, rows, graphics, hd) in &[
+        (80u16, 24u16, false, false),
+        (120, 40, false, false),
+        (120, 40, true, false),
+        (80, 60, true, false),
+        (200, 55, true, false),
+        (240, 60, true, false),
+        (240, 60, true, true),
+    ] {
         STAGES.with(|s| s.borrow_mut().clear());
         DEMO.store(true, std::sync::atomic::Ordering::Relaxed);
         let mut app = App::new(Config::default(), Some(3));
         app.view = 2;
         if graphics {
-            app.caps = kitty::Caps { graphics: true, cell_w: 8, cell_h: 17 };
+            app.caps = if cols >= 240 {
+                kitty::Caps { graphics: true, cell_w: 14, cell_h: 34, hd }
+            } else {
+                kitty::Caps { graphics: true, cell_w: 8, cell_h: 17, hd: false }
+            };
         }
         app.term = (cols, rows);
         let mut term = Terminal::new(ratatui::backend::TestBackend::new(cols, rows)).unwrap();
@@ -335,9 +427,31 @@ fn profile() {
             .map(|r| r.1)
             .sum();
         rows_out.push(("= garden total", garden, n as u64));
-        eprintln!("\n{cols}x{rows} {} — µs per frame over {n} frames:", if graphics { "kitty" } else { "half-block" });
+        eprintln!("\n{cols}x{rows} {}{} — µs per frame over {n} frames:", if graphics { "kitty" } else { "half-block" }, if hd { " HD" } else { "" });
         for (name, t, _) in rows_out {
             eprintln!("  {name:<22} {:>8.1}", t / n as f64 * 1e6);
+        }
+        if hd {
+            let p = super::hd::scene::PROF.with(|p| std::mem::take(&mut *p.borrow_mut()));
+            let mut counts: Vec<(&str, usize)> = vec![];
+            let mut sums: Vec<(&str, f64)> = vec![];
+            for (k, v) in &p {
+                if k.starts_with("rebuild") || *k == "first" {
+                    match counts.iter_mut().find(|c| c.0 == *k) {
+                        Some(c) => c.1 += 1,
+                        None => counts.push((k, 1)),
+                    }
+                } else {
+                    match sums.iter_mut().find(|c| c.0 == *k) {
+                        Some(c) => c.1 += v,
+                        None => sums.push((k, *v)),
+                    }
+                }
+            }
+            for (k, v) in sums {
+                eprintln!("  hd {k:<19} {:>8.1}", v / n as f64 * 1e6);
+            }
+            eprintln!("  hd layer builds: {counts:?}");
         }
     }
 }
@@ -373,7 +487,7 @@ fn churn() {
         let (cols, rows) = (120u16, 40u16);
         let mut app = App::new(Config::default(), Some(3));
         app.view = 2;
-        app.caps = kitty::Caps { graphics: true, cell_w: 8, cell_h: 17 };
+        app.caps = kitty::Caps { graphics: true, cell_w: 8, cell_h: 17, hd: false };
         app.term = (cols, rows);
         let mut term = Terminal::new(ratatui::backend::TestBackend::new(cols, rows)).unwrap();
         let base = when_at(hour);
@@ -453,7 +567,7 @@ fn kitty_cold() {
         ts.tv_sec as f64 + ts.tv_nsec as f64 * 1e-9
     };
     for &(cols, rows, gap_ms) in &[(120u16, 12u16, 0u64), (120, 12, 83), (120, 12, 50)] {
-        let caps = kitty::Caps { graphics: true, cell_w: 8, cell_h: 17 };
+        let caps = kitty::Caps { graphics: true, cell_w: 8, cell_h: 17, hd: false };
         let area = Rect { x: 0, y: 1, width: cols, height: rows };
         let mut cv = Canvas::new(cols as i32 * 2, rows as i32 * 4);
         let mut k = kitty::Kitty::new(caps, 7391);
@@ -691,7 +805,7 @@ fn wyrm_case(dir: &str, look: &str, case: &str) {
     app.view = 2;
     let graphics = mode == "k";
     if graphics {
-        app.caps = kitty::Caps { graphics: true, cell_w: 8, cell_h: 17 };
+        app.caps = kitty::Caps { graphics: true, cell_w: 8, cell_h: 17, hd: false };
     }
     app.term = (cols, rows);
     let mut term = Terminal::new(ratatui::backend::TestBackend::new(cols, rows)).unwrap();

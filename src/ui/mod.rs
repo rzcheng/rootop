@@ -3,6 +3,7 @@
 //! another window has focus) only when a garden is on screen; bursts at up to 30 fps for
 //! one-shot event animations, capped at 300 burst frames per minute. Calm mode: one frame per
 //! data refresh. All motion follows elapsed time, so the rate changes smoothness, not speed.
+pub mod bee_life; // a resting bee's idle life (both looks)
 pub mod bees;
 pub mod canvas;
 pub mod choreo;
@@ -11,11 +12,17 @@ pub mod color;
 pub mod garden;
 #[cfg(test)]
 mod golden;
+pub mod hd; // HD (beta): the Sky Garden
 pub mod kitty;
+pub mod lab; // the agent lab (Tokens page)
 pub mod lantern;
-pub mod motion; // actor lifecycle + glides (docs/motion.md)
+pub mod motion;
+#[cfg(test)]
+mod scenes; // visual scenarios: every view in both gardens across moods, data and sizes // actor lifecycle + glides (docs/motion.md)
 // v2 postcard
+pub mod elder; // Elder Moss, on the Disk view's swing (both looks)
 pub mod land;
+pub mod pine; // the Cloud Pine's shape and light (both looks)
 pub mod postcard;
 pub mod rewind; // v2 rewind
 pub mod sky;
@@ -40,9 +47,11 @@ use std::collections::{HashMap, HashSet, VecDeque};
 use std::io::{self, Write};
 use std::time::{Duration, Instant};
 
-pub const VIEWS: [&str; 6] = ["ops", "machine", "runs", "timeline", "disk", "tokens"];
+pub const VIEWS: [&str; 7] = ["ops", "machine", "runs", "timeline", "disk", "tokens", "both"];
 /// The token page's index in `VIEWS`.
 pub const TOKENS: usize = 5;
+/// The Machine view and the Tokens page on one page (`VIEWS`' "both").
+pub const BOTH: usize = 6;
 
 /// `rootop --demo`: scripted garden (see demo.rs)
 pub static DEMO: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
@@ -135,6 +144,14 @@ pub struct App {
     pub out_bytes: VecDeque<(f64, u64)>,
     pub disp: std::collections::HashMap<String, f32>, // eased run fractions
     pub started_popin: bool,
+    /// the garden last drawn in the hellscape (eased heat over 2.5): a change crossfades
+    pub garden_hot: bool,
+    /// ... and the memory pressure it was drawn with (a step down crossfades)
+    pub garden_pressure: u8,
+    pub garden_low: bool,
+    pub garden_burning: u64,
+    /// the HUD pills' backdrops as drawn (scene px from, to; when), gliding to their text
+    pub pill_span: [(f32, f32, f64); 2],
     pub ld_now: i32,
     /// kitty graphics: the garden and the water tower are sent as images when available
     pub caps: kitty::Caps,
@@ -154,6 +171,8 @@ pub struct App {
     /// terminal size at the last draw (cols, rows)
     pub term: (u16, u16),
     pub garden_rows: i32,
+    /// the garden height the beds were last laid out for
+    pub layout_rows: i32,
     /// the calendar season (from the local date, on the data tick): it tints only the land
     pub season: garden::Season,
     pub demo: std::collections::HashMap<String, (St, f64)>,
@@ -186,6 +205,14 @@ pub struct App {
     pub live_cpu: VecDeque<(f64, f32)>,
     /// displayed numbers gliding between data ticks (bars, percentages; see `motion::Values`)
     pub vals: std::cell::RefCell<motion::Values>,
+    /// HD (beta): the Sky Garden's scene (its cached layer, the characters' play)
+    pub hd: hd::Hd,
+    /// the Tokens page shows ≈$ value (`[tokens] value`; `$` on that page toggles it)
+    pub tok_value: bool,
+    /// the Tokens page's jars as kitty images (today's jar, the week's shelf)
+    pub kitty_tok: [kitty::Kitty; 2],
+    /// after a publish the Tokens page's numbers glide until then (frames run meanwhile)
+    pub tok_glide_until: f64,
 }
 
 /// CPU seconds this thread has used.
@@ -217,6 +244,7 @@ impl App {
         let disk = if DEMO.load(std::sync::atomic::Ordering::Relaxed) || quiet { crate::disk::Disk::demo() } else { crate::disk::Disk::start(&cfg) };
         let caps: kitty::Caps = { *CAPS.lock().unwrap() }; // one short lock (guards drop at statement end)
         let show_cost = cfg.tokens.cost;
+        let cfg_tok_value = cfg.tokens.value;
         let tokens = if DEMO.load(std::sync::atomic::Ordering::Relaxed) {
             crate::tokens::Tokens::demo()
         } else if quiet || !cfg.tokens.enabled || std::env::var("ROOTOP_TOKENS").map(|v| v == "0" || v == "off").unwrap_or(false) {
@@ -276,6 +304,11 @@ impl App {
             out_bytes: VecDeque::new(),
             disp: Default::default(),
             started_popin: false,
+            garden_hot: false,
+            garden_pressure: 0,
+            garden_low: false,
+            garden_burning: 0,
+            pill_span: [(0.0, 0.0, -1.0); 2],
             ld_now: 1,
             caps,
             kitty_garden: kitty::Kitty::new(caps, 7310),
@@ -288,6 +321,7 @@ impl App {
             term: (120, 30),
             script: if DEMO.load(std::sync::atomic::Ordering::Relaxed) { Some(crate::demo::Demo::new(0.0)) } else { None },
             garden_rows: 0,
+            layout_rows: 0,
             season: garden::Season::now(),
             demo: Default::default(),
             demo_k: 0,
@@ -309,12 +343,27 @@ impl App {
             cost: (0.0, 0, 0.0, 0, 0.0),
             live_cpu: VecDeque::with_capacity(160),
             vals: Default::default(),
+            hd: hd::Hd::new(),
+            tok_value: cfg_tok_value,
+            kitty_tok: [kitty::Kitty::new(caps, 7312), kitty::Kitty::new(caps, 7313)],
+            tok_glide_until: 0.0,
         }
     }
 
     /// Draw the garden as an image (kitty graphics) instead of half blocks?
     pub fn graphics(&self) -> bool {
         self.caps.graphics
+    }
+    /// Seconds between data readings: the tick, but in calm mode at most one a second (calm draws
+    /// a frame per reading, so a fast `--hz` would undo its stillness).
+    pub fn data_tick(&self) -> f64 {
+        if self.calm { self.tick_secs.max(1.0) } else { self.tick_secs }
+    }
+
+    /// HD (beta): the Sky Garden draws the garden at 4×8 scene px per cell. The layout (beds,
+    /// labels, the HUD) stays in standard kitty px (2×4); the scene maps it at 2×.
+    pub fn hd(&self) -> bool {
+        self.caps.hd_on()
     }
     /// Tall, narrow panel: views stack vertically and the garden gets more height.
     pub fn portrait(&self) -> bool {
@@ -332,14 +381,20 @@ impl App {
     }
 
     pub fn garden_visible(&self) -> bool {
-        self.view == 1 || self.view == 2
+        self.view == 1 || self.view == 2 || self.view == BOTH
+    }
+
+    /// The Tokens page is on screen: its own view, or the lower half of "both".
+    pub fn shows_tokens(&self) -> bool {
+        self.view == TOKENS || self.view == BOTH
     }
 
     /// Target strain level from machine CPU, with hysteresis; thermal throttling forces On fire.
     fn update_level(&mut self) {
         let c = self.cpu_s;
         let th = [0.30, 0.75, 0.92];
-        let mut l = self.level;
+        // (a forced level from the demo or ROOTOP_FORCE_LEVEL may be anything: keep it a level)
+        let mut l = self.level.clamp(0, 3);
         let hyst = 0.025;
         while l < 3 && c > th[l as usize] + hyst {
             l += 1;
@@ -351,10 +406,10 @@ impl App {
             l = 3;
         }
         if let Some(f) = self.force_level {
-            l = f;
+            l = f.clamp(0, 3);
         }
         if self.rw.on {
-            l = self.rw.level; // v2 rewind
+            l = self.rw.level.clamp(0, 3); // v2 rewind
         }
         self.level = l;
     }
@@ -362,7 +417,8 @@ impl App {
     /// Per-frame easing (all exponential in real time).
     fn ease(&mut self, dt: f32) {
         self.garden.calm = self.calm;
-        self.garden.fps = self.m.cfg.fps as f32;
+        self.garden.rewound = self.rw.on;
+        self.hd.calm = self.calm;
         // 256 colours in half blocks: the land draws flat colours (graphics are always 24-bit)
         self.garden.flat = !self.pal.truecolor && !self.graphics();
         if self.garden.burst_req > self.burst_until && !self.calm {
@@ -409,6 +465,9 @@ impl App {
 
     /// Lay out beds across the width: runs projects first, then idle beds, then the right strip.
     fn layout(&mut self, w: i32) {
+        // (the garden height the terraces are decided for: a frame that finds another one
+        // lays the beds out again before drawing them, see `views::garden_strip`)
+        self.layout_rows = self.garden_rows;
         let w = w * self.px_per_cell().0; // scene pixels across
         let compact = w < 150;
         let strip = if compact { 26 } else { 36 };
@@ -508,7 +567,7 @@ impl App {
             keep -= 1;
         }
         // cap sprouts in the biggest bed
-        while total(&caps, keep, dx) > avail && caps[0] > 1 {
+        while keep > 0 && total(&caps, keep, dx) > avail && caps[0] > 1 {
             caps[0] -= 1;
         }
         let extra = (avail - total(&caps, keep, dx)).max(0);
@@ -728,6 +787,29 @@ impl App {
         self.burst_until = self.burst_until.max(self.t + secs.min(4.5));
     }
 
+    /// The rest of a data tick once the sample is in and the demo has acted, in the live loop's
+    /// order: disk, layout, events, the tree and the Lantern, the startup pop-in. The live loop,
+    /// the golden and scenario harnesses and the postcard all tick through here, so they cannot
+    /// drift apart.
+    pub(crate) fn settle_tick(&mut self, cols: i32) {
+        self.disk.poll(self.fs);
+        self.layout(cols);
+        for b in &self.beds {
+            for s in &b.sprouts {
+                self.disp.entry(s.key.clone()).or_insert(s.frac);
+            }
+        }
+        rewind::tick(self); // v2 rewind
+        self.handle_run_events();
+        self.tree_tick();
+        self.attention_tick();
+        // motion: from the first tick, so the sprouts drawn under the startup fade are the ones
+        // that then pop in (not shown, hidden, then risen)
+        if self.m.ticks >= 1 {
+            self.startup_popin();
+        }
+    }
+
     fn startup_popin(&mut self) {
         if self.started_popin || self.beds.is_empty() {
             return;
@@ -769,7 +851,7 @@ impl App {
             return false;
         }
         // 6 · tokens: ←→ window, ↑↓ select, ⏎ / Esc session detail
-        if self.view == TOKENS && tokens_view::key(&mut self.tokv, code) {
+        if self.shows_tokens() && tokens_view::key(&mut self.tokv, code) {
             return false;
         }
         match code {
@@ -777,7 +859,7 @@ impl App {
             KeyCode::Char('c') if mods.contains(KeyModifiers::CONTROL) => return true,
             KeyCode::Tab => self.switch((self.view + 1) % VIEWS.len()),
             KeyCode::BackTab => self.switch((self.view + VIEWS.len() - 1) % VIEWS.len()),
-            KeyCode::Char(c @ '1'..='6') => self.switch(c as usize - '1' as usize),
+            KeyCode::Char(c @ '1'..='7') => self.switch(c as usize - '1' as usize),
             KeyCode::Char('p') => {
                 self.paused = !self.paused;
                 self.flash(if self.paused { "paused" } else { "resumed" });
@@ -799,6 +881,10 @@ impl App {
             KeyCode::Char('g') => {
                 self.garden_big = !self.garden_big;
                 self.flash(if self.garden_big { "garden expanded (g to shrink)" } else { "garden compact (g to expand)" });
+            }
+            KeyCode::Char('$') if self.shows_tokens() => {
+                self.tok_value = !self.tok_value;
+                self.flash(if self.tok_value { "≈$ value at API list prices on (not a bill: subscriptions don't pay these)" } else { "≈$ value off" });
             }
             KeyCode::Char('$') => {
                 self.show_cost = !self.show_cost;
@@ -1025,7 +1111,17 @@ impl App {
             self.tokens.tick_demo(when, self.script.as_ref().map(|d| d.phase(when)).unwrap_or(0.0));
         }
         if let Ok(g) = self.tokens.sh.lock() {
-            self.tok = g.clone();
+            // the reader replaces the whole summary (with a new page) on each publish, every second
+            // or two: between publishes there is nothing new, so the 16 Hz tick copies nothing
+            let fresh = !std::sync::Arc::ptr_eq(&self.tok.page, &g.page);
+            // a new page on the Tokens view: its numbers and honey glide there (frames run until
+            // every value has arrived; the first ones are asked for here)
+            if fresh && self.shows_tokens() {
+                self.tok_glide_until = self.t + 0.2;
+            }
+            if fresh || self.tok.ready != g.ready {
+                self.tok = g.clone();
+            }
         }
         self.bee_calls.update(&self.tok.sessions, self.m.snap.when, self.t);
         self.garden.trails.update(&self.tok.sessions, self.m.snap.when, self.t); // v2 trails
@@ -1242,7 +1338,7 @@ fn notify(title: &str, body: &str) {
 }
 
 /// Graphics capabilities found by the startup probe (kitty graphics protocol + cell size).
-pub static CAPS: std::sync::Mutex<kitty::Caps> = std::sync::Mutex::new(kitty::Caps { graphics: false, cell_w: 0, cell_h: 0 });
+pub static CAPS: std::sync::Mutex<kitty::Caps> = std::sync::Mutex::new(kitty::Caps { graphics: false, cell_w: 0, cell_h: 0, hd: false });
 
 /// One startup probe on /dev/tty, before crossterm's input reader starts: background colour
 /// (OSC 11), kitty graphics support and cell size, terminated by primary device attributes,
@@ -1258,8 +1354,10 @@ fn probe_terminal(ask_bg: bool) -> (Option<bool>, kitty::Caps) {
     if ask_bg {
         q.push_str("\x1b]11;?\x1b\\");
     }
-    q.push_str(kitty::PROBE);
+    let (probe, probe_shm) = kitty::probe();
+    q.push_str(&probe);
     if tty.write_all(q.as_bytes()).and_then(|_| tty.flush()).is_err() {
+        kitty::end_probe(probe_shm);
         return (None, kitty::Caps::default());
     }
     let fd = tty.as_raw_fd();
@@ -1289,6 +1387,7 @@ fn probe_terminal(ask_bg: bool) -> (Option<bool>, kitty::Caps) {
         }
     }
     let _ = fd;
+    kitty::end_probe(probe_shm);
     let s = String::from_utf8_lossy(&buf).to_string();
     let caps = kitty::parse_caps(&s);
     let light = s.find("rgb:").and_then(|i| {
@@ -1310,6 +1409,7 @@ pub fn run(cfg: Config, view: Option<usize>, cfg_err: Option<String>) -> io::Res
     if cfg.graphics == "off" || std::env::var("ROOTOP_GRAPHICS").map(|v| v == "0" || v == "off").unwrap_or(false) {
         caps.graphics = false;
     }
+    caps.hd = cfg.hd(); // HD (the default): applies only with big enough cells (`hd_on`)
     LIGHT.store(light, std::sync::atomic::Ordering::Relaxed);
     *CAPS.lock().unwrap() = caps;
     let mut out = io::stdout();
@@ -1345,6 +1445,9 @@ fn main_loop<W: Write>(term: &mut Terminal<CrosstermBackend<CountingWriter<W>>>,
     let mut next_tick = Instant::now();
     let mut last_frame = Instant::now() - Duration::from_secs(1);
     let mut last_ease = Instant::now();
+    // did the previous frame run between ticks? (a glide that starts from stillness takes its
+    // first step as one frame, not as the whole time since the last tick)
+    let mut ran = false;
     let mut dirty = true;
     // a data tick asks for a frame (see below)
     let mut ticked;
@@ -1375,23 +1478,8 @@ fn main_loop<W: Write>(term: &mut Terminal<CrosstermBackend<CountingWriter<W>>>,
                     app.m.disk_free_frac = app.disk_s;
                 }
                 app.act_demo();
-                app.disk.poll(app.fs);
                 let size = term.size()?;
-                app.layout(size.width as i32);
-                for b in &app.beds {
-                    for s in &b.sprouts {
-                        app.disp.entry(s.key.clone()).or_insert(s.frac);
-                    }
-                }
-                rewind::tick(&mut app); // v2 rewind
-                app.handle_run_events();
-                app.tree_tick();
-                app.attention_tick();
-                // motion: from the first tick, so the sprouts drawn under the startup fade are
-                // the ones that then pop in (not shown, hidden, then risen)
-                if app.m.ticks >= 1 {
-                    app.startup_popin();
-                }
+                app.settle_tick(size.width as i32);
                 if let Some(e) = app.demo_every
                     && app.t - app.demo_last >= e
                     && app.t > 5.0
@@ -1407,13 +1495,13 @@ fn main_loop<W: Write>(term: &mut Terminal<CrosstermBackend<CountingWriter<W>>>,
                     // second sample soon so CPU numbers appear quickly
                     next_tick = now + Duration::from_millis(700);
                 } else {
-                    next_tick += Duration::from_secs_f64(app.tick_secs);
+                    next_tick += Duration::from_secs_f64(app.data_tick());
                     if next_tick < now {
-                        next_tick = now + Duration::from_secs_f64(app.tick_secs);
+                        next_tick = now + Duration::from_secs_f64(app.data_tick());
                     }
                 }
             } else {
-                next_tick = now + Duration::from_secs_f64(app.tick_secs);
+                next_tick = now + Duration::from_secs_f64(app.data_tick());
             }
             app.cost.0 += thread_cpu() - c0;
             app.cost.1 += 1;
@@ -1425,6 +1513,10 @@ fn main_loop<W: Write>(term: &mut Terminal<CrosstermBackend<CountingWriter<W>>>,
         // the Disk view's tree panel, while it moves (on fire): frames between data ticks
         // redraw only that panel (`crate::disk::panel_frame`)
         let panel_anim = !app.calm && crate::disk::panel_moves(&app);
+        // the Tokens page, just after a publish: its numbers glide (a few frames, then still)
+        let tok_glide = !app.calm && app.shows_tokens() && (app.t < app.tok_glide_until || app.vals.borrow().moving());
+        // the Tokens page's agent lab, while anyone is at a bench
+        let tok_lab = !app.calm && app.shows_tokens() && app.tokv.lab_moves;
         while app.bursts.front().map(|&b| app.t - b > 60.0).unwrap_or(false) {
             app.bursts.pop_front();
         }
@@ -1433,8 +1525,11 @@ fn main_loop<W: Write>(term: &mut Terminal<CrosstermBackend<CountingWriter<W>>>,
         let ambient = if app.focused { app.m.cfg.fps } else { app.m.cfg.fps_unfocused };
         let interval = if bursting {
             Some(Duration::from_secs_f64((1.0 / ambient.max(1.0)).min(1.0 / 30.0)))
-        } else if animating || panel_anim {
+        } else if animating || panel_anim || tok_glide {
             Some(Duration::from_secs_f64(1.0 / ambient.max(1.0)))
+        } else if tok_lab {
+            // the lab's drips, packets and gags are slow: 8 frames a second is enough
+            Some(Duration::from_secs_f64(1.0 / ambient.clamp(1.0, 8.0)))
         } else {
             None
         };
@@ -1451,7 +1546,9 @@ fn main_loop<W: Write>(term: &mut Terminal<CrosstermBackend<CountingWriter<W>>>,
             let dt = now.duration_since(last_ease).as_secs_f32().min(0.5);
             last_ease = now;
             // displayed numbers glide only while frames run between ticks; otherwise they snap
-            app.vals.get_mut().frame(dt, app.t, app.calm || interval.is_none());
+            let vdt = if ran { dt } else { dt.min(1.0 / ambient.max(1.0) as f32) };
+            app.vals.get_mut().frame(vdt, app.t, app.calm || interval.is_none());
+            ran = interval.is_some();
             if app.calm {
                 // calm: values snap to their targets on each refresh
                 app.ease(5.0);
@@ -1488,6 +1585,14 @@ fn main_loop<W: Write>(term: &mut Terminal<CrosstermBackend<CountingWriter<W>>>,
                     match app.disk.tower_rect {
                         Some(r) if app.view == 4 => app.kitty_tower.show(&mut so, &app.disk.tower, r)?,
                         _ => app.kitty_tower.hide(&mut so)?,
+                    }
+                    let art = &app.tokv.art;
+                    let on = app.shows_tokens() && !panel_only;
+                    for (k, (cv, at)) in [(&art.jar, art.jar_at), (&art.shelf, art.shelf_at)].into_iter().enumerate() {
+                        match at {
+                            Some(r) if on => app.kitty_tok[k].show(&mut so, cv, r)?,
+                            _ => app.kitty_tok[k].hide(&mut so)?,
+                        }
                     }
                 }
                 so.write_all(b"\x1b[?2026l")?;
@@ -1558,6 +1663,9 @@ fn main_loop<W: Write>(term: &mut Terminal<CrosstermBackend<CountingWriter<W>>>,
                             let mut so = io::stdout().lock();
                             let _ = app.kitty_garden.hide(&mut so);
                             let _ = app.kitty_tower.hide(&mut so);
+                            for k in app.kitty_tok.iter_mut() {
+                                let _ = k.hide(&mut so);
+                            }
                             return Ok(());
                         }
                         dirty = true;
@@ -1571,6 +1679,9 @@ fn main_loop<W: Write>(term: &mut Terminal<CrosstermBackend<CountingWriter<W>>>,
                         // inside the synchronized frame (a clear now would show a blank screen)
                         app.kitty_garden.invalidate();
                         app.kitty_tower.invalidate();
+                        for k in app.kitty_tok.iter_mut() {
+                            k.invalidate();
+                        }
                         dirty = true;
                     }
                     Event::FocusLost => {
@@ -1599,7 +1710,7 @@ pub fn snapshot_png(cfg: Config, view: usize, cols: u16, rows: u16, path: &str) 
     // ROOTOP_SNAP_GRAPHICS=1: emulate a kitty-graphics terminal (images are composited into the PNG)
     let emulate = std::env::var("ROOTOP_SNAP_GRAPHICS").is_ok();
     if emulate {
-        *CAPS.lock().unwrap() = kitty::Caps { graphics: true, cell_w: 8, cell_h: 17 };
+        *CAPS.lock().unwrap() = kitty::Caps { graphics: true, cell_w: 8, cell_h: 17, hd: false };
     }
     let mut app = App::new(cfg, Some(view));
     app.view = view.saturating_sub(1).min(VIEWS.len() - 1);
@@ -1655,12 +1766,6 @@ pub fn snapshot_png(cfg: Config, view: usize, cols: u16, rows: u16, path: &str) 
             eprintln!("{i}");
         }
     }
-    if path.ends_with(".mvg") {
-        // terminal-accurate frame with real text: `magick mvg:x.mvg x.png`
-        let img = app.garden_rect.filter(|_| emulate).map(|r| (&app.cv, r));
-        let font = std::env::var("ROOTOP_FONT").unwrap_or("/System/Library/Fonts/Menlo.ttc".into());
-        return crate::render::buffer_mvg(path, term.backend().buffer(), img, &font);
-    }
     let mut imgs: Vec<(&Canvas, Rect)> = vec![];
     if emulate {
         if let Some(r) = app.garden_rect {
@@ -1669,6 +1774,15 @@ pub fn snapshot_png(cfg: Config, view: usize, cols: u16, rows: u16, path: &str) 
         if let (Some(r), 4) = (app.disk.tower_rect, app.view) {
             imgs.push((&app.disk.tower, r));
         }
+        if app.shows_tokens() {
+            let art = &app.tokv.art;
+            imgs.extend([(&art.jar, art.jar_at), (&art.shelf, art.shelf_at)].into_iter().filter_map(|(c, r)| r.map(|r| (c, r))));
+        }
+    }
+    if path.ends_with(".mvg") {
+        // terminal-accurate frame with real text: `magick mvg:x.mvg x.png`
+        let font = std::env::var("ROOTOP_FONT").unwrap_or("/System/Library/Fonts/Menlo.ttc".into());
+        return crate::render::buffer_mvg(path, term.backend().buffer(), &imgs, &font);
     }
     crate::render::buffer_png_with(path, term.backend().buffer(), &imgs)
 }
@@ -1679,13 +1793,19 @@ pub fn snapshot_png(cfg: Config, view: usize, cols: u16, rows: u16, path: &str) 
 pub fn record(cfg: Config, view: usize, cols: u16, rows: u16, secs: f64, fps: f64, skip: f64, hires: bool, dir: &str, font: &str) -> io::Result<()> {
     LIGHT.store(cfg.theme == "light", std::sync::atomic::Ordering::Relaxed);
     std::fs::create_dir_all(dir)?;
+    let hd = cfg.hd();
     let mut app = App::new(cfg, Some(view));
+    app.caps.hd = hd;
     app.view = view.saturating_sub(1).min(VIEWS.len() - 1);
     if hires {
         // capture the graphics-mode garden (2×4 scene pixels per cell) as exact pixels
         app.caps.graphics = true;
         app.caps.cell_w = 10;
         app.caps.cell_h = 20;
+        if app.caps.hd {
+            // HD (beta): a Retina-sized cell, so the Sky Garden is on (4×8 scene px per cell)
+            (app.caps.cell_w, app.caps.cell_h) = (14, 34);
+        }
     }
     app.term = (cols, rows);
     app.garden_big = std::env::var("ROOTOP_GARDEN_BIG").is_ok(); // as if `g` was pressed
@@ -1738,6 +1858,8 @@ pub fn record(cfg: Config, view: usize, cols: u16, rows: u16, secs: f64, fps: f6
             next_tick += Duration::from_secs_f64(app.tick_secs);
         }
         app.ease((1.0 / fps) as f32);
+        // displayed numbers glide frame by frame, as in the live loop
+        app.vals.get_mut().frame((1.0 / fps) as f32, app.t, false);
         app.garden_rect = None;
         term.draw(|f| views::draw(f, &mut app)).unwrap();
         if k + 1 >= k0
@@ -1747,8 +1869,19 @@ pub fn record(cfg: Config, view: usize, cols: u16, rows: u16, secs: f64, fps: f6
             term.draw(|f| views::draw(f, &mut app)).unwrap();
         }
         if k >= k0 {
-            let img = app.garden_rect.filter(|_| app.graphics()).map(|r| (&app.cv, r));
-            crate::render::buffer_mvg(&format!("{dir}/f{:04}.mvg", k - k0), term.backend().buffer(), img, font)?;
+            let mut imgs: Vec<(&Canvas, Rect)> = app.garden_rect.filter(|_| app.graphics()).map(|r| (&app.cv, r)).into_iter().collect();
+            if app.shows_tokens() && app.graphics() {
+                let art = &app.tokv.art;
+                imgs.extend([(&art.jar, art.jar_at), (&art.shelf, art.shelf_at)].into_iter().filter_map(|(c, r)| r.map(|r| (c, r))));
+            }
+            crate::render::buffer_mvg(&format!("{dir}/f{:04}.mvg", k - k0), term.backend().buffer(), &imgs, font)?;
+            // ROOTOP_DUMP_CANVAS=1: the garden's exact scene pixels too (`DIR/c0000.ppm`)
+            if std::env::var("ROOTOP_DUMP_CANVAS").is_ok() && app.garden_rect.is_some() {
+                let cv = &app.cv;
+                let mut out = format!("P6\n{} {}\n255\n", cv.w, cv.h).into_bytes();
+                out.extend(cv.px.iter().flat_map(|p| p.map(|v| v.clamp(0.0, 255.0) as u8)));
+                std::fs::write(format!("{dir}/c{:04}.ppm", k - k0), out)?;
+            }
         }
     }
     Ok(())

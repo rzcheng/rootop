@@ -147,6 +147,12 @@ pub fn draw(cv: &mut Canvas, fx: &mut Fx, want: &[Lantern], gy: i32, t: f64, cal
         };
         // a 1-px bob on a slow 3.4 s cycle (held still in calm mode)
         let bob = if calm { 0.0 } else { (((t * std::f64::consts::TAU / 3.4 + ph).sin() > 0.35) as i32) as f32 };
+        let ring = if spot { 0.5 * (1.0 - t.fract() as f32) * a } else { 0.0 };
+        let id = super::motion::key(&[f.l.id.as_bytes()]);
+        let (x, y, alert) = (f.pos.0 - 1.0, f.pos.1, f.l.alert);
+        if cv.record(|| super::canvas::Actor::Lantern { id, x, y, bob, alert, g, a, night, ring }) {
+            continue;
+        }
         let y0 = f.pos.1.round() + bob;
         lantern(cv, f.pos.0.round() - 1.0, y0, f.l.alert, g, a, night, spot, t);
     }

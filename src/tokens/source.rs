@@ -68,6 +68,9 @@ pub struct Row {
     pub tools: [u8; 6],
     /// the context window the agent's own log states (Codex); 0 = unknown (see [`context_window`])
     pub window: u64,
+    /// a ChatGPT work chat (the ChatGPT app runs its work chats through a bundled Codex, which
+    /// writes Codex logs): counted under the "chatgpt" agent instead of the file's own
+    pub chat: bool,
 }
 
 /// Tool-call kinds counted per session: what the agent spent its turns on.
@@ -119,6 +122,9 @@ pub struct Ctx {
     pub session: String,
     #[serde(default)]
     pub last_total: u64,
+    /// Codex: this log is a ChatGPT work chat (its `session_meta` names the ChatGPT app)
+    #[serde(default)]
+    pub chat: bool,
     /// v2: the session's live state (Claude Code), from the lines read so far
     #[serde(default)]
     pub tail: super::state::Tail,
@@ -159,6 +165,8 @@ pub fn all(home: &str, roots: &[String]) -> Vec<Box<dyn Source>> {
         Box::new(super::claude::Claude { home: home.into() }),
         Box::new(super::codex::Codex { home: home.into() }),
         Box::new(super::gemini::Gemini::new(home, roots)),
+        // no folders of its own: rows from the Codex logs of ChatGPT work chats are counted here
+        Box::new(super::codex::Chat),
     ]
 }
 

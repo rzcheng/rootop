@@ -1,6 +1,6 @@
 [package]
 name = "rootop"
-version = "0.5.0"
+version = "0.6.0"
 edition = "2024"
 rust-version = "1.88"
 description = "A terminal monitor that shows what your AI coding agents are running, as a living pixel-art garden"

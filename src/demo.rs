@@ -89,7 +89,9 @@ impl Demo {
             self.t0 = now;
         }
         let mut t = now - self.t0;
-        if t >= CYCLE {
+        // a new round at the end of the cycle, and when the wall clock stepped back past its
+        // start (the script would otherwise hold still until the clock caught up)
+        if !(0.0..CYCLE).contains(&t) {
             self.t0 = now;
             self.round += 1;
             self.fired.clear();
@@ -255,6 +257,24 @@ mod tests {
     use super::*;
     use crate::progress::judge;
     use std::collections::VecDeque;
+
+    /// The wall clock stepping back (sleep and wake, an NTP step) starts a new round at once
+    /// instead of holding the script still (and its strain below calm) until the clock catches up.
+    #[test]
+    fn a_clock_stepping_back_starts_a_new_round() {
+        let mut m = Model::new(crate::config::Config { roots: vec![], ..Default::default() });
+        let t0 = 1_790_000_000.0;
+        let mut d = Demo::new(t0);
+        for k in 0..60 {
+            d.step(&mut m, t0 + k as f64);
+        }
+        let back = t0 + 59.0 - 3_600.0;
+        let a = d.step(&mut m, back);
+        assert_eq!((a.level, d.round), (0, 1));
+        assert_eq!(d.phase(back + 20.0), 20.0);
+        let a = d.step(&mut m, back + 40.0);
+        assert_eq!(a.level, 2, "the new round plays on from the clock's new time");
+    }
 
     /// the scripted vital signs land where the demo's story says (one sample per 1 s tick)
     #[test]

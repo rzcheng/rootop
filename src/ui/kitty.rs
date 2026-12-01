@@ -21,11 +21,19 @@ pub struct Caps {
     pub graphics: bool,
     pub cell_w: u32,
     pub cell_h: u32,
+    /// HD asked for (the default; `--sd` / `garden_density = "sd"` turns it off); it only applies with graphics and
+    /// cells of at least 12×24 device px (see `Caps::hd_on`)
+    pub hd: bool,
 }
 
 impl Caps {
-    /// Scene density: scene px per today-px. The one place it comes from; fixed at 1 (an HD
-    /// look for graphics terminals would return 2 here).
+    /// The Sky Garden at twice the density: opted in, a graphics terminal, and cells big enough
+    /// that each HD scene px is still at least 3×3 device px.
+    pub fn hd_on(&self) -> bool {
+        self.hd && self.graphics && self.cell_w >= 12 && self.cell_h >= 24
+    }
+    /// Scene density: scene px per today-px. The one place it comes from; fixed at 1 (the layout
+    /// stays at this density; HD (beta) draws its own scene at 2× over it, see `hd_on`).
     pub fn density(&self) -> i32 {
         1
     }
@@ -392,11 +400,71 @@ pub fn parse_caps(reply: &str) -> Caps {
 
 /// The probe sent at startup: graphics query, cell size, then primary DA as a terminator that
 /// every terminal answers (so terminals without graphics support do not leave us waiting).
-pub const PROBE: &str = "\x1b_Gi=31,s=1,v=1,a=q,t=d,f=24;AAAA\x1b\\\x1b[16t\x1b[c";
+///
+/// The graphics query asks about the medium the frames really use, shared memory (`t=s`), with
+/// a one-pixel object made for it. A terminal that takes kitty graphics but can't read our
+/// shared memory (one drawn in a web page such as xterm.js, or any terminal across SSH) answers
+/// with an error, and the garden stays in half blocks. Asking about inline data instead would
+/// get an OK there, and every frame after it would be a shared-memory object nobody reads or
+/// unlinks. Returns the probe and the object's name, for `end_probe`.
+pub fn probe() -> (String, Option<CString>) {
+    const REST: &str = "\x1b[16t\x1b[c";
+    let name = format!("/rootop-{}-probe", std::process::id());
+    let cname = CString::new(name.clone()).unwrap();
+    let made = unsafe {
+        libc::shm_unlink(cname.as_ptr()); // a leftover from a crashed run with this pid
+        let fd = libc::shm_open(cname.as_ptr(), libc::O_CREAT | libc::O_EXCL | libc::O_RDWR, 0o600 as libc::c_uint);
+        if fd < 0 {
+            false
+        } else {
+            let ok = libc::ftruncate(fd, 3) == 0;
+            libc::close(fd);
+            if !ok {
+                libc::shm_unlink(cname.as_ptr());
+            }
+            ok
+        }
+    };
+    if !made {
+        // no shared memory here: no graphics either, just the cell size
+        return (REST.to_string(), None);
+    }
+    (format!("\x1b_Gi=31,s=1,v=1,a=q,t=s,f=24,S=3;{}\x1b\\{REST}", b64(name.as_bytes())), Some(cname))
+}
+
+/// After the probe's replies are in: unlink its object, in case the terminal didn't read it.
+pub fn end_probe(name: Option<CString>) {
+    if let Some(n) = name {
+        unsafe {
+            libc::shm_unlink(n.as_ptr());
+        }
+    }
+}
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// The probe asks about shared memory with a real object, which `end_probe` removes.
+    #[test]
+    fn probe_asks_about_shared_memory() {
+        let (q, name) = probe();
+        let name = name.expect("shared memory is available here");
+        let shm = name.to_str().unwrap().to_string();
+        assert!(q.starts_with("\x1b_Gi=31,s=1,v=1,a=q,t=s,f=24,S=3;"));
+        assert!(q.contains(&b64(shm.as_bytes())));
+        assert!(q.ends_with("\x1b[16t\x1b[c"));
+        let exists = |n: &CString| unsafe {
+            let fd = libc::shm_open(n.as_ptr(), libc::O_RDONLY, 0);
+            if fd >= 0 {
+                libc::close(fd);
+            }
+            fd >= 0
+        };
+        assert!(exists(&name));
+        end_probe(Some(name.clone()));
+        assert!(!exists(&name));
+    }
 
     /// Read back every tile placed in `out` from its shared memory into a full picture.
     fn composite(out: &[u8], k: &Kitty, area: Rect, pic: &mut [u8]) -> usize {
@@ -444,7 +512,7 @@ mod tests {
 
     #[test]
     fn tiles_reassemble_the_exact_upscaled_picture_and_unchanged_tiles_are_not_resent() {
-        let caps = Caps { graphics: true, cell_w: 14, cell_h: 34 };
+        let caps = Caps { graphics: true, cell_w: 14, cell_h: 34, hd: false };
         let area = Rect { x: 3, y: 2, width: 37, height: 11 };
         let mut cv = Canvas::new(area.width as i32 * 2, area.height as i32 * 4);
         let mut seed = 7u32;
@@ -482,7 +550,7 @@ mod tests {
 
     #[test]
     fn big_pictures_tile_while_still_and_go_whole_while_busy() {
-        let caps = Caps { graphics: true, cell_w: 14, cell_h: 34 };
+        let caps = Caps { graphics: true, cell_w: 14, cell_h: 34, hd: false };
         let area = Rect { x: 0, y: 1, width: 120, height: 30 };
         let mut cv = Canvas::new(240, 120);
         let mut k = Kitty::new(caps, 7397);
@@ -548,7 +616,7 @@ mod tests {
 
     #[test]
     fn default_is_one_image_with_the_picture_id() {
-        let caps = Caps { graphics: true, cell_w: 14, cell_h: 34 };
+        let caps = Caps { graphics: true, cell_w: 14, cell_h: 34, hd: false };
         let area = Rect { x: 0, y: 1, width: 80, height: 22 };
         let mut cv = Canvas::new(160, 88);
         cv.set(3, 3, [200.0, 10.0, 10.0]);

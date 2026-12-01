@@ -1,0 +1,41 @@
+  │30df71d32d437145
+  │30df71d32d437145
+  │30df71d32d437145
+  │30df71d32d437145
+  │30df71d32d437145
+  │30df71d32d437145
+  │30df71d32d437145
+  │30df71d32d437145
+  │30df71d32d437145
+  │30df71d32d437145
+  │30df71d32d437145
+  │30df71d32d437145
+                         this week           ◆a3f9c1 ! 10s   ◆7be204 ! 2s  │78ccb2fe7aaaabbe
+                         11M ≈$69            demo-lab        demo-lab  │4cd0262fb09d908f
+  │30df71d32d437145
+ TODAY    1.7M work tokens · 22M total · ≈$10 value · 430 responses                                     today  7d  30d  │ccb8afbe1541b7c5
+          ███████████▎████▊███████████████████████████████████████   cache █████████▍ 93.8% reused · saved ≈$78  │9dfa512a3a79b703
+          ■ out 344k   ■ in 172k   ■ cache write 1.2M   ■ cache read 21M  │0225a6316d097f4a
+  │30df71d32d437145
+          ✿ yesterday sealed · 2.4M ≈$14 · 2nd best of 131 days · cache saved ≈$109  │abeaf262671caab5
+  │30df71d32d437145
+ NOW      ◆a3f9c1  demo-lab      opus-5.5     █▆▆██▇▅▇█▇▆▆██▇▅▇█▇█    14k/min  █▎▏▏▏▏▏▏   16%  waiting 10s  │496f5a2a92af2f80
+          ◆7be204  demo-lab      sonnet-5.5   ▂▂▂▁▂▂▂▂▂▂▂▂▁▂▂▂▂▂▂▂   1.6k/min  ▌▏▏▏▏▏▏▏    7%  waiting 2s  │922a1f1a4ddc9b8d
+  │30df71d32d437145
+ PROJECTS ████████████████  demo-lab 80% $8.28  web-app 20% $2.04  │d99cead22fbb2300
+ AGENTS   ████████████████  claude 91% $9.39  codex 7% $0.72  gemini 2% $0.21  │ea92fb1e62d1a53e
+ MODELS   ████████████████  opus-5.5 62% $7.90  sonnet-5.5 29% $1.85  gpt-6.1-sol 7% $0.49  gemini-2.5-pro 2% $0.08  │595afdb86242e7b5
+  │30df71d32d437145
+ WHEN     ▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀  │b2732caf235e788d
+      10d ▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀  │c44409ae4fed94e5
+          ▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀  │9aedcc1bc3ecfb77
+          ▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀  │133226a8f935fac9
+    today ▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀  │cdab60c4748477c1
+          0           6           12    ▲     18  │63b8fcfe1ebaea5e
+  │30df71d32d437145
+ SESSIONS session  project           model         last    span   work  cache   peak/min   ≈ value  runs  │fa7ca382a112862b
+          ◆a3f9c1  demo-lab          opus-5.5       now   2h14m   519k   91%         14k     $5.44  │07db691005a25185
+          ◆c41d07  web-app           sonnet-5.5      5h   1h11m   119k   92%        6.4k     $0.64  │7b9dcf0d93e3108e
+          ◆7be204  demo-lab          sonnet-5.5     now     52m    87k   95%        6.1k     $0.51  │07db691005a25185
+          ◆9e2b55  demo-lab          gpt-6.1-sol     7h     38m    43k   93%        3.9k     $0.24  │fad4e0db492edd77
+jar 240x48 at 0,0 120x12 cells: 4f822c8596bedc20

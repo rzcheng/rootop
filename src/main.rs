@@ -20,6 +20,7 @@ use progress::Status;
 fn main() {
     let args: Vec<String> = std::env::args().collect();
     let (mut cfg, cfg_err) = config::load();
+    tokens::prices::set_overrides(cfg.tokens.price_rows());
     sys::set_markers(
         cfg.agent
             .iter()
@@ -31,7 +32,7 @@ fn main() {
     }
     if args.iter().any(|a| a == "-h" || a == "--help") {
         println!(
-            "rootop — a garden-themed monitor for your project jobs\n\nusage: rootop [--once] [--demo] [--calm] [--256] [--truecolor] [--view N] [--hz N] [--fps N]\n       rootop --postcard [out.gif] [--demo] [--size 120x34] [--names]   (an animated GIF of the garden)\n\n  --hz N    data updates per second: 1 = a reading every second (default), 60 = every 17 ms (0.1–60)\n  --fps N   animation frames per second (4–60, default 16)\n            both override the config; env: ROOTOP_HZ, ROOTOP_FPS\n\nkeys: tab/1-6 views · ! go to what needs you · l look closer · [ ] rewind · R replay · q quit · p pause · +/- refresh (10s … 1s … 60hz) · z calm · g garden size · a all projects · n notify · $ cost estimates"
+            "rootop — a garden-themed monitor for your project jobs\n\nusage: rootop [--once] [--demo] [--calm] [--256] [--truecolor] [--view N] [--hz N] [--fps N] [--sd]\n       rootop --postcard [out.gif] [--demo] [--size 120x34] [--names]   (an animated GIF of the garden)\n\n  --hz N    data updates per second: 16 = a reading every 63 ms (default), 1 = every second (0.1–60)\n  --fps N   animation frames per second (4–60, default 24)\n            both override the config; env: ROOTOP_HZ, ROOTOP_FPS\n  --sd      the standard look, lighter on CPU (also --lowres, --standard); HD (the Sky Garden,\n            graphics terminals with big cells) is the default, --hd picks it over the config\n\nkeys: tab/1-7 views (7: machine and tokens together) · ! go to what needs you · l look closer · [ ] rewind · R replay · q quit · p pause · +/- refresh (10s … 1s … 60hz) · z calm · g garden size · a all projects · n notify · $ cost estimates"
         );
         return;
     }
@@ -84,6 +85,12 @@ fn main() {
     }
     if args.iter().any(|a| a == "--demo") {
         ui::DEMO.store(true, std::sync::atomic::Ordering::Relaxed);
+    }
+    if args.iter().any(|a| a == "--hd") {
+        cfg.garden_density = "hd".into(); // HD: the Sky Garden (the default)
+    }
+    if let Some(a) = args.iter().find(|a| a.strip_prefix("--").is_some_and(|n| config::SD_NAMES.contains(&n))) {
+        cfg.garden_density = a.trim_start_matches('-').into(); // the standard look, lighter on CPU
     }
     if args.iter().any(|a| a == "--256") {
         cfg.color = "256".into();

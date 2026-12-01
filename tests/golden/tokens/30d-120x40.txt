@@ -1,0 +1,40 @@
+ 30 DAYS  41M work tokens · 530M total · ≈$245 value · 10k responses                                    today  7d  30d  │45adb1fc6bf59cc3
+          ███████████▎████▊███████████████████████████████████████   cache █████████▍ 93.8% reused · saved ≈$1.9k  │4f458a0bbd319fd3
+          ■ out 8.2M   ■ in 4.1M   ■ cache write 29M   ■ cache read 490M  │6c542f5bd9dde514
+  │30df71d32d437145
+          141% of the 30 days before 29M ≈$174 · 30 of 30 days with work · ✿ 42 days in a row, the longest  │19a50ba1e60a5c29
+  │30df71d32d437145
+  │30df71d32d437145
+ NOW      ◆a3f9c1  demo-lab      opus-5.5     █▆▆██▇▅▇█▇▆▆██▇▅▇█▇█    14k/min  █▎▏▏▏▏▏▏   16%  waiting 10s  │496f5a2a92af2f80
+          ◆7be204  demo-lab      sonnet-5.5   ▂▂▂▁▂▂▂▂▂▂▂▂▁▂▂▂▂▂▂▂   1.6k/min  ▌▏▏▏▏▏▏▏    7%  waiting 2s  │922a1f1a4ddc9b8d
+  │30df71d32d437145
+  │30df71d32d437145
+  │30df71d32d437145
+ PROJECTS ████████████████  demo-lab 70% $172  web-app 30% $73  │1797339cd2899c47
+ AGENTS   ████████████████  claude 91% $223  codex 7% $17  gemini 2% $4.90  │ec76c9bd0be678de
+ MODELS   ████████████████  opus-5.5 62% $188  sonnet-5.5 29% $44  gpt-6.1-sol 7% $12  gemini-2.5-pro 2% $1.81  │41f1c9f1d5312d09
+  │30df71d32d437145
+ WHEN     ▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀      Oct     Dec  Jan     Mar  Apr     Jun  Jul      Sep  │264675ae921ede59
+      22d ▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀    ▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀  │33e34f8e33348c12
+          ▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀    ▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀  │f912cce8903b9a2a
+          ▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀    ▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀  │4092c74002a15329
+          ▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀    ▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀  │fcb5d3f222ea6933
+          ▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀    ■ seed  ■ sprout  ■ leaf  ■ lush  ■ bloom  │abd5d79bb11773a2
+          ▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀    ✿ 42 days in a row · 131 days grown · best 2.5M ≈$15  │ecf52678cdce4f69
+          ▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀  │aa1ad9e2c5b68aef
+          ▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀  │9aedcc1bc3ecfb77
+          ▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀  │133226a8f935fac9
+    today ▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀  │cdab60c4748477c1
+          0           6           12    ▲     18  │63b8fcfe1ebaea5e
+  │30df71d32d437145
+ SESSIONS session  project           model         last    span   work  cache   peak/min   ≈ value  runs  │fa7ca382a112862b
+          ◆d0a8f3  demo-lab          opus-5.5       26h   3h32m   634k   95%         10k     $7.36  │7b9dcf0d93e3108e
+          ◆a3f9c1  demo-lab          opus-5.5       now   2h14m   519k   91%         14k     $5.44  │07db691005a25185
+          ◆e7c204  demo-lab          opus-5.5        4d   2h40m   503k   95%         11k     $5.89  │7b9dcf0d93e3108e
+          ◆2b9f6c  web-app           sonnet-5.5     12d   1h35m   177k   92%        7.9k     $0.94  │7b9dcf0d93e3108e
+          ◆c41d07  web-app           sonnet-5.5      5h   1h11m   119k   92%        6.4k     $0.64  │7b9dcf0d93e3108e
+          ◆7be204  demo-lab          sonnet-5.5     now     52m    87k   95%        6.1k     $0.51  │07db691005a25185
+          ◆81d4e0  demo-lab          gpt-6.1-sol    19d   1h01m    62k   92%        3.4k     $0.33  │fad4e0db492edd77
+          ◆9e2b55  demo-lab          gpt-6.1-sol     7h     38m    43k   93%        3.9k     $0.24  │fad4e0db492edd77
+          ◆5f61aa  web-app           gemini-2.5…     2d     24m    28k   94%        3.1k     $0.15  │ecb28b7083ef50fd
+  │30df71d32d437145

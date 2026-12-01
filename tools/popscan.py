@@ -3,10 +3,13 @@
 two frames with nothing alike within 2 px in the other frame (smooth motion moves at most a
 pixel a frame and fades change colour a little at a time, so neither is flagged).
 
-usage: tools/popscan.py DIR [--cols 120] [--rows 30] [--hires] [--y0 1] [--y1 ROWS] [--skip-text]
+usage: tools/popscan.py DIR [--cols 120] [--rows 30] [--hires | --hd] [--y0 1] [--y1 ROWS] [--skip-text]
 DIR holds fNNNN.mvg from --record; they are rendered with ImageMagick (`magick`) once and
 cached as fNNNN.rgb. Prints one line per pop: frame pair, appear/vanish, size, bbox (scene px).
 Text rows (HUD pills) are skipped with --mask x0,y0,x1,y1 (cells, repeatable).
+--hd (HD beta, 4x8 scene px per cell) reads the garden's exact pixels, the cNNNN.ppm files that
+`ROOTOP_DUMP_CANVAS=1 rootop --record DIR --hires --hd` writes; rows are then garden rows
+(--y0 0 by default).
 """
 import os
 import subprocess
@@ -24,8 +27,9 @@ def main():
     cols = int(arg("--cols", 120))
     rows = int(arg("--rows", 30))
     hires = "--hires" in sys.argv
-    pxc, pyr = (2, 4) if hires else (1, 2)
-    y0c = int(arg("--y0", 1))
+    hd = "--hd" in sys.argv
+    pxc, pyr = (4, 8) if hd else (2, 4) if hires else (1, 2)
+    y0c = int(arg("--y0", 0 if hd else 1))
     y1c = int(arg("--y1", rows))
     masks = []
     for i, a in enumerate(sys.argv):
@@ -34,6 +38,15 @@ def main():
     W, H = cols * pxc, rows * pyr
     frames = sorted(f for f in os.listdir(d) if f.endswith(".mvg"))
     imgs = []
+    if hd:
+        # the garden canvas itself (P6 PPM): its own size
+        for f in sorted(f for f in os.listdir(d) if f.startswith("c") and f.endswith(".ppm")):
+            b = open(os.path.join(d, f), "rb").read()
+            parts = b.split(b"\n", 3)
+            W, H = int(parts[1].split()[0]), int(parts[1].split()[1])
+            imgs.append(parts[3])
+        y1c = min(y1c, H // pyr)
+        frames = []
     for f in frames:
         raw = os.path.join(d, f[:-4] + ".rgb")
         if not os.path.exists(raw):

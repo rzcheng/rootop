@@ -88,6 +88,9 @@ pub struct Disk {
     /// the tree close-up (drawn by `draw_view`; shown as an image in graphics terminals)
     pub tower: crate::ui::canvas::Canvas,
     pub tower_rect: Option<Rect>,
+    /// HD (beta): the tree panel's own Sky Garden (its world layer is cached apart from the
+    /// garden strip's)
+    pub hd: Box<crate::ui::hd::Hd>,
     /// the tree panel's interior and the whole screen from the last full draw of this view:
     /// while the panel moves (flames, embers), frames in between redraw only the panel
     panel: Option<Rect>,
@@ -114,6 +117,21 @@ impl Shared {
         if !self.baseline.contains_key(&h) {
             let old = self.sizes.get(k).copied().unwrap_or(0);
             self.baseline.insert(h, old);
+        }
+    }
+    /// Add `d` bytes to folder `p` if tracked, and to every tracked ancestor up to `home`.
+    fn add_up(&mut self, home: &str, p: &str, d: i64) {
+        let mut anc = p.to_string();
+        loop {
+            if self.sizes.contains_key(&anc) {
+                self.note_base(&anc);
+                let v = self.sizes.get_mut(&anc).unwrap();
+                *v = (*v as i64 + d).max(0) as u64;
+            }
+            match anc.rfind('/') {
+                Some(i) if i >= home.len() => anc.truncate(i),
+                _ => break,
+            }
         }
     }
     fn set_size(&mut self, k: String, v: u64) {
@@ -213,6 +231,7 @@ impl Disk {
             new_rows: HashMap::new(),
             tower: crate::ui::canvas::Canvas::new(1, 1),
             tower_rect: None,
+            hd: Box::default(),
             panel: None,
             screen: Buffer::empty(Rect::default()),
         }
@@ -275,6 +294,7 @@ impl Disk {
             new_rows: HashMap::new(),
             tower: crate::ui::canvas::Canvas::new(1, 1),
             tower_rect: None,
+            hd: Box::default(),
             panel: None,
             screen: Buffer::empty(Rect::default()),
         }
@@ -402,6 +422,15 @@ fn scan_path(path: &str, skip: &[String], depth: usize, out: &mut HashMap<String
     let total = s.dir(fd, path, depth);
     unsafe { libc::close(fd) };
     (total, s.dirs, s.reads)
+}
+
+/// Where a re-walked folder's change in size is added up from: its parent when the walk set
+/// the folder's own size already (it always does when the folder could be opened), else itself.
+fn rescan_delta_at(home: &str, p: &str, walk_set_it: bool) -> String {
+    match p.rfind('/') {
+        Some(i) if walk_set_it && i >= home.len() => p[..i].to_string(),
+        _ => p.to_string(),
+    }
 }
 
 fn depth_of(home: &str, p: &str) -> usize {
@@ -753,8 +782,10 @@ fn scanner(sh: Arc<Mutex<Shared>>, home: String, skip: Vec<String>, rx: Receiver
                     let prefix = format!("{p}/");
                     g.sizes.retain(|k, _| !k.starts_with(&prefix));
                 }
+                // the walk set this folder's own size: its change goes to the ancestors only
+                let at = rescan_delta_at(&home, &p, part.contains_key(&p));
                 apply_part(&sh, part);
-                deltas.push((p.clone(), tot as i64 - old as i64));
+                deltas.push((at, tot as i64 - old as i64));
             } else {
                 let old_own = table.get(key).unwrap_or(0);
                 match scan_own(&p, &mut buf, &mut pacer) {
@@ -810,19 +841,7 @@ fn scanner(sh: Arc<Mutex<Shared>>, home: String, skip: Vec<String>, rx: Receiver
             g.reads.push_back((now(), reads));
         }
         for (p, d) in &deltas {
-            // the folder itself if tracked, and every tracked ancestor up to ~
-            let mut anc = p.clone();
-            loop {
-                if g.sizes.contains_key(&anc) {
-                    g.note_base(&anc);
-                    let v = g.sizes.get_mut(&anc).unwrap();
-                    *v = (*v as i64 + d).max(0) as u64;
-                }
-                match anc.rfind('/') {
-                    Some(i) if i >= home.len() => anc.truncate(i),
-                    _ => break,
-                }
-            }
+            g.add_up(&home, p, *d);
         }
         if !deltas.is_empty() {
             g.dirty = true;
@@ -989,16 +1008,50 @@ impl Disk {
 /// The tree panel's scene, drawn into its interior `ti` (and kept for the kitty image).
 fn tree_scene(buf: &mut Buffer, ti: Rect, app: &mut App) {
     let graphics = app.graphics();
-    let (pxc, pyr) = if graphics { (2, 4) } else { (1, 2) };
+    // HD (beta): the Sky Garden's Guardian at 4×8 px a cell, as the garden strip draws it
+    let hd = app.hd();
+    let (pxc, pyr) = if hd {
+        (4, 8)
+    } else if graphics {
+        (2, 4)
+    } else {
+        (1, 2)
+    };
     let hour = fmt::local_hour(app.m.snap.when.max(1.0));
     let cw = (ti.width as i32 + 2) * pxc; // the scene fills the panel interior incl. side padding
     let ch = ti.height as i32 * pyr;
     app.disk.tower.pxc = pxc;
     app.disk.tower.pyr = pyr;
+    if hd {
+        app.disk.tower.density = 2;
+    } else if app.disk.tower.density == 2 {
+        app.disk.tower.density = app.caps.density();
+    }
     app.disk.tower.resize(cw, ch);
     let mut cv = std::mem::replace(&mut app.disk.tower, crate::ui::canvas::Canvas::new(1, 1));
     cv.overlays.clear();
-    app.garden.draw_tower_scene(&mut cv, app.t, hour, app.disk_s, app.disk_low_s, app.heat, app.mem_s);
+    if hd {
+        let si = crate::ui::garden::SceneIn {
+            t: app.t,
+            hour,
+            heat: app.heat,
+            change_t: app.change_t,
+            mem: app.mem_s,
+            disk: app.disk_s,
+            disk_low: app.disk_low_s,
+            cpu: app.cpu_s,
+            beds: &[],
+            weeds: [0.0; 3],
+            right_x: cw / 4,
+            compact: false,
+            fade: 1.0,
+            season: app.season,
+        };
+        app.disk.hd.calm = app.calm;
+        app.disk.hd.draw_tree_panel(&mut cv, &si, &mut app.garden);
+    } else {
+        app.garden.draw_tower_scene(&mut cv, app.t, hour, app.disk_s, app.disk_low_s, app.heat, app.mem_s);
+    }
     let r = Rect { x: ti.x - 1, y: ti.y, width: ti.width + 2, height: ti.height };
     if graphics {
         cv.blit_text(buf, r, &app.pal);
@@ -1013,7 +1066,8 @@ fn tree_scene(buf: &mut Buffer, ti: Rect, app: &mut App) {
 /// it is on fire, and as that fades)? Then the frame loop redraws just the panel at the
 /// ambient rate (`panel_frame`); a still panel stays on data ticks and costs nothing.
 pub fn panel_moves(app: &App) -> bool {
-    app.view == 4 && app.disk.panel.is_some() && app.heat > 2.0
+    // (HD's world always moves: water, sap, clouds)
+    app.view == 4 && app.disk.panel.is_some() && (app.heat > 2.0 || app.hd())
 }
 
 /// Keep the screen of a full draw of this view (call after `views::draw` on view 5).
@@ -1414,5 +1468,47 @@ mod tests {
                 }
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod rescan_tests {
+    use super::*;
+
+    /// A folder walked again after FSEvents coalesced its events is counted once: its new size
+    /// replaces the old one and its ancestors move by the difference (it was 2·new − old).
+    #[test]
+    fn a_rewalked_folder_is_counted_once() {
+        let home = "/h";
+        let mut g = Shared::default();
+        for (k, v) in [("/h", 100u64), ("/h/code", 60), ("/h/code/app", 40), ("/h/code/app/node_modules", 10)] {
+            g.sizes.insert(k.into(), v);
+        }
+        // the walk: app is now 50 (node_modules 20)
+        let p = "/h/code/app";
+        let old = g.sizes[p];
+        let part: HashMap<String, u64> = [(p.to_string(), 50), ("/h/code/app/node_modules".to_string(), 20)].into();
+        let at = rescan_delta_at(home, p, part.contains_key(p));
+        for (k, v) in part {
+            g.set_size(k, v);
+        }
+        g.add_up(home, &at, 50 - old as i64);
+        assert_eq!([g.sizes["/h"], g.sizes["/h/code"], g.sizes[p], g.sizes["/h/code/app/node_modules"]], [110, 70, 50, 20]);
+        // a folder the walk could not open keeps the change on itself
+        assert_eq!(rescan_delta_at(home, p, false), p);
+        assert_eq!(rescan_delta_at(home, "/h/x", true), "/h");
+    }
+
+    /// A change deep down reaches every tracked ancestor and never takes a size below zero.
+    #[test]
+    fn changes_add_up_to_home_and_stay_positive() {
+        let mut g = Shared::default();
+        for (k, v) in [("/h", 100u64), ("/h/a", 30), ("/h/a/b/c", 5)] {
+            g.sizes.insert(k.into(), v);
+        }
+        g.add_up("/h", "/h/a/b/c/d", 7);
+        assert_eq!([g.sizes["/h"], g.sizes["/h/a"], g.sizes["/h/a/b/c"]], [107, 37, 12]);
+        g.add_up("/h", "/h/a", -1000);
+        assert_eq!([g.sizes["/h"], g.sizes["/h/a"]], [0, 0]);
     }
 }

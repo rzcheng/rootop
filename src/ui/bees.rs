@@ -129,6 +129,10 @@ pub fn waiting(sessions: &[SessTok]) -> impl Iterator<Item = &SessTok> {
 /// `travel`: how long the trip takes (from [`place`]); `outward`: -1 holds the lantern on the
 /// left, 1 on the right (away from the bed's sprouts).
 pub fn draw(cv: &mut Canvas, c: &Call, (x, y, u, travel): (f32, f32, f32, f64), outward: f32, t: f64) {
+    if cv.actors.is_some() {
+        record(cv, c, (x, y, u, travel), outward, t);
+        return;
+    }
     let (x, y) = (x.round(), y.round());
     match c.state {
         AgentState::Waiting => {
@@ -190,6 +194,33 @@ pub fn draw(cv: &mut Canvas, c: &Call, (x, y, u, travel): (f32, f32, f32, f64), 
             }
         }
     }
+}
+
+/// HD (beta): the call bee described for the Sky Garden (what `draw` paints, as an actor).
+fn record(cv: &mut Canvas, c: &Call, (x, y, u, travel): (f32, f32, f32, f64), outward: f32, t: f64) {
+    use super::canvas::Actor;
+    let id = super::motion::key(&[c.sid.as_bytes(), b"bee"]);
+    let bee =
+        |bob: f32, face: f32, fly: bool, lamp, glint| Actor::Bee { id, x, y, bob, face, fly, small: false, a: 1.0, basket: None, lamp, glint, glow: None };
+    let a = match c.state {
+        AgentState::Waiting => {
+            let bob = if u >= 1.0 && (t * std::f64::consts::TAU / 2.4).sin() < -0.2 { 1.0 } else { 0.0 };
+            let a = u.clamp(0.0, 1.0);
+            let lamp = (a > 0.0).then(|| {
+                let deep = (((t - c.since) as f32 - 120.0) / 60.0).clamp(0.0, 1.0);
+                let br = 0.5 + 0.5 * (t * std::f64::consts::TAU / 3.2).sin() as f32;
+                let core = mix(mix(AMBER, AMBER_HI, br * (1.0 - 0.5 * deep)), ORG, 0.35 * deep);
+                (core, a, (0.12 + 0.18 * br + 0.06 * deep) * a)
+            });
+            bee(bob, if outward < 0.0 { -1.0 } else { 1.0 }, true, lamp, None)
+        }
+        _ => {
+            let g = 1.0 - (t - c.since - travel) as f32 / 1.2;
+            let glint = (u >= 1.0 && (0.0..=1.0).contains(&g) && c.left.is_none()).then_some((MINT, 0.9 * g, 0.0));
+            bee(0.0, 0.0, u < 1.0, None, glint)
+        }
+    };
+    cv.record(|| a);
 }
 
 #[cfg(test)]

@@ -4,7 +4,8 @@ Prints total bytes written to the terminal. Used for CPU measurements independen
 
 PTY_KITTY=1 emulates a kitty-graphics terminal: it answers rootop's startup probe (graphics OK,
 8x17-pixel cells) and removes each shared-memory image rootop hands over, as a terminal would
-after reading it, so the graphics path can be measured without a GUI terminal."""
+after reading it, so the graphics path can be measured without a GUI terminal.
+PTY_CELL=14x34 answers with another cell size (device px), e.g. a Retina cell for HD (beta)."""
 import os, pty, re, sys, time, fcntl, termios, struct, select, signal, base64
 
 cols, rows, secs = int(sys.argv[1]), int(sys.argv[2]), float(sys.argv[3])
@@ -35,7 +36,8 @@ while time.time() - t0 < secs:
         if kitty:
             buf = tail + data
             if not answered and b"_Gi=31" in buf:
-                os.write(fd, b"\x1b]11;rgb:1111/1414/0f0f\x1b\\\x1b_Gi=31;OK\x1b\\\x1b[6;17;8t\x1b[?62;22c")
+                cw, ch = (int(v) for v in os.environ.get("PTY_CELL", "8x17").split("x"))
+                os.write(fd, b"\x1b]11;rgb:1111/1414/0f0f\x1b\\\x1b_Gi=31;OK\x1b\\\x1b[6;%d;%dt\x1b[?62;22c" % (ch, cw))
                 answered = True
             last = 0
             for m in names.finditer(buf):
