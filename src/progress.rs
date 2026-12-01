@@ -254,6 +254,8 @@ impl Tracker {
 
         // scan files
         let mut seen: HashSet<PathBuf> = HashSet::new();
+        // the first run adopted after the last batch completed (or left) starts a new batch
+        let mut new_batch = pr.runs.is_empty() || pr.batch_done_at.is_some();
         let batch_floor = live.earliest_start.map(|s| s - 120.0);
         for (si, s) in pr.sources.iter().enumerate() {
             for (dir, pat) in &s.dirs {
@@ -301,7 +303,8 @@ impl Tracker {
                                             ev.push(RunEvent::Finished(name.into(), key.clone()));
                                         }
                                     } else {
-                                        if old_status == Status::Stalled || old_status == Status::Wilted {
+                                        // (a finished run written again: the same label run again)
+                                        if matches!(old_status, Status::Stalled | Status::Wilted | Status::Done) {
                                             r.status = Status::Running;
                                             r.ended_at = None;
                                             ev.push(RunEvent::Resumed(name.into(), key.clone()));
@@ -318,6 +321,12 @@ impl Tracker {
                             }
                         }
                         None => {
+                            // a mapped file with the stem of a standard one: the standard one
+                            // is the run (see below); never adopt this one again
+                            let stem = path.file_stem().map(|s| s.to_string_lossy().to_string()).unwrap_or_default();
+                            if !s.default && pr.runs.iter().any(|r| r.stem == stem && pr.sources.get(r.spec).is_some_and(|x| x.default)) {
+                                continue;
+                            }
                             // first sight: only adopt files that belong to the current batch
                             let current = match batch_floor {
                                 Some(f) => mtime >= f,
@@ -329,7 +338,6 @@ impl Tracker {
                             if !current {
                                 continue;
                             }
-                            let stem = path.file_stem().map(|s| s.to_string_lossy().to_string()).unwrap_or_default();
                             let mut r = Run {
                                 path: path.clone(),
                                 label: stem.clone(),
@@ -393,6 +401,9 @@ impl Tracker {
                             } else {
                                 ev.push(RunEvent::New(name.into(), path.to_string_lossy().to_string()));
                             }
+                            if std::mem::take(&mut new_batch) {
+                                pr.batch_start = None;
+                            }
                             if pr.batch_start.is_none() {
                                 pr.batch_start = Some(r.t0.unwrap_or(mtime));
                             }
@@ -451,7 +462,9 @@ impl Tracker {
             }
             // a worker exited after this run last wrote, and it has gone quiet for a while
             let wilt_thresh = (3.0 * r.interval).max(30.0);
-            if pr.last_exit > r.mtime && age > wilt_thresh {
+            // (not a run whose own process is known and alive: other workers come and go)
+            let pid_alive = r.pid.is_some_and(|p| live.pids.contains(&p));
+            if !pid_alive && pr.last_exit > r.mtime && age > wilt_thresh {
                 r.status = Status::Wilted;
                 r.ended_at = Some(wall);
                 ev.push(RunEvent::Wilted(name.into(), key));
@@ -643,6 +656,8 @@ fn read_json(p: &Path) -> Option<serde_json::Value> {
 /// `Infinity`, `-Infinity`), which become the strings "nan" / "inf" / "-inf". The rewrite
 /// only runs when the strict parse fails, on files of ~100 bytes.
 fn parse_json(s: &[u8]) -> Option<serde_json::Value> {
+    // a UTF-8 byte order mark (PowerShell, .NET, Python's "utf-8-sig") is not JSON
+    let s = s.strip_prefix(b"\xEF\xBB\xBF").unwrap_or(s);
     if let Ok(v) = serde_json::from_slice(s) {
         return Some(v);
     }
@@ -673,6 +688,11 @@ fn quote_bare_nonfinite(txt: &str) -> String {
         }
         if c == b'"' {
             in_str = true;
+            i += 1;
+            continue;
+        }
+        // not ASCII: never a token, and not a char boundary to slice at
+        if c >= 0x80 {
             i += 1;
             continue;
         }
@@ -1091,6 +1111,22 @@ mod vitals_tests {
         assert!(p.iter().filter(|q| q.1.is_nan()).count() <= 2);
     }
 
+    /// A byte order mark, or any non-ASCII text outside a string, never panics the parser (the
+    /// file comes from the user's job and is read on the UI thread), and a BOM file still parses.
+    #[test]
+    fn a_bom_or_non_ascii_outside_strings_parses_without_a_panic() {
+        let v = parse_json(b"\xEF\xBB\xBF{\"done\": 1, \"total\": 9, \"loss\": NaN}").unwrap();
+        assert_eq!(v["done"], 1);
+        assert_eq!(v["loss"], "nan");
+        assert_eq!(parse_json(b"\xEF\xBB\xBF{\"done\": 2, \"total\": 9}").unwrap()["done"], 2);
+        assert!(parse_json("{\"loss\": NaN} \u{2026}".as_bytes()).is_none());
+        assert!(parse_json("{\"\u{e9}t\u{e9}\": 1, \u{e9} \"loss\": NaN}".as_bytes()).is_none());
+        assert_eq!(parse_json("{\"label\": \"\u{e9}t\u{e9} \u{1f331}\", \"loss\": NaN}".as_bytes()).unwrap()["label"], "\u{e9}t\u{e9} \u{1f331}");
+        for junk in ["NaN\u{e9}", "\u{e9}NaN", "[\u{1f331}, NaN]", "{\"a\": \u{e9}NaN}"] {
+            let _ = parse_json(junk.as_bytes());
+        }
+    }
+
     #[test]
     fn nan_inside_strings_is_left_alone() {
         let v = parse_json(br#"{"phase": "NaNs ok", "label": "Infinity run", "loss": NaN, "best": -Infinity, "xs": [1, Infinity]}"#).unwrap();
@@ -1116,5 +1152,210 @@ mod vitals_tests {
         let v = parse_json(br#"{"loss": 0.25}"#).unwrap();
         assert_eq!(loss_value(&v["loss"]), Some(0.25));
         assert!(parse_json(b"{oops").is_none());
+    }
+}
+
+/// `Tracker::update` on real files in a temporary project: what a job's progress files turn
+/// into (runs, statuses, events) as they are written, rewritten, removed and go quiet.
+#[cfg(test)]
+mod tracker_tests {
+    use super::*;
+    use std::time::{Duration, UNIX_EPOCH};
+
+    const T0: f64 = 1_790_000_000.0;
+
+    struct Proj {
+        root: PathBuf,
+        tr: Tracker,
+        /// when the project's earliest live worker started
+        start: f64,
+    }
+
+    impl Proj {
+        fn new(tag: &str) -> Proj {
+            let root = std::env::temp_dir().join(format!("rootop-tracker-{tag}-{}", std::process::id()));
+            let _ = std::fs::remove_dir_all(&root);
+            std::fs::create_dir_all(root.join(".rootop")).unwrap();
+            Proj { root, tr: Tracker::new(vec![]), start: T0 - 60.0 }
+        }
+        /// Write `rel` with `json`, its mtime at `at` (unix seconds).
+        fn write(&self, rel: &str, json: &str, at: f64) {
+            let p = self.root.join(rel);
+            std::fs::create_dir_all(p.parent().unwrap()).unwrap();
+            std::fs::write(&p, json).unwrap();
+            let f = std::fs::File::options().write(true).open(&p).unwrap();
+            f.set_modified(UNIX_EPOCH + Duration::from_secs_f64(at)).unwrap();
+        }
+        fn remove(&self, rel: &str) {
+            std::fs::remove_file(self.root.join(rel)).unwrap();
+        }
+        /// One update at wall time `wall`, with `workers` live workers whose pids are `pids`.
+        fn tick(&mut self, wall: f64, workers: usize, pids: &[i32], exited: bool) -> Vec<RunEvent> {
+            let live = LiveInfo {
+                root: &self.root,
+                live_workers: workers,
+                earliest_start: Some(self.start),
+                cwds: vec![],
+                pids: pids.iter().copied().collect(),
+                exited_now: exited,
+            };
+            self.tr.update("p", &live, wall)
+        }
+        fn run(&self, stem: &str) -> &Run {
+            self.tr.projects["p"].runs.iter().find(|r| r.stem == stem).unwrap_or_else(|| panic!("no run {stem}"))
+        }
+        fn runs(&self) -> usize {
+            self.tr.projects["p"].runs.len()
+        }
+    }
+
+    impl Drop for Proj {
+        fn drop(&mut self) {
+            let _ = std::fs::remove_dir_all(&self.root);
+        }
+    }
+
+    fn kinds(ev: &[RunEvent]) -> Vec<&'static str> {
+        ev.iter()
+            .map(|e| match e {
+                RunEvent::New(..) => "new",
+                RunEvent::Stage(..) => "stage",
+                RunEvent::Phase(..) => "phase",
+                RunEvent::Finished(..) => "finished",
+                RunEvent::Stalled(..) => "stalled",
+                RunEvent::Resumed(..) => "resumed",
+                RunEvent::Wilted(..) => "wilted",
+                RunEvent::BatchComplete(..) => "batch",
+                RunEvent::Health(..) => "health",
+            })
+            .collect()
+    }
+
+    /// A run is adopted with its label and progress, finishes when it reaches its total, and
+    /// a file from an older batch is left alone.
+    #[test]
+    fn a_run_is_adopted_grows_and_finishes() {
+        let mut p = Proj::new("adopt");
+        p.write(".rootop/a.json", r#"{"label": "lr3 s1", "done": 10, "total": 100, "now": 1790000000}"#, T0);
+        p.write(".rootop/old.json", r#"{"done": 5, "total": 100}"#, T0 - 3600.0);
+        assert_eq!(kinds(&p.tick(T0 + 1.0, 1, &[], false)), ["new"]);
+        assert_eq!(p.runs(), 1, "the old batch's file is not adopted");
+        assert_eq!((p.run("a").label.as_str(), p.run("a").frac()), ("lr3 s1", 0.1));
+        p.write(".rootop/a.json", r#"{"label": "lr3 s1", "done": 60, "total": 100, "now": 1790000010}"#, T0 + 10.0);
+        p.tick(T0 + 11.0, 1, &[], false);
+        assert_eq!(p.run("a").status, Status::Running);
+        assert!(p.run("a").rate > 0.0, "a rate from the two writes");
+        p.write(".rootop/a.json", r#"{"label": "lr3 s1", "done": 100, "total": 100, "now": 1790000020}"#, T0 + 20.0);
+        assert_eq!(kinds(&p.tick(T0 + 21.0, 1, &[], false)), ["finished"]);
+        assert_eq!(p.run("a").status, Status::Done);
+    }
+
+    /// A file that goes quiet stalls after max(60 s, 10 intervals), and comes back when written.
+    #[test]
+    fn a_quiet_run_stalls_and_resumes() {
+        let mut p = Proj::new("stall");
+        p.write(".rootop/a.json", r#"{"done": 1, "total": 100}"#, T0);
+        p.tick(T0, 1, &[], false);
+        p.write(".rootop/a.json", r#"{"done": 2, "total": 100}"#, T0 + 2.0);
+        p.tick(T0 + 2.0, 1, &[], false);
+        assert!(p.tick(T0 + 50.0, 1, &[], false).is_empty(), "not yet");
+        assert_eq!(kinds(&p.tick(T0 + 70.0, 1, &[], false)), ["stalled"]);
+        p.write(".rootop/a.json", r#"{"done": 3, "total": 100}"#, T0 + 80.0);
+        assert_eq!(kinds(&p.tick(T0 + 80.0, 1, &[], false)), ["resumed"]);
+    }
+
+    /// A job that writes "failed" wilts; one whose workers are all gone wilts unless complete;
+    /// a file removed by its trainer counts as finished.
+    #[test]
+    fn failed_exited_and_removed_runs() {
+        let mut p = Proj::new("ends");
+        p.write(".rootop/f.json", r#"{"done": 1, "total": 10}"#, T0);
+        p.write(".rootop/g.json", r#"{"done": 1, "total": 10}"#, T0);
+        p.write(".rootop/h.json", r#"{"done": 1, "total": 10}"#, T0);
+        p.tick(T0, 1, &[], false);
+        p.write(".rootop/f.json", r#"{"done": 2, "total": 10, "status": "failed"}"#, T0 + 1.0);
+        p.remove(".rootop/g.json");
+        let ev = p.tick(T0 + 1.0, 1, &[], false);
+        assert_eq!((p.run("f").status, p.run("g").status), (Status::Wilted, Status::Done), "{:?}", kinds(&ev));
+        // the workers exit: what is still running wilts once it is a few seconds old
+        assert_eq!(kinds(&p.tick(T0 + 10.0, 0, &[], true)), ["wilted"]);
+        assert_eq!(p.run("h").status, Status::Wilted);
+    }
+
+    /// The same run started again after it finished (its file rewritten from the start, as the
+    /// helper does for a label run twice) comes back as running, and finishes again.
+    #[test]
+    fn a_finished_run_written_again_runs_again() {
+        let mut p = Proj::new("rerun");
+        p.write(".rootop/a.json", r#"{"done": 10, "total": 10}"#, T0);
+        p.write(".rootop/b.json", r#"{"done": 1, "total": 10}"#, T0);
+        p.tick(T0, 1, &[], false);
+        assert_eq!(p.run("a").status, Status::Done);
+        p.write(".rootop/a.json", r#"{"done": 1, "total": 10}"#, T0 + 30.0);
+        assert_eq!(kinds(&p.tick(T0 + 30.0, 1, &[], false)), ["resumed"]);
+        assert_eq!((p.run("a").status, p.run("a").ended_at), (Status::Running, None));
+        p.write(".rootop/a.json", r#"{"done": 10, "total": 10}"#, T0 + 40.0);
+        assert_eq!(kinds(&p.tick(T0 + 40.0, 1, &[], false)), ["finished"]);
+    }
+
+    /// Another worker exiting (a DataLoader worker at the end of an epoch) while a run whose
+    /// own process is alive goes quiet for a validation pass does not wilt it; a run without a
+    /// known pid still does.
+    #[test]
+    fn a_run_whose_process_lives_is_not_wilted_by_another_exit() {
+        let mut p = Proj::new("pid");
+        p.write(".rootop/a.json", r#"{"done": 1, "total": 10, "pid": 4242}"#, T0);
+        p.write(".rootop/b.json", r#"{"done": 1, "total": 10}"#, T0);
+        p.tick(T0, 2, &[4242], false);
+        p.tick(T0 + 5.0, 2, &[4242], true);
+        assert_eq!(kinds(&p.tick(T0 + 45.0, 1, &[4242], false)), ["wilted"]);
+        assert_eq!((p.run("a").status, p.run("b").status), (Status::Running, Status::Wilted));
+    }
+
+    /// A run reported both ways (a `[[progress]]` mapped file and a standard `.rootop/` file
+    /// of the same name) is the standard one, once: the mapped file is not adopted again (and
+    /// announced as new) on every tick.
+    #[test]
+    fn a_run_reported_both_ways_is_adopted_once() {
+        let mut p = Proj::new("both");
+        std::fs::write(p.root.join(".rootop.toml"), "[[progress]]\nglob = \"runs/*.json\"\n").unwrap();
+        p.write("runs/a.json", r#"{"done": 1, "total": 10}"#, T0);
+        p.write(".rootop/a.json", r#"{"done": 1, "total": 10}"#, T0);
+        let first = p.tick(T0, 1, &[], false);
+        assert_eq!(p.runs(), 1);
+        assert!(kinds(&first).iter().filter(|k| **k == "new").count() <= 2, "{:?}", kinds(&first));
+        for k in 1..20 {
+            let ev = p.tick(T0 + k as f64, 1, &[], false);
+            assert!(ev.is_empty(), "tick {k}: {:?}", kinds(&ev));
+        }
+        assert_eq!(p.runs(), 1);
+        assert!(p.tr.projects["p"].sources[p.run("a").spec].default, "the standard file is the one kept");
+    }
+
+    /// The next batch's start is its own: a batch that runs hours after the last one finished
+    /// does not report the gap as part of its duration.
+    #[test]
+    fn a_new_batch_starts_its_own_clock() {
+        let mut p = Proj::new("batch");
+        p.write(".rootop/a.json", r#"{"done": 5, "total": 10}"#, T0);
+        p.write(".rootop/b.json", r#"{"done": 5, "total": 10}"#, T0);
+        p.tick(T0, 2, &[], false);
+        p.write(".rootop/a.json", r#"{"done": 10, "total": 10}"#, T0 + 60.0);
+        p.write(".rootop/b.json", r#"{"done": 10, "total": 10}"#, T0 + 60.0);
+        assert!(kinds(&p.tick(T0 + 60.0, 2, &[], false)).contains(&"batch"));
+        // idle: the finished runs leave after ten minutes
+        p.tick(T0 + 900.0, 0, &[], false);
+        assert_eq!(p.runs(), 0);
+        let later = T0 + 5.0 * 3600.0;
+        p.start = later - 30.0;
+        p.write(".rootop/c.json", r#"{"done": 1, "total": 10}"#, later);
+        p.write(".rootop/d.json", r#"{"done": 1, "total": 10}"#, later + 1.0);
+        p.tick(later + 1.0, 2, &[], false);
+        assert_eq!(p.tr.projects["p"].batch_start, Some(later));
+        p.write(".rootop/c.json", r#"{"done": 10, "total": 10}"#, later + 600.0);
+        p.write(".rootop/d.json", r#"{"done": 10, "total": 10}"#, later + 600.0);
+        let ev = p.tick(later + 600.0, 2, &[], false);
+        let dur = ev.iter().find_map(|e| if let RunEvent::BatchComplete(_, d) = e { Some(*d) } else { None });
+        assert_eq!(dur, Some(600.0));
     }
 }

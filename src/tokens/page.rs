@@ -23,6 +23,15 @@ pub struct Win {
     pub u: Usage,
     /// responses
     pub n: u64,
+    /// the window before this one (the 7 or 30 days before), to compare with: work, ≈$
+    pub prev: u64,
+    pub prev_cost: f64,
+    /// days with any work in the window
+    pub active: u32,
+    /// what the cache saved in the window (≈$)
+    pub saved: f64,
+    /// ≈$ value by project, agent and model name (known models only)
+    pub value: [HashMap<String, f64>; 3],
     /// estimated USD (known models only); `cost_unknown`: some tokens had no price
     pub cost: f64,
     pub cost_unknown: bool,
@@ -91,8 +100,108 @@ pub struct Live {
     pub since: f64,
 }
 
+/// One local day's totals.
+#[derive(Clone, Copy, Debug, Default)]
+pub struct DayTot {
+    pub u: Usage,
+    /// ≈$ value (known models only) and what the cache saved
+    pub cost: f64,
+    pub saved: f64,
+}
+
+impl DayTot {
+    pub fn work(&self) -> u64 {
+        self.u.work()
+    }
+}
+
+/// Days in the year grid: 53 weeks.
+pub const YEAR: usize = 371;
+
+/// How today compares, and the history behind the jar, the week shelf and the year grid.
+#[derive(Clone, Debug, Default)]
+pub struct Day {
+    pub yesterday: DayTot,
+    /// the median of the last 30 active days before today (work, ≈$); 0 = no history yet
+    pub usual: u64,
+    pub usual_cost: f64,
+    /// the best day remembered (today included): work, ≈$, how many days ago
+    pub best: u64,
+    pub best_cost: f64,
+    pub best_age: i32,
+    /// today's place among the active days remembered (1 = the best), and how many there are;
+    /// `y_rank`: yesterday's place
+    pub rank: u32,
+    pub y_rank: u32,
+    pub active: u32,
+    /// days in a row with work, up to today (or yesterday, while today has none yet), and the
+    /// longest run remembered
+    pub streak: u32,
+    pub best_streak: u32,
+    /// what the cache saved today: cache reads at the full input price, less their read price
+    pub saved: f64,
+    /// the last 7 days (oldest first, today last)
+    pub week: [DayTot; 7],
+    /// work per day for the last `YEAR` days (oldest first, today last); None before the first
+    /// day rootop remembers
+    pub year: Vec<Option<u64>>,
+}
+
+/// Day stats from per-day totals keyed by age (0 = today, 1 = yesterday …).
+pub fn day_stats(by_age: &HashMap<i32, DayTot>) -> Day {
+    let get = |a: i32| by_age.get(&a).copied().unwrap_or_default();
+    let today = get(0);
+    let oldest = by_age.iter().filter(|(a, d)| **a >= 0 && d.work() > 0).map(|(a, _)| *a).max().unwrap_or(0);
+    let mut d = Day { yesterday: get(1), saved: today.saved, ..Default::default() };
+    for (k, t) in d.week.iter_mut().enumerate() {
+        *t = get(6 - k as i32);
+    }
+    d.year = (0..YEAR as i32).rev().map(|a| (a <= oldest).then(|| get(a).work())).collect();
+    // active days, best, rank
+    let mut active: Vec<(i32, DayTot)> = by_age.iter().filter(|(a, t)| **a >= 0 && t.work() > 0).map(|(a, t)| (*a, *t)).collect();
+    active.sort_by_key(|e| e.0);
+    d.active = active.len() as u32;
+    if let Some((a, t)) = active.iter().max_by(|x, y| x.1.work().cmp(&y.1.work()).then(y.0.cmp(&x.0))) {
+        d.best = t.work();
+        d.best_cost = t.cost;
+        d.best_age = *a;
+    }
+    if today.work() > 0 {
+        d.rank = 1 + active.iter().filter(|(a, t)| *a > 0 && t.work() > today.work()).count() as u32;
+    }
+    if d.yesterday.work() > 0 {
+        d.y_rank = 1 + active.iter().filter(|(a, t)| *a != 1 && t.work() > d.yesterday.work()).count() as u32;
+    }
+    // your usual: the median of the last 30 active days before today
+    let recent: Vec<&(i32, DayTot)> = active.iter().filter(|e| e.0 > 0).take(30).collect();
+    if !recent.is_empty() {
+        let med = |mut v: Vec<f64>| -> f64 {
+            v.sort_by(|a, b| a.total_cmp(b));
+            let n = v.len();
+            if n % 2 == 1 { v[n / 2] } else { (v[n / 2 - 1] + v[n / 2]) / 2.0 }
+        };
+        d.usual = med(recent.iter().map(|e| e.1.work() as f64).collect()) as u64;
+        d.usual_cost = med(recent.iter().map(|e| e.1.cost).collect());
+    }
+    // streaks
+    let on = |a: i32| get(a).work() > 0;
+    let start = if on(0) { 0 } else { 1 };
+    d.streak = (start..).take_while(|a| on(*a)).count() as u32;
+    let (mut run, mut best) = (0u32, 0u32);
+    for a in (0..=oldest).rev() {
+        run = if on(a) { run + 1 } else { 0 };
+        best = best.max(run);
+    }
+    d.best_streak = best.max(d.streak);
+    d
+}
+
 #[derive(Clone, Debug, Default)]
 pub struct Page {
+    /// the local day this page was built for (days since 1970-01-01), and the local hour
+    pub today: i32,
+    pub hour: u8,
+    pub day: Day,
     pub wins: [Win; 3],
     /// work tokens per local day, oldest first, today last
     pub daily: Vec<u64>,
@@ -110,47 +219,73 @@ fn sorted(m: HashMap<String, u64>) -> Vec<(String, u64)> {
 }
 
 /// Unix time of the start of local day `d` (close enough for window edges: the offset of now).
-fn day_start(d: i32, now: f64) -> f64 {
+pub fn day_start(d: i32, now: f64) -> f64 {
     d as f64 * 86400.0 - util::utc_offset(now as i64) as f64
 }
 
 /// Build the page from the store (reader thread, on publish). `agent`: agent names by index;
 /// `states`: the summary's sessions (live state per session).
 pub fn build(store: &Store, agent: &dyn Fn(u8) -> String, states: &[SessTok], now: f64) -> Page {
-    let today = util::Days::new().of(now);
-    let mut p = Page::default();
+    let (today, hour) = util::Days::new().day_hour(now);
+    let mut p = Page { today, hour, ..Default::default() };
     let name = |v: &Vec<String>, i: u16| v.get(i as usize).cloned().unwrap_or_default();
-    // windows and the daily trend, from the day buckets
+    // windows, the daily trend and per-day totals, from the day buckets
     let mut daily = vec![0u64; DAYS];
     let mut maps: [[HashMap<String, u64>; 3]; 3] = Default::default();
+    let mut by_age: HashMap<i32, DayTot> = HashMap::new();
+    let mut active: [std::collections::HashSet<i32>; 3] = Default::default();
     for ((a, pj, m, day), g) in &store.buckets {
         let age = today - day;
-        if !(0..DAYS as i32).contains(&age) {
+        if age < 0 {
+            continue;
+        }
+        let model = name(&store.models, *m);
+        let value = prices::value(&model, *day, &g.u, &g.long);
+        let t = by_age.entry(age).or_default();
+        t.u.add(&g.u);
+        t.cost += value.unwrap_or(0.0);
+        t.saved += prices::saved(&model, *day, &g.u);
+        if age >= 2 * DAYS as i32 {
             continue;
         }
         let w = g.u.work();
-        daily[DAYS - 1 - age as usize] += w;
-        let model = name(&store.models, *m);
         for (k, win) in p.wins.iter_mut().enumerate() {
             if age >= WIN_DAYS[k] {
+                if age < 2 * WIN_DAYS[k] {
+                    win.prev += w;
+                    win.prev_cost += value.unwrap_or(0.0);
+                }
                 continue;
             }
             win.u.add(&g.u);
             win.n += g.n as u64;
-            match prices::estimate(&model, &g.u) {
+            win.saved += prices::saved(&model, *day, &g.u);
+            if w > 0 {
+                active[k].insert(age);
+            }
+            match value {
                 Some(c) => win.cost += c,
                 None => win.cost_unknown |= !g.u.is_zero(),
             }
-            *maps[k][0].entry(name(&store.projects, *pj)).or_default() += w;
-            *maps[k][1].entry(agent(*a)).or_default() += w;
-            *maps[k][2].entry(source::short_model(&model)).or_default() += w;
+            let names = [name(&store.projects, *pj), agent(*a), source::short_model(&model)];
+            for (j, n) in names.into_iter().enumerate() {
+                if let Some(c) = value {
+                    *win.value[j].entry(n.clone()).or_default() += c;
+                }
+                *maps[k][j].entry(n).or_default() += w;
+            }
+        }
+        if age < DAYS as i32 {
+            daily[DAYS - 1 - age as usize] += w;
         }
     }
-    for (win, [pm, am, mm]) in p.wins.iter_mut().zip(maps) {
+    for ((win, [pm, am, mm]), act) in p.wins.iter_mut().zip(maps).zip(&active) {
         win.projects = sorted(pm);
         win.agents = sorted(am);
         win.models = sorted(mm);
+        win.active = act.len() as u32;
     }
+    p.day = day_stats(&by_age);
     p.daily = daily;
     p.hours = (0..DAYS).map(|i| store.hours.get(&(today - (DAYS - 1 - i) as i32)).copied().unwrap_or([0; 24])).collect();
     // sessions: the heaviest of each window, and the live ones
@@ -243,8 +378,8 @@ fn demo_timeline(seed: u64, end: f64, mins: usize, per_min: f64, compact_at: Opt
 /// history for `demo-lab` and `web-app`. `states`: the demo summary's sessions; `total`: its
 /// totals (today's numbers agree with the Machine and Ops views).
 pub fn demo(t: f64, states: &[SessTok], total: &super::ProjTok, projects: &HashMap<String, super::ProjTok>) -> Page {
-    let mut p = Page::default();
     let today = util::Days::new().of(t);
+    let mut p = Page { today, ..Default::default() };
     // daily: the summary's week, and a made-up month before it
     let mut daily = vec![0u64; DAYS];
     for (i, d) in daily.iter_mut().enumerate() {
@@ -257,8 +392,36 @@ pub fn demo(t: f64, states: &[SessTok], total: &super::ProjTok, projects: &HashM
         daily[DAYS - 7 + k] = total.week[k];
     }
     p.daily = daily.clone();
+    // per-day totals for the day stats: the month above, and a made-up season before it (rootop
+    // "remembers" 140 days); every day's usage is today's mix scaled to its work
+    let per_tok = |f: f64| f / total.today.work().max(1) as f64;
+    let (cost_k, saved_k) = (per_tok(total.cost_today), per_tok(total.today.cache_read as f64 * 3.8e-6));
+    let mut by_age: HashMap<i32, DayTot> = HashMap::new();
+    for age in 0..140i32 {
+        let day = today - age;
+        let w = if age < DAYS as i32 {
+            daily[DAYS - 1 - age as usize]
+        } else {
+            let weekend = (day + 4).rem_euclid(7) >= 5;
+            let gap = h01((day as u64).wrapping_mul(17)) < 0.12;
+            if gap { 0 } else { ((600_000.0 + 1_500_000.0 * h01((day as u64).wrapping_mul(31))) * if weekend { 0.3 } else { 1.0 }) as u64 }
+        };
+        let f = w as f64 / total.today.work().max(1) as f64;
+        let u = &total.today;
+        let sc = |v: u64| (v as f64 * f) as u64;
+        let us = Usage {
+            input: sc(u.input),
+            output: sc(u.output),
+            cache_read: sc(u.cache_read),
+            cache_write_5m: sc(u.cache_write_5m),
+            cache_write_1h: w.saturating_sub(sc(u.input) + sc(u.output) + sc(u.cache_write_5m)),
+        };
+        by_age.insert(age, DayTot { u: us, cost: w as f64 * cost_k, saved: w as f64 * saved_k });
+    }
+    p.day = day_stats(&by_age);
     // hours: a working day's shape, scaled to each day's total
     let (_, hour_now) = util::Days::new().day_hour(t);
+    p.hour = hour_now;
     p.hours = (0..DAYS)
         .map(|i| {
             let day = today - (DAYS - 1 - i) as i32;
@@ -305,7 +468,7 @@ pub fn demo(t: f64, states: &[SessTok], total: &super::ProjTok, projects: &HashM
         let full = match model {
             "opus-5.5" => "claude-opus-5-5",
             "sonnet-5.5" => "claude-sonnet-5-5",
-            "gpt-5-codex" => "gpt-5-codex",
+            "gpt-6.1-sol" => "gpt-6.1-sol",
             _ => "gemini-2.5-pro",
         };
         Sess {
@@ -334,12 +497,12 @@ pub fn demo(t: f64, states: &[SessTok], total: &super::ProjTok, projects: &HashM
         mk(s1.map(|s| s.id.as_str()).unwrap_or("a3f9c1d2"), "claude", "demo-lab", "opus-5.5", 134, 5.0, 9_000.0, 1, 1_000_000),
         mk(s2.map(|s| s.id.as_str()).unwrap_or("7be20419"), "claude", "demo-lab", "sonnet-5.5", 52, 40.0, 4_000.0, 2, 1_000_000),
         mk("c41d07e6", "claude", "web-app", "sonnet-5.5", 71, 5.4 * 3600.0, 4_500.0, 3, 1_000_000),
-        mk("9e2b5531", "codex", "demo-lab", "gpt-5-codex", 38, 7.2 * 3600.0, 2_600.0, 4, 258_400),
+        mk("9e2b5531", "codex", "demo-lab", "gpt-6.1-sol", 38, 7.2 * 3600.0, 2_600.0, 4, 258_400),
         mk("d0a8f3b2", "claude", "demo-lab", "opus-5.5", 212, 26.0 * 3600.0, 8_000.0, 5, 1_000_000),
         mk("5f61aa90", "gemini", "web-app", "gemini-2.5-pro", 24, 50.0 * 3600.0, 2_000.0, 6, 1_048_576),
         mk("e7c2049d", "claude", "demo-lab", "opus-5.5", 160, 4.3 * 86400.0, 7_000.0, 7, 1_000_000),
         mk("2b9f6c13", "claude", "web-app", "sonnet-5.5", 95, 12.0 * 86400.0, 5_000.0, 8, 1_000_000),
-        mk("81d4e0aa", "codex", "demo-lab", "gpt-5-codex", 61, 19.0 * 86400.0, 2_400.0, 9, 258_400),
+        mk("81d4e0aa", "codex", "demo-lab", "gpt-6.1-sol", 61, 19.0 * 86400.0, 2_400.0, 9, 258_400),
     ];
     // the live ones follow the demo summary's live numbers
     let mut live = vec![];
@@ -374,6 +537,20 @@ pub fn demo(t: f64, states: &[SessTok], total: &super::ProjTok, projects: &HashM
             cost_unknown: false,
             ..Default::default()
         };
+        let span = WIN_DAYS[k];
+        let (mut prev, mut active) = (0u64, 0u32);
+        for age in 0..2 * span {
+            let wk = by_age.get(&age).map(|d| d.work()).unwrap_or(0);
+            if age < span {
+                active += u32::from(wk > 0);
+            } else {
+                prev += wk;
+            }
+        }
+        w.prev = prev;
+        w.prev_cost = prev as f64 * cost_k;
+        w.saved = tot as f64 * saved_k;
+        w.active = active;
         let lab = projects.get("demo-lab").map(|p| p.today.work()).unwrap_or(0) as f64;
         let web = projects.get("web-app").map(|p| p.today.work()).unwrap_or(0) as f64;
         let share = lab / (lab + web).max(1.0) - 0.05 * k as f64;
@@ -382,9 +559,23 @@ pub fn demo(t: f64, states: &[SessTok], total: &super::ProjTok, projects: &HashM
         w.models = vec![
             ("opus-5.5".into(), tot * 62 / 100),
             ("sonnet-5.5".into(), tot * 29 / 100),
-            ("gpt-5-codex".into(), tot * 7 / 100),
+            ("gpt-6.1-sol".into(), tot * 7 / 100),
             ("gemini-2.5-pro".into(), tot * 2 / 100),
         ];
+        // ≈$ by name: shares of the window's value, models weighted by their price
+        let wcost = w.cost;
+        for (j, list) in [&w.projects, &w.agents].into_iter().enumerate() {
+            let sum: u64 = list.iter().map(|e| e.1).sum::<u64>().max(1);
+            w.value[j] = list.iter().map(|(n, v)| (n.clone(), wcost * *v as f64 / sum as f64)).collect();
+        }
+        let weight = |m: &str| match m {
+            "opus-5.5" => 1.0,
+            "sonnet-5.5" => 0.5,
+            "gpt-6.1-sol" => 0.55,
+            _ => 0.3,
+        };
+        let wsum: f64 = w.models.iter().map(|(n, v)| *v as f64 * weight(n)).sum::<f64>().max(1.0);
+        w.value[2] = w.models.iter().map(|(n, v)| (n.clone(), wcost * *v as f64 * weight(n) / wsum)).collect();
         let from = day_start(today - WIN_DAYS[k] + 1, t);
         let mut top: Vec<usize> = (0..p.sess.len()).filter(|&i| p.sess[i].last >= from).collect();
         top.sort_by(|a, b| p.sess[*b].u.work().cmp(&p.sess[*a].u.work()));
@@ -408,6 +599,7 @@ mod tests {
             usage: Usage { input: 10, output: out, cache_read: read, cache_write_5m: 0, cache_write_1h: 0 },
             tools: [1, 0, 0, 0, 0, 0],
             window: 0,
+            chat: false,
         }
     }
     #[test]
@@ -462,6 +654,48 @@ mod tests {
         assert_eq!(s.tools[0], 2);
     }
     #[test]
+    fn day_stats_compare_rank_and_streak() {
+        let d = |w: u64, c: f64| DayTot { u: Usage { output: w, ..Default::default() }, cost: c, saved: 0.0 };
+        let mut m: HashMap<i32, DayTot> = HashMap::new();
+        // today 50, yesterday 80, then 10 20 30 40 (ages 2..5), a gap at 6, 100 at 7 (the best)
+        for (a, w) in [(0, 50), (1, 80), (2, 10), (3, 20), (4, 30), (5, 40), (7, 100)] {
+            m.insert(a, d(w, w as f64 / 10.0));
+        }
+        let s = day_stats(&m);
+        assert_eq!(s.yesterday.work(), 80);
+        assert_eq!((s.best, s.best_age), (100, 7));
+        assert_eq!(s.rank, 3, "after 100 and 80");
+        assert_eq!(s.active, 7);
+        assert_eq!(s.usual, 35, "median of 80 10 20 30 40 100");
+        assert!((s.usual_cost - 3.5).abs() < 1e-9);
+        assert_eq!(s.streak, 6, "today back to age 5; age 6 had nothing");
+        assert_eq!(s.best_streak, 6);
+        assert_eq!(s.week.map(|t| t.work()), [0, 40, 30, 20, 10, 80, 50]);
+        assert_eq!(s.year.len(), YEAR);
+        assert_eq!(s.year[YEAR - 1], Some(50));
+        assert_eq!(s.year[YEAR - 9], None, "before the first day remembered");
+        assert_eq!(s.year[YEAR - 7], Some(0), "a quiet day inside the memory");
+        // no work yet today: the streak still counts up to yesterday, and there is no rank
+        m.remove(&0);
+        let s = day_stats(&m);
+        assert_eq!((s.streak, s.rank), (5, 0));
+    }
+    #[test]
+    fn windows_compare_with_the_window_before() {
+        let now = util::now();
+        let roots = vec!["/h/code".to_string()];
+        let mut st = Store::default();
+        let r = row(now - 30.0, "aa", "app", 90, 0);
+        st.add(0, &r, &r.usage, 1, &roots, now, false);
+        let r = row(now - 8.0 * 86400.0, "bb", "app", 40, 0);
+        st.add(0, &r, &r.usage, 1, &roots, now, false);
+        let p = build(&st, &|_| "claude".to_string(), &[], now);
+        assert_eq!(p.wins[1].prev, 50, "8 days ago is in the 7 days before this week");
+        assert_eq!(p.wins[0].active, 1);
+        assert!(p.wins[0].value[2]["opus-5.5"] > 0.0);
+        assert_eq!(p.day.yesterday.work(), 0);
+    }
+    #[test]
     fn demo_page_is_synthetic_and_full() {
         let s = crate::tokens::demo_summary(1_000_000.0, 10.0);
         let p = &s.page;
@@ -470,5 +704,8 @@ mod tests {
         assert!(p.sess.iter().all(|s| s.project == "demo-lab" || s.project == "web-app"));
         assert_eq!(p.hours.len(), DAYS);
         assert!(p.sess.iter().any(|s| s.compactions > 0));
+        assert!(p.day.streak > 0 && p.day.best > 0 && p.day.usual > 0 && p.day.rank > 0);
+        assert!(p.day.year.iter().filter(|d| d.is_some()).count() >= 100);
+        assert!(p.wins.iter().all(|w| w.value[2].len() == w.models.len()));
     }
 }

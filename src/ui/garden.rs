@@ -162,13 +162,13 @@ pub struct Garden {
     /// the Guardian Tree (landmark), what it shows, and the choreographer for its events
     pub tree: Tree,
     closeup: Tree,
+    /// Elder Moss, who swings on the Disk view's pine
+    elder: super::elder::Elder,
     pub tree_data: TreeData,
     /// v2 trails: working bees' flights and the silk threads
     pub trails: super::trails::Trails,
     pub choreo: Choreo,
-    /// the app's ambient frame rate: the Seedwyrm glides under a pixel a frame at it
-    pub fps: f32,
-    /// a fixed Seedwyrm flight length (s), for the postcard's short loop (else paced by `fps`)
+    /// a fixed Seedwyrm flight length (s), for the postcard's short loop (else its own pace)
     pub wyrm_secs: Option<f32>,
     /// calm mode: no ambient bob on the dock
     pub calm: bool,
@@ -195,6 +195,16 @@ pub struct Garden {
     /// motion: the hell eclipse's glide, and the weeds' eased heights (and when)
     eclipse: super::motion::Glide,
     weed_h: ([f32; 3], f64),
+    /// HD (beta): drawing only the standard overlays the Sky Garden borrows
+    hd_overlay: bool,
+    /// the soil dive: a bed's finished runs stack up and the top one dives into the soil
+    dive: dive::Dive,
+    /// drawing a sprout in the soil dive: no fallen petals (they stay in its slot) and no
+    /// contact shadow off the ground
+    bare: bool,
+    /// Rewind is showing the past (no acts), and acts are off altogether (the postcard's loop)
+    pub rewound: bool,
+    pub no_dive: bool,
 }
 
 /// motion: sprouts that left (sinking back into the soil), sprouts that arrived without an
@@ -209,6 +219,10 @@ struct SproutMotion {
     ghosts: Vec<(Sprout, i32, i32, f64)>,
     /// per sprout: its glide along the soil, and a burrow (since, from x)
     pos: HashMap<u64, (super::motion::Glide, Option<(f64, f32)>)>,
+    /// per sprout: the bed height (terrace lift) it stood at last frame, and while it burrows
+    /// out of one, the one it sinks into
+    lifts: HashMap<u64, i32>,
+    from_lift: HashMap<u64, i32>,
     t: f64,
 }
 
@@ -264,6 +278,9 @@ impl SproutMotion {
             }
             self.prev = beds.iter().flat_map(|b| b.sprouts.iter().map(|s| (s.clone(), b.lift))).collect();
             self.pos.retain(|k, _| self.prev.iter().any(|p| super::motion::key(&[p.0.key.as_bytes()]) == *k));
+            let pos = &self.pos;
+            self.lifts.retain(|k, _| pos.contains_key(k));
+            self.from_lift.retain(|k, _| pos.contains_key(k));
             self.sig = h;
         }
         self.ghosts.retain(|q| t - q.3 < SINK);
@@ -276,11 +293,15 @@ impl SproutMotion {
     fn ghosts(&self, t: f64) -> impl Iterator<Item = (&Sprout, i32, i32, f32)> {
         self.ghosts.iter().map(move |(sp, lift, x, t0)| (sp, *lift, *x, 1.0 - super::motion::ease(((t - t0) / SINK) as f32)))
     }
-    /// Where this sprout stands this frame, and how far out of the soil.
-    fn place(&mut self, sp: &Sprout, t: f64, w: i32, gy: i32) -> (i32, f32) {
+    /// Where this sprout stands this frame, how far out of the soil, and on which bed height
+    /// (`lift`: its bed's; a sprout moved between a terrace and the front row burrows: it sinks
+    /// at its old height and rises at the new one, rather than jumping a row in one frame).
+    fn place(&mut self, sp: &Sprout, lift: i32, t: f64, w: i32, gy: i32) -> (i32, f32, i32) {
         let frame = super::motion::Frame::new(w, gy);
         let k = super::motion::key(&[sp.key.as_bytes()]);
         let mut target = (sp.x as f32, 0.0);
+        let was = self.lifts.insert(k, lift);
+        let from_lift = &mut self.from_lift;
         let ghosts = &self.ghosts;
         let (glide, burrow) = self.pos.entry(k).or_insert_with(|| (super::motion::Glide::start_at(target, t, frame), None));
         // a sprout moving into the spot of one still sinking waits for it to be gone
@@ -291,26 +312,30 @@ impl SproutMotion {
         {
             target = glide.frame().map(last, &frame);
         }
+        let moved_row = was.is_some_and(|l| l != lift);
         if burrow.is_none()
             && let Some(last) = glide.last()
             && t - glide.t() < super::motion::GAP
-            && (glide.frame().map(last, &frame).0 - target.0).abs() > BURROW_DX
+            && ((glide.frame().map(last, &frame).0 - target.0).abs() > BURROW_DX || moved_row)
         {
             *burrow = Some((t, glide.frame().map(last, &frame).0));
             *glide = super::motion::Glide::start_at(target, t, frame);
+            from_lift.insert(k, was.unwrap_or(lift));
         }
         if let Some((b0, from)) = *burrow {
             let u = t - b0;
             if u < BURROW_DOWN {
-                return (from.round() as i32, 1.0 - super::motion::ease((u / BURROW_DOWN) as f32));
+                let at = from_lift.get(&k).copied().unwrap_or(lift);
+                return (from.round() as i32, 1.0 - super::motion::ease((u / BURROW_DOWN) as f32), at);
             } else if u < BURROW_DOWN + BURROW_UP {
                 glide.at(target, t, frame, 0.0);
-                return (sp.x, super::motion::ease(((u - BURROW_DOWN) / BURROW_UP) as f32));
+                return (sp.x, super::motion::ease(((u - BURROW_DOWN) / BURROW_UP) as f32), lift);
             }
             *burrow = None;
+            from_lift.remove(&k);
         }
         let (x, _) = glide.at(target, t, frame, 0.0);
-        (x.round() as i32, 1.0)
+        (x.round() as i32, 1.0, lift)
     }
 }
 
@@ -349,7 +374,7 @@ fn bits(v: &mut Vec<u32>, c: Rgb) {
 /// anything drawn after the sky (the crown in a narrow garden, tall terraces), found by
 /// comparing a snapshot of the band it may use. The Seedwyrm's lane is avoided when some spot
 /// allows it (short gardens have no sky to spare, so it then passes behind the glass).
-/// It glides to a new spot (at most 1 px a frame, eased in and out) and comes home only once
+/// It glides to a new spot (at most `motion::TOP` px/s, eased in and out) and comes home only once
 /// home has been clear by a wider margin for a while, so it never flips back and forth.
 #[derive(Default)]
 struct Dock {
@@ -358,7 +383,9 @@ struct Dock {
     /// where it is (glides) and where it is going (scene px, top of the tube)
     pos: (f32, f32),
     to: (f32, f32),
+    /// its speed (scene px/s), and the scene time of the frame before
     v: f32,
+    last_t: Option<f64>,
     /// since when a nearer spot has been clear by the wide margin
     since: Option<f64>,
     /// which way the sun (or moon) last moved: a spot in its path needs more room
@@ -489,18 +516,32 @@ impl Dock {
         } else {
             self.since = None;
         }
+        // motion: per second, not per frame (the same glide at any frame rate); a gap nobody
+        // saw places it at once
+        let dt = self.last_t.map_or(0.0, |l| (t - l) as f32).max(0.0);
+        self.last_t = Some(t);
         let (dx, dy) = (self.to.0 - self.pos.0, self.to.1 - self.pos.1);
         let d = (dx * dx + dy * dy).sqrt();
-        if jump || d < 0.05 {
+        if jump || d < 0.05 || dt as f64 >= super::motion::GAP {
             (self.pos, self.v) = (self.to, 0.0);
         } else {
-            // ease in (speed builds up) and out (slows near the end), never over 1 px a frame
-            self.v = (self.v + 0.08).min(1.0).min(0.06 + d * 0.12);
-            let k = self.v.min(d) / d;
+            // ease in (speed builds up) and out (slows near the end), never over TOP px/s
+            // (the rates are the old per-frame ones at 16 fps: +0.08 px a frame each frame, at
+            // most 0.06 + 0.12·d px a frame)
+            self.v = (self.v + 20.5 * dt).min(super::motion::TOP).min(1.0 + d * 1.9);
+            let k = (self.v * dt).min(d) / d;
             self.pos = (self.pos.0 + dx * k, self.pos.1 + dy * k);
         }
         self.pos
     }
+}
+
+/// HD (beta): what the standard garden hands the Sky Garden each frame (see `Garden::hd_frame`).
+pub struct HdFrame {
+    pub gy: i32,
+    pub skel: super::tree::Skeleton,
+    /// the Seedwyrm's flight: progress 0..1, length (s), look, visibility, the bed xs it seeds
+    pub flight: Option<(f32, f32, u8, f32, Vec<f32>)>,
 }
 
 pub struct Ctx {
@@ -540,10 +581,10 @@ impl Garden {
             last_bed_x: HashMap::new(),
             tree: Tree::new(),
             closeup: Tree::new(),
+            elder: super::elder::Elder::new(),
             tree_data: TreeData::default(),
             trails: Default::default(), // v2 trails
             choreo: Choreo::new(),
-            fps: 16.0,
             wyrm_secs: None,
             calm: false,
             burst_req: 0.0,
@@ -559,6 +600,11 @@ impl Garden {
             sprout_motion: Default::default(),
             eclipse: Default::default(),
             weed_h: ([0.0; 3], f64::NEG_INFINITY),
+            hd_overlay: false,
+            dive: Default::default(),
+            bare: false,
+            rewound: false,
+            no_dive: false,
         }
     }
 
@@ -572,6 +618,21 @@ impl Garden {
     pub fn ev_plant(&mut self, key: &str, x: i32, t: f64) {
         self.anim(key).plant = Some(t);
         self.attention(x as f32 + 5.0, t, 2.4);
+    }
+    /// Which sprouts burn at "on fire" as drawn at `t` (a finishing one burns until its finish
+    /// has grown it, 1 s in), as one number: it changes when one of them stops (or starts).
+    pub fn burning_sig(&self, beds: &[Bed], t: f64) -> u64 {
+        use std::hash::{Hash, Hasher};
+        let mut sig = 1u64;
+        for s in beds.iter().flat_map(|b| &b.sprouts) {
+            let finishing = self.anims.get(&s.key).and_then(|a| a.finish).is_some_and(|(f0, _)| t - f0 < 1.0);
+            if finishing || !matches!(s.st, St::Done | St::Dead) {
+                let mut h = std::hash::DefaultHasher::new();
+                s.key.hash(&mut h);
+                sig ^= h.finish();
+            }
+        }
+        sig
     }
     pub fn ev_popin(&mut self, key: &str, t: f64) {
         self.anim(key).popin = Some(t);
@@ -611,6 +672,7 @@ impl Garden {
     }
     pub fn ev_batch(&mut self, beds: &[Bed], project: &str, text: String, t: f64) {
         let Some(bed) = beds.iter().find(|b| b.name == project) else { return };
+        self.dive.stop_bed(project);
         for (i, sp) in bed.sprouts.iter().enumerate() {
             self.anim(&sp.key).imp = Some(t + i as f64 * 0.15);
         }
@@ -666,6 +728,7 @@ impl Garden {
         self.bees = super::motion::Life::new(1.0, 1.2);
         self.sprout_motion = Default::default();
         self.eclipse = Default::default();
+        self.dive.snap();
     }
     pub fn forget(&mut self, keep: &[&str]) {
         self.anims.retain(|k, _| keep.contains(&k.as_str()));
@@ -688,6 +751,7 @@ impl Garden {
         // the knoll rises right of the beds; the tree is drawn at the scene's density
         self.tree.clear = Some(si.right_x - 2);
         self.tree.density = k;
+        self.tree.art = cv.pxc;
         cv.overlays.clear();
         cv.ox = 0;
         cv.oy = 0;
@@ -699,7 +763,7 @@ impl Garden {
         let ctx = Ctx { t: si.t, heat: si.heat, ld, hh: cl(si.heat - 2.0), hw: cl(si.heat - 1.0), mem: si.mem, night: night_phase, change_t: si.change_t };
         self.parts.retain(|p| si.t < p.t0 + p.dur as f64);
         // the tree's geometry first: the dock, the eclipse and the weeds keep clear of it
-        let md = Mood { night: night_phase, dusk: matches!(phase_of(si.hour), "dusk" | "dawn"), hot: ctx.hh > 0.5 };
+        let md = Mood { night: night_phase, dusk: matches!(phase_of(si.hour), "dusk" | "dawn"), hot: ctx.hh > 0.5, sweaty: ctx.hw > 0.5 };
         self.cell_w = cv.pxc;
         self.hh = ctx.hh;
         // the tree's right edge: its crown ends just inside the scene
@@ -708,7 +772,7 @@ impl Garden {
         let (dock_x, _) = sky::dock_at(self.tree.crown_x0(), self.tree.oy(), small, self.tree.short());
         // the Seedwyrm's flight over this layout (its length is fixed when it sets off)
         let crown = self.tree.crown_box().map(|b| (b.0, b.1)).unwrap_or((self.tree.crown_x0(), w as f32));
-        let mut plan = sky::Flight::plan(crown, self.tree.short(), self.fps);
+        let mut plan = sky::Flight::plan(crown, self.tree.short());
         if let Some(secs) = self.wyrm_secs {
             plan.dur = secs;
         }
@@ -804,8 +868,7 @@ impl Garden {
         };
         let small_sky = self.tree.short();
         let wyrm_u = flight.map(|f| f.0);
-        let wyrm_in =
-            flight.map(|(u, dur, look, vis)| sky::WyrmIn { u, dur, look, t: si.t, md, gy, beds: &seeds_a[..n_seeds], small: small_sky, vis, fps: self.fps });
+        let wyrm_in = flight.map(|(u, dur, look, vis)| sky::WyrmIn { u, dur, look, t: si.t, md, gy, beds: &seeds_a[..n_seeds], small: small_sky, vis });
         let wyrm_f = flight.map(|(_, dur, _, _)| sky::Flight { dur, ..plan });
         if let (Some(wi), Some(f)) = (&wyrm_in, &wyrm_f) {
             let tree = &self.tree;
@@ -816,7 +879,7 @@ impl Garden {
         let used: f32 = self.tree_data.cats.iter().sum();
         let free = if used > 0.0 { 1.0 - used } else { si.disk };
         let snow = si.season == Season::Winter && ctx.hh < 0.5;
-        let ti = TreeIn { gy, ax: w - 4, d: &self.tree_data, md, free, low: si.disk_low > 0.5, t: si.t, acts, duck, snow, wave: !self.calm };
+        let ti = TreeIn { gy, ax: w - 4, d: &self.tree_data, md, free, low: si.disk_low > 0.5, t: si.t, acts, duck, snow, wave: !self.calm, swing: None };
         #[cfg(test)]
         prof.mark("wyrm");
         self.tree.draw(cv, &ti);
@@ -830,16 +893,44 @@ impl Garden {
         if sm.moving(si.t) {
             self.burst_req = self.burst_req.max(si.t + 0.5);
         }
+        // the soil dive: it may start, follow the data, or hand its actors back to their slots
+        let mut dv = std::mem::take(&mut self.dive);
+        dv.frame(self, &mut sm, si, w, h, cv.pxc, 2 * cv.pyr);
         for (sp, lift, x, cap) in sm.ghosts(si.t) {
             self.draw_sprout(cv, sp, &ctx, lift, x, cap);
         }
+        // (the butterfly and the silk keep to an actor's slot while it's away)
+        let marks: Vec<(String, Option<i32>)> = if dv.active() {
+            si.beds
+                .iter()
+                .flat_map(|b| b.sprouts.iter())
+                .filter(|sp| dv.owns(&sp.key))
+                .flat_map(|sp| [sp.key.clone(), format!("{}#fy", sp.key)])
+                .map(|k| (k.clone(), self.last_bed_x.get(&k).copied()))
+                .collect()
+        } else {
+            vec![]
+        };
+        dv.draw_under(self, cv, &ctx);
         // terraces first (they sit behind), then the front beds
         for bed in si.beds.iter().filter(|b| b.lift > 0).chain(si.beds.iter().filter(|b| b.lift == 0)) {
             for sp in &bed.sprouts {
-                let (x, cap) = sm.place(sp, si.t, self.w, self.gy);
-                self.draw_sprout(cv, sp, &ctx, bed.lift, x, cap);
+                let (x, cap, lift) = sm.place(sp, bed.lift, si.t, self.w, self.gy);
+                if dv.owns(&sp.key) {
+                    dv.placed(&sp.key, x, cap);
+                    continue;
+                }
+                self.draw_sprout(cv, sp, &ctx, lift, x, cap);
             }
         }
+        dv.draw_over(self, cv, &ctx);
+        for (k, v) in marks {
+            match v {
+                Some(v) => self.last_bed_x.insert(k, v),
+                None => self.last_bed_x.remove(&k),
+            };
+        }
+        self.dive = dv;
         self.sprout_motion = sm;
         #[cfg(test)]
         prof.mark("sprouts");
@@ -879,7 +970,7 @@ impl Garden {
         }
         #[cfg(test)]
         prof.mark("wyrm");
-        sky::thermo(cv, thermo_x.round(), thermo_y.round(), si.cpu, md, si.t, small, self.calm);
+        sky::thermo(cv, thermo_x.round(), thermo_y.round(), si.cpu, si.heat, md, si.t, small, self.calm);
         #[cfg(test)]
         prof.mark("thermo");
         self.dock_x = thermo_x;
@@ -891,6 +982,63 @@ impl Garden {
         }
         #[cfg(test)]
         prof.mark("fade");
+    }
+
+    /// HD (beta): the standard layout the Sky Garden draws at 2× (`w`×`h` standard kitty px):
+    /// the ground line, the tree's skeleton, and the Seedwyrm's flight this frame (progress,
+    /// length, look, visibility, the beds it seeds).
+    /// `wyrm_dur(tree)`: how long the HD flight takes from this tree's crown (s).
+    pub fn hd_frame(&mut self, w: i32, h: i32, si: &SceneIn, wyrm_dur: &dyn Fn(&super::tree::Skeleton) -> f32) -> HdFrame {
+        let portrait = land::is_portrait(w, h, 2, 4);
+        if (self.land.w, self.land.h, self.land.portrait, self.land.k as i32) != (w, h, portrait, 1) {
+            self.land = land::layout(w, h, portrait, 1);
+        }
+        // the island keeps about a quarter of the height for its underside and dangling roots
+        let gy = h - ((h as f32 * 0.24).round() as i32).max(8);
+        (self.w, self.gy, self.season) = (w, gy, si.season);
+        self.tree.clear = Some(si.right_x - 2);
+        self.tree.density = 1;
+        self.tree.prepare(gy, h, w - 4, si.disk_low > 0.5);
+        let skel = self.tree.skeleton().unwrap_or_default();
+        self.choreo.wyrm_dur = Some(wyrm_dur(&skel) as f64);
+        for d in self.choreo.step(si.t) {
+            self.burst_req = self.burst_req.max(si.t + d);
+        }
+        let (_, duck) = self.choreo.active(si.t);
+        self.trails.advance(si.t, 1.0 - 0.65 * duck);
+        let flight = self.choreo.flight(si.t).map(|(u, dur, look, vis, args)| (u, dur, look, vis, args.to_vec()));
+        HdFrame { gy, skel, flight }
+    }
+
+    /// HD (beta): the Disk view's tree panel at `w`×`h` (standard px): the close-up tree fitted
+    /// to the panel above the island's underside (a quarter of the height, for its roots).
+    pub fn hd_panel_frame(&mut self, w: i32, h: i32, low: bool) -> HdFrame {
+        let ground = h - ((h as f32 * 0.24).round() as i32).max(8);
+        // (the fit keeps its own soil under the ground line: give it that much more)
+        let soil = 8;
+        // (HD's leaf strokes spill a few px past the standard crown's lobes: a little more margin)
+        let (gy, _) = self.closeup.fit(w - 6, ground + soil, low);
+        let skel = self.closeup.skeleton().unwrap_or_default();
+        HdFrame { gy, skel, flight: None }
+    }
+
+    /// HD (beta): the signals the Sky Garden borrows from the standard look, drawn at standard
+    /// density into `cv` (the scene scales them up): the Lantern (what needs you), and the bees
+    /// of sessions that wait for you or fly their work.
+    pub fn hd_overlay(&mut self, cv: &mut Canvas, si: &SceneIn) {
+        let ld = jsround(si.heat).clamp(0, 3);
+        let night = phase_of(si.hour) == "night";
+        let ctx = Ctx { t: si.t, heat: si.heat, ld, hh: cl(si.heat - 2.0), hw: cl(si.heat - 1.0), mem: si.mem, night, change_t: si.change_t };
+        self.hd_overlay = true;
+        self.draw_bees(cv, si, &ctx);
+        self.hd_overlay = false;
+        super::lantern::draw(cv, &mut self.lantern_fx, &self.lanterns, self.gy, si.t, self.calm, night || ctx.hh > 0.5);
+    }
+
+    /// Tests: the ground line (scene px) of the last frame.
+    #[cfg(test)]
+    pub fn ground_y(&self) -> i32 {
+        self.gy
     }
 
     // v2 closeup: one sprout drawn on its own (into a small canvas the close-up scales up),
@@ -1696,7 +1844,7 @@ impl Garden {
         let mut life = std::mem::take(&mut self.bees);
         life.begin(t);
         let snapped = life.snapped();
-        for b in si.beds {
+        for (bi, b) in si.beds.iter().enumerate() {
             let rest_spots = [b.x0 as f32 + 1.0, b.x1 as f32 - 4.0, b.x0 as f32 + 5.0, b.x1 as f32 - 8.0];
             // sessions that commute to the tree's rim (drawn by the tree) leave the bed's own bees
             let com = self.tree_data.sessions.iter().take(3).filter(|s| s.2.map(|x| x >= b.x0 && x <= b.x1).unwrap_or(false)).count() as u32;
@@ -1750,6 +1898,9 @@ impl Garden {
             }
             // slots 0.. fly, the rest rest; a resting bee keeps its spot whatever flies (slot
             // n-1 sits on spot 0)
+            if self.hd_overlay {
+                continue; // HD (beta): the Sky Garden draws the ordinary bees its own way
+            }
             let (fl, rs) = (flying.min(3), resting.min(4));
             let n = fl + rs;
             for j in 0..n {
@@ -1762,6 +1913,25 @@ impl Garden {
                 let (x, y) = a.glide.at(path, t, frame, if j < fl { 12.0 } else { 0.0 });
                 let settled = a.glide.settled();
                 let pr = a.presence();
+                if j >= fl && settled {
+                    // resting on its post, alive (see `bee_life`): it faces into its bed; the
+                    // bees on show take turns at a little action; it cheers when a run beside it
+                    // finishes
+                    let spot = (n - 1 - j).min(3) as usize;
+                    let d = if spot.is_multiple_of(2) { 1.0 } else { -1.0 };
+                    let (act, act_kind) = super::bee_life::turn(t, (bi * 4 + spot) % 12, 12);
+                    let joy = b
+                        .sprouts
+                        .iter()
+                        .filter_map(|sp| self.anims.get(&sp.key).and_then(|a| a.finish))
+                        .map(|f| t - f.0)
+                        .filter(|j| *j >= 0.0)
+                        .fold(None, |m: Option<f64>, j| Some(m.map_or(j, |m| m.min(j))));
+                    let phase = super::bee_life::phase(&format!("{}:{}", b.name, spot));
+                    let lc = super::bee_life::Ctx { t, phase, night: c.night, calm: self.calm, joy, act, act_kind };
+                    self.bee_rest(cv, x, y, d, &lc, pr);
+                    continue;
+                }
                 self.bee_a(cv, x, y, j < fl || !settled, t, pr);
                 if j < fl && settled && c.ld == 3 {
                     let kf = j as f64;
@@ -1775,6 +1945,10 @@ impl Garden {
                     }
                 }
             }
+        }
+        if self.hd_overlay {
+            self.bees = life;
+            return;
         }
         life.end();
         // bees whose session ended (or whose bed is gone) fly up and away
@@ -1798,6 +1972,52 @@ impl Garden {
                 cv.pa(x, y - 1.0, WHT, 0.85 * a);
                 cv.pa(x + 2.0, y - 1.0, WHT, 0.85 * a);
             }
+        }
+    }
+
+    /// A bee resting on its post (its 3-px spot at `x`), alive: a little rounder than a flying
+    /// one (5×3: a folded pale wing on its back, a striped body, an eye at its front that blinks,
+    /// squints and sleeps), lifted by a breath or a hop; a tiny heart when it cheers, a z when it
+    /// sleeps. Facing `d` (1 right, -1 left), at presence `a`.
+    fn bee_rest(&self, cv: &mut Canvas, x: f32, y: f32, d: f32, lc: &super::bee_life::Ctx, a: f32) {
+        let (b, heart, zee) = super::bee_life::look(lc);
+        let y = (y - b.lift.min(2.0)).round();
+        let fx = |k: f32| (x + 1.0 + (k - 2.0) * d).round(); // k: 0 tail .. 4 head
+        let dk = mix(YEL, SHADE, 0.35);
+        for (k, dy, c) in
+            [(0.0, 0.0, YEL), (1.0, 0.0, SHADE), (2.0, 0.0, YEL), (3.0, 0.0, YEL), (4.0, 0.0, YEL), (1.0, 1.0, dk), (2.0, 1.0, SHADE), (3.0, 1.0, dk)]
+        {
+            cv.pa(fx(k), y + dy, c, a);
+        }
+        let eye = match b.eyes {
+            1 | 3 => mix(YEL, SHADE, 0.45),
+            2 => mix(YEL, SHADE, 0.7),
+            _ => SHADE,
+        };
+        cv.pa(fx(3.0), y, eye, a);
+        if b.eyes == 2 || b.mouth == 1 {
+            cv.pa(fx(4.0), y + 1.0, BLUSH, a);
+        }
+        // the wing: folded on its back (pale), up for a flick or a stretch
+        let (wk, wy, wa) = match b.wings {
+            1 => (1.0, -2.0, 0.9),
+            2 => (0.5, -1.0, 0.9),
+            _ => (1.5, -1.0, 0.6),
+        };
+        for k in [wk, wk + 1.0] {
+            cv.pa(fx(k), y + wy, WHT, wa * a);
+        }
+        if b.clean > 0 {
+            cv.pa(fx(5.0), y - (b.clean as f32 - 1.0), SHADE, a);
+        }
+        if let Some(h) = heart {
+            let hy = (y - 4.0 - h.rise * 0.35).round();
+            for (ox, oy) in [(-1.0, 0.0), (1.0, 0.0), (0.0, 1.0)] {
+                cv.pa(fx(2.0) + ox, hy + oy, BLUSH, h.alpha * a);
+            }
+        }
+        if let Some(z) = zee {
+            cv.pa((fx(2.0) + z.dx * 0.4 * d).round(), (y - 3.0 - z.dy * 0.35).round(), WHT, z.alpha * a);
         }
     }
 
@@ -1986,7 +2206,7 @@ impl Garden {
         let yo = -jsround(hop);
 
         // ground: contact shadow, fallen petals
-        if rise >= 1.0 && hop == 0.0 {
+        if rise >= 1.0 && hop == 0.0 && !(self.bare && lift != 0) {
             for k in -1..12 {
                 cv.pa(bx + k as f32 + so, gyf, BLACK, if !(0..=10).contains(&k) { 0.1 } else { 0.22 });
             }
@@ -1994,13 +2214,14 @@ impl Garden {
                 cv.pa(bx + k as f32 + so, gyf + 1.0, BLACK, 0.09);
             }
         }
-        if done && bloom >= 3 {
+        if done && bloom >= 3 && !self.bare {
             cv.pa(bx + 1.0, gyf, PET2, 0.9);
             cv.pa(bx + 10.0, gyf + 1.0, PET, 0.85);
         }
 
         cv.oy = sink + yo;
-        cv.clip_y = gy;
+        // (the soil dive sinks its actors with a negative lift: cut at the real ground line)
+        cv.clip_y = if self.bare && lift < 0 { self.gy } else { gy };
         // outline + body
         for y in -1..10 {
             for x in -1..12 {
@@ -2540,6 +2761,7 @@ impl Garden {
     pub fn draw_tower_scene(&mut self, cv: &mut Canvas, t: f64, hour: f64, disk: f32, disk_low: f32, heat: f32, mem: f32) {
         let (w, h) = (cv.w, cv.h);
         // the whole tree, fitted to the panel (its own geometry at that size, crown to roots)
+        self.closeup.art = cv.pxc;
         let (gy, ax) = self.closeup.fit(w, h, disk_low > 0.5);
         let (t0, t1, ph) = sky_colors(hour);
         let night = ph == "night";
@@ -2738,10 +2960,31 @@ impl Garden {
                 cv.pa(x, y, mix(YEL, ORG, u), (1.0 - u) * 0.85 * hh);
             }
         }
-        let md = Mood { night, dusk: matches!(ph, "dusk" | "dawn"), hot: hh > 0.5 };
+        let md = Mood { night, dusk: matches!(ph, "dusk" | "dawn"), hot: hh > 0.5, sweaty: hw > 0.5 };
         let snow = self.season == Season::Winter && hh < 0.5;
-        let ti = TreeIn { gy, ax, d: &self.tree_data, md, free: disk, low: disk_low > 0.5, t, acts: Acts::default(), duck: 0.0, snow, wave: !self.calm };
+        // Elder Moss rides the swing when the ropes are long enough for him to sit under the bough
+        let sg = self.closeup.swing().filter(|sg| sg.pivot().2 >= super::elder::Elder::reach(1).0 as f32 - 8.0);
+        let theta = sg.map(|sg| super::elder::swing_theta(t, self.calm, &sg)).unwrap_or(0.0);
+        let rides = sg.is_some();
+        let ti = TreeIn {
+            gy,
+            ax,
+            d: &self.tree_data,
+            md,
+            free: disk,
+            low: disk_low > 0.5,
+            t,
+            acts: Acts::default(),
+            duck: 0.0,
+            snow,
+            wave: !self.calm,
+            swing: rides.then_some(theta),
+        };
         self.closeup.draw(cv, &ti);
+        if let Some(sg) = sg {
+            let (sx, sy) = sg.seat(theta);
+            self.elder.draw(cv, sx, sy, 1, md, t, &sg, self.calm);
+        }
     }
 }
 
@@ -2819,6 +3062,9 @@ fn sky_colors(h: f64) -> (Rgb, Rgb, &'static str) {
     (a0, a1, ph)
 }
 
+#[path = "dive.rs"]
+mod dive;
+
 #[cfg(test)]
 #[path = "motion_tests.rs"]
 pub(in crate::ui) mod motion_tests;
@@ -2871,6 +3117,36 @@ mod dock_tests {
         assert_eq!(d.to, sp[0], "home again once the sun has passed");
         assert!(moves <= 3, "it should leave, maybe step once more, and come home: {moves} moves");
         assert!(over_sun <= 48, "the pass in front of the sun takes at most 3 s: {over_sun} frames");
+    }
+
+    /// The glide keeps one pace at any frame rate: half a second into a 20-px move it has gone
+    /// as far at 8, 30 and 60 fps as at 16, and it arrives at the same moment.
+    #[test]
+    fn the_dock_glides_at_the_same_pace_at_any_frame_rate() {
+        let sp = spots(160.0);
+        let run = |fps: f64| -> Vec<(f64, f32)> {
+            let mut d = Dock::default();
+            let clear = DockAvoid { small: false, sun: (150.0, 70.0, 4.0), pills: (120.0, 0.0, 160.0, 8.0), lane: None };
+            // home is taken by the sun: it glides away along the top
+            let taken = DockAvoid { sun: (6.0, 8.0, 11.0), ..clear };
+            d.step((160, 80, false), &sp, &clear, 0.0, false);
+            let mut out = vec![];
+            for f in 1..=(4.0 * fps) as usize {
+                let t = f as f64 / fps;
+                let p = d.step((160, 80, false), &sp, &taken, t, false);
+                if f % (fps as usize / 2) == 0 {
+                    out.push((t, p.0));
+                }
+            }
+            out
+        };
+        let base = run(16.0);
+        assert!(base.last().unwrap().1 - base[0].1 > 15.0, "it moved: {base:?}");
+        for fps in [8.0, 30.0, 60.0] {
+            for ((t, a), (_, b)) in base.iter().zip(run(fps)) {
+                assert!((a - b).abs() <= 1.0, "{fps} fps at {t} s: x = {b:.1}, at 16 fps {a:.1}");
+            }
+        }
     }
 
     #[test]

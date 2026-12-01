@@ -41,9 +41,12 @@ pub fn dock_at(crown_x0: f32, oy: f32, small: bool, short: bool) -> (f32, f32) {
 }
 
 /// The floating thermometer: a chunky glass with a dark outline (it reads on any sky), the
-/// liquid eased toward the CPU reading, and one animation per strain level.
+/// liquid eased toward the CPU reading, and one animation per strain level. With the eased
+/// strain level `heat` the glass gives: sweaty, a hairline crack near the top; on fire (from
+/// 2.5, in step with the garden) the cap blows off, the crack runs down and glows, the column
+/// spurts out of the top and seeps from the crack, and the top catches fire.
 #[allow(clippy::too_many_arguments)]
-pub fn thermo(cv: &mut Canvas, x: f32, y0: f32, cpu: f32, md: Mood, t: f64, small: bool, calm: bool) {
+pub fn thermo(cv: &mut Canvas, x: f32, y0: f32, cpu: f32, heat: f32, md: Mood, t: f64, small: bool, calm: bool) {
     let (hot, night) = (md.hot, md.night);
     let bob = if calm { 0.0 } else { ((t * 0.9).sin() * 0.7).round() as f32 };
     let y0 = y0 + bob;
@@ -75,11 +78,14 @@ pub fn thermo(cv: &mut Canvas, x: f32, y0: f32, cpu: f32, md: Mood, t: f64, smal
             }
         }
     }
+    let (sweat_k, fire_k) = (smooth(1.5, 2.0, heat), smooth(2.5, 2.9, heat));
     for &(px, py) in &pts {
         for (ox, oy) in [(1, 0), (-1, 0), (0, 1), (0, -1)] {
             let q = (px + ox, py + oy);
             if !pts.contains(&q) {
-                cv.pa(q.0 as f32, q.1 as f32, outline, if hot { 0.75 } else { 0.45 });
+                // (the cap over the tube blows off on fire)
+                let cap = q.1 < y0i && (q.0 - xi).abs() < hw;
+                cv.pa(q.0 as f32, q.1 as f32, outline, if hot { 0.75 } else { 0.45 } * if cap { 1.0 - fire_k } else { 1.0 });
             }
         }
     }
@@ -123,13 +129,36 @@ pub fn thermo(cv: &mut Canvas, x: f32, y0: f32, cpu: f32, md: Mood, t: f64, smal
             cv.p(x + hw as f32 + 1.0, y0 + (th + 1) as f32 - (f * th as f32).round(), mix(outline, gr, 0.4));
         }
     }
+    // the crack: a hairline near the top when sweaty; on fire it runs down, glowing on the column
+    let top_y = y0 + (th + 1) as f32 - n.round();
+    for (i, (dx, dy)) in [(1.0f32, 1.0f32), (0.0, 2.0), (-1.0, 3.0), (0.0, 4.0), (1.0, 5.0)].into_iter().enumerate() {
+        let a = if i < 2 { sweat_k } else { fire_k };
+        if a > 0.0 && (!small || i < 2) {
+            let c = if fire_k > 0.5 && y0 + dy >= top_y { hex(0xffd070) } else { hex(0xf4f8ff) };
+            cv.pa(x + dx.min(hw as f32 - 1.0), y0 + dy, c, a);
+        }
+    }
+    if fire_k > 0.0 {
+        // and the top catches fire: a small flame (it grows in), held 0.25 s a pose
+        let pose = crate::ui::hd::fire::pose_of(t, 1.7, calm);
+        let m = crate::ui::hd::fire::fire_tones(pose, (if small { 4.0 } else { 5.5 }) * fire_k, 1.5, Some([(-1.2, 1.0), (1.2, 1.0)]), 1.8, 0.9, false);
+        for &(fx, fy) in m.keys() {
+            for (ox, oy) in [(1, 0), (-1, 0), (0, -1)] {
+                if !m.contains_key(&(fx + ox, fy + oy)) {
+                    cv.pa(x + (fx + ox) as f32, y0 - 1.0 + (fy + oy) as f32, hex(0x2c0806), 0.38);
+                }
+            }
+        }
+        for (&(fx, fy), &tn) in &m {
+            cv.p(x + fx as f32, y0 - 1.0 + fy as f32, crate::ui::hd::fire::FL[(tn as usize + 1).min(4)]);
+        }
+    }
     if calm {
         return;
     }
-    let top_y = y0 + (th + 1) as f32 - n.round();
     // motion: each level's effect fades in across its threshold (the liquid is eased, so the
     // level never switches an effect on in one frame)
-    let (k1, k2, k3) = (smooth(0.27, 0.33, cpu), smooth(0.72, 0.78, cpu), smooth(0.895, 0.945, cpu));
+    let (k1, k2) = (smooth(0.27, 0.33, cpu), smooth(0.72, 0.78, cpu));
     // busy: a bubble rises through the liquid
     if k1 > 0.0 {
         let ph = frac(t / if s <= 1 { 1.4 } else { 0.8 });
@@ -148,15 +177,16 @@ pub fn thermo(cv: &mut Canvas, x: f32, y0: f32, cpu: f32, md: Mood, t: f64, smal
             }
         }
     }
-    // on fire: it boils over the top and steams
-    if k3 > 0.0 {
-        for k in 0..3 {
-            let ph = frac(t * 0.7 + k as f64 / 3.0);
-            cv.pa(x + (ph * 5.0 + k as f32).sin() * 1.5, y0 - 1.0 - ph * 7.0, mix(WHT, DIM, ph), 0.7 * (1.0 - ph) * k3);
+    // on fire: the column spurts out of the open top in arcs both ways, and seeps from the crack
+    if fire_k > 0.0 {
+        for i in 0..4 {
+            let u = frac(t + i as f64 / 4.0);
+            let sd = if i % 2 == 0 { -1.0 } else { 1.0 };
+            let (dx, dy) = (sd * (0.5 + u * 4.0), -3.0 * (u * PI).sin() + u * u * 6.0);
+            cv.pa(x + dx, y0 - 2.0 + dy, lc, fire_k * smooth(0.0, 0.1, u) * (1.0 - smooth(0.7, 1.0, u)));
         }
-        if (t * 6.0) as i64 % 3 == 0 {
-            cv.pa(x + if (t * 3.0) as i64 % 2 == 1 { 1.0 } else { -1.0 }, top_y - 1.0, WHITE, 0.8 * k3);
-        }
+        let u = frac(t / 1.6);
+        cv.pa(x + hw as f32 + 1.0, y0 + 4.0 + u * 5.0, lc, fire_k * smooth(0.0, 0.15, u) * (1.0 - u));
     }
 }
 
@@ -228,8 +258,9 @@ pub const N_LOOKS: u8 = LOOKS.len() as u8;
 
 /// The eased start of a flight (s): it slips out of the crown and picks up speed.
 const EASE: f32 = 0.9;
-/// px a frame at full speed (under 1, so it never steps more than a pixel a frame)
-const PACE: f32 = 0.85;
+/// full speed, px/s: 0.85 px a frame at the default 16 fps (smaller steps at a higher frame
+/// rate; the same speed at any)
+const PACE: f32 = 0.85 * 16.0;
 /// px past the head that must clear the left edge before the flight ends (the longest tail)
 const TAIL: f32 = 52.0;
 
@@ -244,14 +275,13 @@ pub struct Flight {
 }
 
 impl Flight {
-    /// The flight over this layout at `fps` frames a second.
-    pub fn plan(crown: (f32, f32), short: bool, fps: f32) -> Flight {
+    /// The flight over this layout (the same speed at any frame rate).
+    pub fn plan(crown: (f32, f32), short: bool) -> Flight {
         let (cx0, cx1) = crown;
         // it starts hidden: well inside the crown (a short garden's crown is only a head)
         let x0 = if short { cx0 + 12.0 } else { cx0 + 0.4 * (cx1 - cx0).max(20.0) };
         let len = x0 + TAIL;
-        let v = (PACE * fps.max(1.0)).min(24.0);
-        Flight { x0, len, dur: len / v + EASE }
+        Flight { x0, len, dur: len / PACE + EASE }
     }
     fn d(t: f32) -> f32 {
         t - EASE * (1.0 - (-t / EASE).exp())
@@ -323,8 +353,6 @@ pub struct WyrmIn<'a> {
     pub small: bool,
     /// 1, or falling to 0 when a storm cut its flight short (it fades into the sky)
     pub vis: f32,
-    /// the app's frame rate (the seed falls under a pixel a frame at it)
-    pub fps: f32,
 }
 
 #[cfg(test)]
@@ -877,7 +905,8 @@ const FALL_EASE: f32 = 0.35;
 impl Fall {
     fn new(w: &WyrmIn, sy0: f32, look: u8) -> Fall {
         let chute = LOOKS[look as usize].name == "puff";
-        let v = w.fps.max(4.0) * if chute { 0.45 } else { 0.85 };
+        // px/s: under a pixel a frame at the default 16 fps, the same speed at any frame rate
+        let v = 16.0 * if chute { 0.45 } else { 0.85 };
         let ground = (w.gy - 3) as f32;
         let dist = (ground - sy0).max(0.0);
         Fall { sy0, ground, time: dist / v + FALL_EASE, chute }
@@ -962,13 +991,13 @@ fn drop_seed(cv: &mut Canvas, w: &WyrmIn, bx: f32, sy0: f32, dt: f32, look: u8) 
 mod tests {
     use super::*;
 
-    /// The glide never steps more than a pixel a frame at the app's frame rate, at any width,
-    /// and it starts inside the crown and ends with the longest tail past the left edge.
+    /// The glide never steps more than a pixel a frame from the default 16 fps up, at any
+    /// width, and it starts inside the crown and ends with the longest tail past the left edge.
     #[test]
     fn the_flight_moves_under_a_pixel_a_frame() {
-        for fps in [4.0f32, 8.0, 12.0, 16.0, 30.0] {
+        for fps in [16.0f32, 30.0, 60.0] {
             for (cx0, cx1, short) in [(60.0, 110.0, true), (130.0, 236.0, false), (420.0, 496.0, false)] {
-                let f = Flight::plan((cx0, cx1), short, fps);
+                let f = Flight::plan((cx0, cx1), short);
                 let n = (f.dur * fps).ceil() as i32;
                 let mut last = f.x(0.0);
                 for k in 1..=n {
@@ -989,7 +1018,7 @@ mod tests {
                 assert!(b.px.iter().any(|p| (p.0, p.1) == (0, 0) && p.2 == b'y'), "{}: the seed is the anchor", l.name);
             }
             assert!(bodies()[i][0].px.iter().any(|p| p.2 == b'z'), "{}: a two-tone seed at full size", l.name);
-            let f = Flight::plan((130.0, 236.0), false, 16.0);
+            let f = Flight::plan((130.0, 236.0), false);
             let (jx, _) = jaw(i as u8, false);
             let u = f.u_at(28.0 + jx);
             assert!((f.x(u) - jx - 28.0).abs() < 0.01);

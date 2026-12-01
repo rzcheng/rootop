@@ -504,6 +504,13 @@ fn add_gone(app: &App, t: f64, beds: &mut Vec<Bed>, holes: &mut Vec<(usize, i32)
     beds.extend(extra);
 }
 
+/// Crossfade the whole garden from the frame on screen to the next ones (0.4 s): for a scene
+/// change outside Rewind that would otherwise switch at once (see `views::garden_strip`).
+pub(super) fn hold_frame(app: &mut App) {
+    snapshot(app);
+    app.rw.full = true;
+}
+
 /// Keep the frame on screen to crossfade from.
 fn snapshot(app: &mut App) {
     let rw = &mut app.rw;

@@ -40,7 +40,7 @@ fn orphans(a: &Canvas, b: &Canvas) -> Vec<(i32, i32)> {
 
 /// Clusters (8-connected) of at least 2 px among pixels that appeared or vanished.
 pub fn pops(a: &Canvas, b: &Canvas) -> Vec<(usize, (i32, i32))> {
-    clusters([orphans(a, b), orphans(b, a)], b.h)
+    clusters([orphans(a, b), orphans(b, a)], b)
 }
 
 /// The pops of one actor: pixels it drew (they differ from `ta` / `tb`, the same frames without
@@ -52,10 +52,10 @@ fn actor_pops(a: &Canvas, b: &Canvas, ta: &Canvas, tb: &Canvas) -> Vec<(usize, (
     appear.retain(|&(x, y)| d(b.get(x, y), tb.get(x, y)) > T_HARD && still(x, y));
     let mut vanish = orphans(b, a);
     vanish.retain(|&(x, y)| d(a.get(x, y), ta.get(x, y)) > T_HARD && still(x, y));
-    clusters([appear, vanish], b.h)
+    clusters([appear, vanish], b)
 }
 
-fn clusters(sets: [Vec<(i32, i32)>; 2], h: i32) -> Vec<(usize, (i32, i32))> {
+fn clusters(sets: [Vec<(i32, i32)>; 2], cv: &Canvas) -> Vec<(usize, (i32, i32))> {
     let mut res = vec![];
     for mut s in sets {
         while let Some(p) = s.pop() {
@@ -74,7 +74,9 @@ fn clusters(sets: [Vec<(i32, i32)>; 2], h: i32) -> Vec<(usize, (i32, i32))> {
             }
             // (through the soil line is the way sprouts leave and arrive: sinking into it, or
             // rising out of it, is the exit and the entrance, not a pop)
-            let gy = crate::ui::land::layout(1000, h, false, 1).gy;
+            // (the ground line of this canvas: portrait gardens have deeper soil)
+            let portrait = crate::ui::land::is_portrait(cv.w, cv.h, cv.pxc, cv.pyr);
+            let gy = crate::ui::land::layout(cv.w, cv.h, portrait, 1).gy;
             let soil = (gy - 2..=gy).contains(&p.1);
             if n >= 2 && !soil {
                 res.push((n, p));
@@ -485,4 +487,439 @@ fn a_cut_play_eases_to_its_end_and_reports_the_wyrm_fading() {
         assert!(lv - v < 0.2, "wyrm vis jumped {lv} → {v} at {t}");
         lv = v;
     }
+}
+
+/// The pace is the same at any frame rate and data rate: a minute of the garden (sprouts,
+/// working and resting bees, the Seedwyrm's flights and seeds) drawn at 8, 16, 30 and 60 fps,
+/// and at 16 fps with the extra frames of an 8-Hz data tick between. Every half second the
+/// Seedwyrm is where it is at 16 fps and its seed has fallen as far, and the whole garden looks
+/// the same but for a wing pose or a pixel of rounding: nothing moves faster with more frames.
+#[test]
+fn the_garden_keeps_the_same_pace_at_any_frame_rate() {
+    use crate::ui::sky::{AT, FALL};
+    let beds = [
+        bed("demo-lab", 4, 90, vec![sprout("a", 8), sprout("b", 23), sprout("c", 38), sprout("d", 53)], 2, 1),
+        bed("web-app", 94, 140, vec![sprout("e", 98), sprout("f", 113)], 1, 2),
+    ];
+    // per half second: the frame, and the Seedwyrm's place and its seed's fall while it flies
+    type Sample = (Vec<[f32; 3]>, Option<(f32, f32, f32)>);
+    let run = |times: Vec<f64>| -> Vec<Sample> {
+        let mut s = Scene::sized(240, 52, 13.0);
+        let mut out = vec![];
+        for t in times {
+            // a Seedwyrm sets off every 16 s from 11 s, to the first bed (every frame grid here
+            // lands on these times)
+            if t >= 11.0 && ((t - 11.0) / 16.0).fract().abs() < 1e-9 && t < 60.0 {
+                s.g.ev_tree(Kind::Wyrm, t, Some(28.0));
+            }
+            AT.with(|a| a.set((f32::NAN, f32::NAN)));
+            s.frame(&beds, t, 1.0);
+            let k = (t - 10.0) * 2.0;
+            if (k - k.round()).abs() < 1e-6 {
+                let (x, y) = AT.with(|a| a.get());
+                let w = (!x.is_nan()).then(|| (x, y, FALL.with(|f| f.get())));
+                out.push((s.cv.px.clone(), w));
+            }
+        }
+        out
+    };
+    let grid = |fps: f64| -> Vec<f64> { (0..(60.0 * fps) as usize).map(|i| 10.0 + i as f64 / fps).collect() };
+    let base = run(grid(16.0));
+    let flying = base.iter().filter(|s| s.1.is_some()).count();
+    assert!(flying >= 20, "the Seedwyrm flew ({flying} samples)");
+    let mut hz8 = grid(16.0);
+    hz8.extend((0..480).map(|i| 10.031 + i as f64 / 8.0));
+    hz8.sort_by(f64::total_cmp);
+    for (name, samples) in [("8 fps", run(grid(8.0))), ("30 fps", run(grid(30.0))), ("60 fps", run(grid(60.0))), ("16 fps + 8 Hz", run(hz8))] {
+        assert_eq!(samples.len(), base.len(), "{name}");
+        let mut worst = 0.0f32;
+        for (i, (a, b)) in base.iter().zip(samples.iter()).enumerate() {
+            let at = 10.0 + i as f64 / 2.0;
+            match (a.1, b.1) {
+                (Some(p), Some(q)) => {
+                    assert!((p.0 - q.0).abs() <= 1.0 && (p.1 - q.1).abs() <= 1.0, "{name} t={at}: the Seedwyrm at {q:?}, at 16 fps {p:?}");
+                    assert!((p.2 - q.2).abs() <= 0.05, "{name} t={at}: its seed has fallen {:.2}, at 16 fps {:.2}", q.2, p.2);
+                }
+                (None, None) => {}
+                _ => panic!("{name} t={at}: the Seedwyrm flies at one frame rate and not the other"),
+            }
+            let n = a.0.iter().zip(b.0.iter()).filter(|(p, q)| (0..3).any(|c| (p[c] - q[c]).abs() > 24.0)).count();
+            worst = worst.max(n as f32 / a.0.len() as f32);
+        }
+        eprintln!("{name:>14}: at worst {:.2}% of the garden differs from 16 fps at the same moment", worst * 100.0);
+        assert!(worst <= 0.02, "{name}: {:.2}% of the garden differs from 16 fps at the same moment", worst * 100.0);
+    }
+}
+
+// ------------------------------------------------------------------ the soil dive
+
+fn done(key: &str, x: i32) -> Sprout {
+    Sprout { st: St::Done, frac: 1.0, ..sprout(key, x) }
+}
+
+/// The dive's bed: two still running, three finished at the bed's right end, room past it.
+fn dive_bed(x0: i32) -> Vec<Bed> {
+    let s = |k: i32| x0 + 4 + 15 * k;
+    vec![bed("demo-lab", x0, x0 + 72, vec![sprout("r1", s(0)), sprout("r2", s(1)), done("a", s(2)), done("b", s(3)), done("c", s(4))], 0, 0)]
+}
+
+/// Hidden from sight: upright and buried, or head first and in.
+fn hidden(p: &dive::Pose) -> bool {
+    (p.rot == 0 && p.fade == 0.0 && p.y >= 24.5) || (p.rot == 2 && p.y >= 10.5)
+}
+
+/// The dive's motion, frame by frame: no pops, and no actor steps more than a pixel since the
+/// frame before (where it is in sight).
+struct DiveCheck {
+    last: Vec<(String, dive::Pose)>,
+    /// the last frame, with the act and without it
+    wa: Option<(Canvas, Canvas)>,
+    played: bool,
+    splashed: bool,
+    turned: bool,
+}
+
+impl DiveCheck {
+    fn new() -> Self {
+        DiveCheck { last: vec![], wa: None, played: false, splashed: false, turned: false }
+    }
+    /// `base`: the same garden without the act (only what the act drew counts, as for the
+    /// Seedwyrm); `check`: pops are checked on this frame.
+    fn step(&mut self, s: &Scene, base: &Scene, beds: &[Bed], what: &str, t: f64, check: bool) {
+        let copy = |c: &Canvas| {
+            let mut k = Canvas::new(c.w, c.h);
+            k.px.copy_from_slice(&c.px);
+            k
+        };
+        let p = match &self.wa {
+            Some((wa, ta)) if check && wa.w == s.cv.w && wa.h == s.cv.h && ta.w == base.cv.w => actor_pops(wa, &s.cv, ta, &base.cv),
+            _ => vec![],
+        };
+        self.wa = Some((copy(&s.cv), copy(&base.cv)));
+        let now = s.g.dive.poses(t);
+        // (a finished sprout's cheer swaps its arms, a held pose, and its flower's sparkle
+        // twinkles: neither is a pop. Where they are: by each sprout's sides and around its
+        // flower, for the actors where they stand)
+        let gy = s.g.ground_y();
+        let mut at: Vec<(i32, i32)> = beds.iter().flat_map(|b| b.sprouts.iter().map(|sp| (sp.x, gy - 10))).collect();
+        for (_, q) in now.iter().chain(self.last.iter()) {
+            if q.rot == 0 && q.fade == 0.0 {
+                at.push((q.x.round() as i32, gy + q.y.round() as i32 - 10));
+            }
+        }
+        let own = |x: i32, y: i32| {
+            at.iter().any(|&(bx, tt)| {
+                ((tt..=tt + 8).contains(&y) && ((bx - 3..=bx).contains(&x) || (bx + 10..=bx + 13).contains(&x)))
+                    || ((tt - 15..=tt - 4).contains(&y) && (bx..=bx + 10).contains(&x))
+            })
+        };
+        let p: Vec<_> = p.iter().filter(|&&(n, (x, y))| !(n <= 4 && own(x, y))).cloned().collect();
+        assert_smooth(what, t, &p);
+        for (k, q) in &now {
+            if let Some((_, l)) = self.last.iter().find(|(kk, _)| kk == k)
+                && !hidden(l)
+                && !hidden(q)
+            {
+                let (dx, dy) = ((q.x.round() - l.x.round()).abs(), (q.y.round() - l.y.round()).abs());
+                assert!(dx <= 1.0 && dy <= 1.0, "{what}: {k} stepped ({dx}, {dy}) px at t={t:.3}: {l:?} → {q:?}");
+            }
+            self.turned |= q.rot > 0;
+        }
+        self.played |= !now.is_empty();
+        self.splashed |= s.g.dive.splashed(t);
+        self.last = now;
+    }
+}
+
+/// A whole act, start to end, at 16 and 30 fps, in half blocks (1×2 px a cell) and graphics
+/// (2×4), and in a portrait garden: they hop out, stack, the top one flips into the soil and
+/// burrows home, the others hop home, and the garden ends exactly as it would have without it.
+#[test]
+fn the_soil_dive_plays_start_to_end_without_a_pop() {
+    for (w, h, cell, fps, n) in
+        [(170, 52, (1, 2), 16.0, 2), (170, 52, (1, 2), 30.0, 2), (240, 64, (2, 4), 16.0, 3), (240, 64, (2, 4), 30.0, 3), (120, 160, (2, 4), 16.0, 2)]
+    {
+        let what = format!("{w}x{h} {cell:?} {fps} fps");
+        let beds = if w < 150 { vec![bed("demo-lab", 4, 44, vec![sprout("r1", 8), done("b", 21), done("c", 34)], 0, 0)] } else { dive_bed(20) };
+        let mk = || {
+            let mut s = Scene::sized(w, h, 13.0);
+            (s.cv.pxc, s.cv.pyr) = cell;
+            s.tag = format!("-{w}x{h}-{fps}");
+            s
+        };
+        let (mut s, mut base) = (mk(), mk());
+        base.g.no_dive = true;
+        base.tag = format!("-base{}", base.tag);
+        let dt = 1.0 / fps;
+        let mut t = dive::next_window("demo-lab", 12.0) - 1.0;
+        let mut chk = DiveCheck::new();
+        let mut most = 0;
+        let end = t + 60.0;
+        // (what the act costs: the same frames with and without it)
+        let (mut with, mut without, mut frames) = (0.0, 0.0, 0);
+        while t < end {
+            let k = std::time::Instant::now();
+            s.frame(&beds, t, 1.0);
+            let a = k.elapsed().as_secs_f64();
+            let k = std::time::Instant::now();
+            base.frame(&beds, t, 1.0);
+            if s.g.dive.active() {
+                (with, without, frames) = (with + a, without + k.elapsed().as_secs_f64(), frames + 1);
+            }
+            chk.step(&s, &base, &beds, &what, t, true);
+            most = most.max(s.g.dive.poses(t).len());
+            if chk.played && !s.g.dive.active() {
+                break;
+            }
+            t += dt;
+        }
+        assert!(chk.played && chk.splashed && chk.turned, "{what}: the act played ({} {} {})", chk.played, chk.splashed, chk.turned);
+        assert_eq!(most, n, "{what}: {n} in the stack");
+        eprintln!(
+            "{what}: {frames} frames of the act, {:+.1} µs a frame (frame and pop scan {:.0} µs)",
+            (with - without) / frames as f64 * 1e6,
+            without / frames as f64 * 1e6
+        );
+        assert!(!s.g.dive.active(), "{what}: the act ended by {t:.1}");
+        // everyone is home: the garden is the one that never played (bar rounding)
+        for _ in 0..4 {
+            t += dt;
+            s.frame(&beds, t, 1.0);
+            base.frame(&beds, t, 1.0);
+        }
+        let diff = s.cv.px.iter().zip(base.cv.px.iter()).filter(|(a, b)| d(**a, **b) > 2.0).count();
+        assert!(diff == 0, "{what}: {diff} px differ from the garden without the act");
+    }
+}
+
+/// Cut mid-flip, mid-stack or mid-burrow (the diver's run stops being finished, a run leaves, the
+/// bed is laid out again, a resize, night, calm): everyone eases home without a pop, the diver
+/// in the air finishing its dive first.
+#[test]
+fn a_soil_dive_cut_short_ends_without_a_pop() {
+    #[derive(Debug, Clone, Copy, PartialEq)]
+    enum Cut {
+        Unfinished,
+        Gone,
+        Relayout,
+        Resize,
+        Night,
+        Calm,
+    }
+    #[derive(Debug, Clone, Copy, PartialEq)]
+    enum When {
+        Flip,
+        Stack,
+        Burrow,
+    }
+    for cut in [Cut::Unfinished, Cut::Gone, Cut::Relayout, Cut::Resize, Cut::Night, Cut::Calm] {
+        for when in [When::Flip, When::Stack, When::Burrow] {
+            let what = format!("{cut:?} at the {when:?}");
+            let mk = || {
+                let mut s = Scene::sized(240, 64, 13.0);
+                (s.cv.pxc, s.cv.pyr) = (2, 4);
+                s
+            };
+            let (mut s, mut base) = (mk(), mk());
+            s.tag = format!("-{cut:?}-{when:?}");
+            base.tag = format!("-base-{cut:?}-{when:?}");
+            base.g.no_dive = true;
+            let dt = 1.0 / 16.0;
+            let mut t = dive::next_window("demo-lab", 12.0) - 1.0;
+            let mut beds = dive_bed(20);
+            let mut chk = DiveCheck::new();
+            let mut cut_at = None;
+            let mut ticks = 0;
+            while t < 200.0 {
+                let poses = s.g.dive.poses(t);
+                let now = match when {
+                    When::Flip => poses.iter().any(|(_, p)| p.rot > 0 || p.fade > 0.0),
+                    When::Stack => poses.iter().any(|(_, p)| p.y < -15.0),
+                    When::Burrow => poses.iter().any(|(_, p)| p.rot == 0 && p.y > 14.5 && p.y < 16.5 && p.x < 100.0),
+                };
+                if cut_at.is_none() && now {
+                    cut_at = Some(t);
+                    match cut {
+                        Cut::Unfinished => beds[0].sprouts[4].st = St::Run,
+                        Cut::Gone => {
+                            beds[0].sprouts.remove(3);
+                        }
+                        Cut::Relayout => {
+                            // a new run at the front: everyone moves along one slot
+                            let mut v = vec![sprout("n", 24)];
+                            for (i, sp) in beds[0].sprouts.iter().enumerate() {
+                                v.push(Sprout { x: 24 + 15 * (i as i32 + 1), ..sp.clone() });
+                            }
+                            beds[0].sprouts = v;
+                            beds[0].x1 += 15;
+                        }
+                        Cut::Resize => {
+                            for s in [&mut s, &mut base] {
+                                s.cv = Canvas::new(280, 64);
+                                (s.cv.pxc, s.cv.pyr) = (2, 4);
+                            }
+                        }
+                        Cut::Night => (s.hour, base.hour) = (21.5, 21.5),
+                        Cut::Calm => (s.g.calm, base.g.calm) = (true, true),
+                    }
+                }
+                s.frame(&beds, t, 1.0);
+                base.frame(&beds, t, 1.0);
+                // (the frame the data changes: night falls on the sky at once in this harness, a
+                // run turned back from finished changes its look at once, here as anywhere)
+                let check = cut_at != Some(t);
+                if cut == Cut::Calm && cut_at.is_some() {
+                    // calm draws once a tick: nobody watched the change, so everyone is home
+                    ticks += 1;
+                    if ticks == 2 {
+                        assert!(!s.g.dive.active(), "{what}: calm's next frame has them home");
+                        chk.step(&s, &base, &beds, &what, t, false);
+                        break;
+                    }
+                    chk.step(&s, &base, &beds, &what, t, check);
+                    t += 1.0;
+                    continue;
+                }
+                chk.step(&s, &base, &beds, &what, t, check);
+                if cut_at.is_some() && !s.g.dive.active() {
+                    break;
+                }
+                t += dt;
+            }
+            let c = cut_at.unwrap_or_else(|| panic!("{what}: the act got there"));
+            assert!(!s.g.dive.active(), "{what}: the act ended (cut at {c:.1}, now {t:.1})");
+            assert!(t - c < 30.0, "{what}: home within 30 s of the cut ({:.1})", t - c);
+            // and the garden goes on without a pop
+            (s.g.calm, base.g.calm) = (false, false);
+            for _ in 0..16 {
+                t += dt;
+                s.frame(&beds, t, 1.0);
+                base.frame(&beds, t, 1.0);
+                chk.step(&s, &base, &beds, &format!("{what}, after"), t, true);
+            }
+        }
+    }
+}
+
+/// No act at night, in calm, in Rewind, on fire, without room past the bed (the window's edge,
+/// the next bed), with only one finished run, or in a garden too short for the stack.
+#[test]
+fn no_soil_dive_at_night_in_calm_or_without_room() {
+    let two = |x1: i32| vec![bed("demo-lab", 4, x1, vec![sprout("r1", 8), done("a", 23), done("b", 38)], 0, 0)];
+    let one = vec![bed("demo-lab", 4, 60, vec![sprout("r1", 8), sprout("r2", 23), done("a", 38)], 0, 0)];
+    // (what, size, hour, heat, beds, 1: calm / 2: Rewind)
+    type Case = (&'static str, i32, i32, f64, f32, Vec<Bed>, u8);
+    let cases: Vec<Case> = vec![
+        ("night", 170, 52, 23.0, 1.0, two(56), 0),
+        ("calm", 170, 52, 13.0, 1.0, two(56), 1),
+        ("rewind", 170, 52, 13.0, 1.0, two(56), 2),
+        ("on fire", 170, 52, 13.0, 3.0, two(56), 0),
+        ("no room", 170, 52, 13.0, 1.0, two(110), 0),
+        ("next bed in the way", 170, 52, 13.0, 1.0, [two(56), vec![bed("web-app", 80, 110, vec![sprout("e", 84)], 0, 0)]].concat(), 0),
+        ("one finished", 170, 52, 13.0, 1.0, one, 0),
+        ("short garden", 170, 34, 13.0, 1.0, two(56), 0),
+        ("thin ledge", 120, 26, 13.0, 1.0, two(40), 0),
+    ];
+    for (what, w, h, hour, heat, beds, flag) in cases {
+        let mut s = Scene::sized(w, h, hour);
+        s.g.calm = flag == 1;
+        s.g.rewound = flag == 2;
+        let mut t = dive::next_window("demo-lab", 12.0) - 1.0;
+        let end = t + 8.0;
+        while t < end {
+            s.frame(&beds, t, heat);
+            assert!(!s.g.dive.active(), "{what}: no act (t={t:.2})");
+            t += 1.0 / 16.0;
+        }
+    }
+    // (the same garden by day, with room, plays)
+    let mut s = Scene::sized(170, 52, 13.0);
+    let mut t = dive::next_window("demo-lab", 12.0) - 1.0;
+    let mut played = false;
+    while t < dive::next_window("demo-lab", 12.0) + 8.0 {
+        s.frame(&two(56), t, 1.0);
+        played |= s.g.dive.active();
+        t += 1.0 / 16.0;
+    }
+    assert!(played, "by day with room it plays");
+}
+
+/// Resting bees share their posts' depth in the standard garden too: the beds' rails and posts
+/// stand in front of the runs' feet and the bees are drawn after the runs, so none of a resting
+/// bee is ever covered: its whole footprint shows whether or not runs stand beside its post.
+#[test]
+fn resting_bees_on_the_posts_are_never_covered_by_a_run() {
+    let frame = |runs: bool, rest: u32| -> (Canvas, i32) {
+        let sp = |v: Vec<Sprout>| if runs { v } else { vec![] };
+        let beds = [
+            bed("demo-lab", 4, 50, sp(vec![sprout("a", 8), sprout("b", 23), sprout("c", 38)]), 0, 0),
+            bed("web-app", 54, 85, sp(vec![sprout("e", 58), sprout("f", 73)]), 0, rest),
+        ];
+        let mut s = Scene::sized(120, 40, 14.0);
+        for i in 0..64 {
+            s.frame(&beds, 10.0 + i as f64 / 16.0, 0.0);
+        }
+        let gy = s.g.ground_y();
+        (Canvas { px: s.cv.px.clone(), overlays: vec![], mask: vec![], ..Canvas::new(s.cv.w, s.cv.h) }, gy)
+    };
+    // the spots resting bees take on the second bed: its left post, its right post
+    for (x, rest) in [(55, 1), (81, 2)] {
+        let footprint = |runs: bool| -> usize {
+            let ((a, gy), (b, _)) = (frame(runs, rest), frame(runs, rest - 1));
+            let mut n = 0;
+            for yy in gy - 8..=gy {
+                for xx in x - 4..=x + 4 {
+                    let (p, q) = (a.get(xx, yy), b.get(xx, yy));
+                    if (0..3).any(|k| (p[k] - q[k]).abs() > 6.0) {
+                        n += 1;
+                    }
+                }
+            }
+            n
+        };
+        let (busy, clear) = (footprint(true), footprint(false));
+        assert!(clear >= 3 && busy >= clear, "the bee resting at x={x} shows {busy} px beside the runs, {clear} px alone");
+    }
+}
+
+/// Resting bees are alive in the standard garden too: by day a resting bee keeps changing,
+/// the same at the same moment at 16 and 30 fps; in calm it holds still; at night it sleeps.
+#[test]
+fn resting_bees_are_alive() {
+    let crops = |fps: f64, calm: bool, hour: f64| -> Vec<u64> {
+        let beds = [
+            bed("demo-lab", 4, 50, vec![sprout("a", 8), sprout("b", 23), sprout("c", 38)], 0, 0),
+            bed("web-app", 54, 85, vec![sprout("e", 58), sprout("f", 73)], 0, 1),
+        ];
+        let mut s = Scene::sized(120, 40, hour);
+        s.g.calm = calm;
+        s.tag = format!("-{fps}-{calm}");
+        let mut out = vec![];
+        for i in 0..(14.0 * fps) as usize {
+            let t = 10.0 + i as f64 / fps;
+            s.frame(&beds, t, 0.0);
+            let k = (t - 10.0) * 2.0;
+            if (k - k.round()).abs() < 1e-6 && t > 12.0 {
+                let gy = s.g.ground_y();
+                let mut h: u64 = 1469598103934665603;
+                // (the bee on the second bed's left post: its tail, body and wing, clear of the
+                // run beside it)
+                for yy in gy - 6..gy - 1 {
+                    for xx in 52..57 {
+                        for v in s.cv.get(xx, yy) {
+                            h = (h ^ v.clamp(0.0, 255.0) as u64).wrapping_mul(1099511628211);
+                        }
+                    }
+                }
+                out.push(h);
+            }
+        }
+        out
+    };
+    let (d16, d30) = (crops(16.0, false, 14.0), crops(30.0, false, 14.0));
+    let distinct: std::collections::HashSet<u64> = d16.iter().copied().collect();
+    assert!(distinct.len() >= 4, "a resting bee by day looks the same all the time ({} looks)", distinct.len());
+    assert_eq!(d16, d30, "a resting bee's look follows the clock, not the frame rate");
+    let calm: std::collections::HashSet<u64> = crops(16.0, true, 14.0).into_iter().collect();
+    assert_eq!(calm.len(), 1, "in calm a resting bee holds still");
 }

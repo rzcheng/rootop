@@ -17,6 +17,9 @@ pub struct Overlay {
     pub alpha: f32,
     pub pill: f32, // darken background by this much (0 = transparent)
     pub bold: bool,
+    /// image mode: the scene px columns the pill darkens (it glides to the text's width when
+    /// the text changes; None = exactly the text's cells)
+    pub span: Option<(f32, f32)>,
 }
 
 pub struct Canvas {
@@ -38,6 +41,39 @@ pub struct Canvas {
     /// scene density: scene px per today-px (1; an HD look would draw at 2). The scene's
     /// constants are written in today's px times this (see `kitty::Caps::density`).
     pub density: i32,
+    /// HD (beta): while set, the standard look's lanterns and its waiting and working bees
+    /// describe themselves here instead of painting (the Sky Garden draws them its own way).
+    pub actors: Option<Vec<Actor>>,
+}
+
+/// An actor of the standard look, described for the HD Sky Garden instead of painted (scene px of
+/// the standard look: HD draws at twice that).
+#[derive(Clone, Debug, PartialEq)]
+pub enum Actor {
+    /// A bee: `x` the left end of its 3-px body, `y` its row; `bob` the hover's 1-px lift, kept
+    /// apart (HD bobs 1 HD px); `face` -1 / 1, or 0 to face the way it goes; `fly` its wings beat
+    /// (else they are folded: it rests); `small` a sister bee; `basket` carried pollen; `lamp` a
+    /// lantern it holds up (core colour, alpha, glow); `glint` a sparkle beside it (colour,
+    /// alpha, side: -1 / 1, or 0 above); `glow` a soft glow round it (colour, alpha).
+    Bee {
+        id: u64,
+        x: f32,
+        y: f32,
+        bob: f32,
+        face: f32,
+        fly: bool,
+        small: bool,
+        a: f32,
+        basket: Option<Rgb>,
+        lamp: Option<(Rgb, f32, f32)>,
+        glint: Option<(Rgb, f32, f32)>,
+        glow: Option<(Rgb, f32)>,
+    },
+    /// The Lantern: its body's top-left (3 px wide), its 1-px bob apart; `alert` amber (else
+    /// mint); `g` its breath 0..1, `a` its fade; `ring` the `!` spotlight's ring (0 none).
+    Lantern { id: u64, x: f32, y: f32, bob: f32, alert: bool, g: f32, a: f32, night: bool, ring: f32 },
+    /// A speck of light (a running bee's trail, dropped pollen): colour, alpha.
+    Speck { x: f32, y: f32, c: Rgb, a: f32 },
 }
 
 impl Canvas {
@@ -55,6 +91,18 @@ impl Canvas {
             mask: vec![],
             mask_lvl: 0,
             density: 1,
+            actors: None,
+        }
+    }
+    /// HD (beta): describe `a` instead of painting it, while actors are being collected. True
+    /// when it was (the caller paints nothing).
+    pub fn record(&mut self, a: impl FnOnce() -> Actor) -> bool {
+        match self.actors.as_mut() {
+            Some(v) => {
+                v.push(a());
+                true
+            }
+            None => false,
         }
     }
     pub fn resize(&mut self, w: i32, h: i32) {
@@ -74,10 +122,19 @@ impl Canvas {
     }
     /// Image mode: darken the scene under pill overlays (the image is drawn under the text).
     pub fn bake_pills(&mut self) {
-        let pills: Vec<(i32, i32, usize, f32)> = self.overlays.iter().filter(|o| o.pill > 0.0).map(|o| (o.x, o.row, o.text.chars().count(), o.pill)).collect();
-        for (x, row, n, k) in pills {
+        let pills: Vec<(i32, i32, i32, f32)> = self
+            .overlays
+            .iter()
+            .filter(|o| o.pill > 0.0)
+            .map(|o| {
+                let text = ((o.x * self.pxc) as f32, ((o.x + o.text.chars().count() as i32) * self.pxc) as f32);
+                let (x0, x1) = o.span.unwrap_or(text);
+                (x0.round() as i32, x1.round() as i32, o.row, o.pill)
+            })
+            .collect();
+        for (x0, x1, row, k) in pills {
             for py in row * self.pyr..(row + 1) * self.pyr {
-                for px in x * self.pxc..(x + n as i32) * self.pxc {
+                for px in x0..x1 {
                     if px >= 0 && py >= 0 && px < self.w && py < self.h {
                         let i = (py * self.w + px) as usize;
                         self.px[i] = super::color::mix(self.px[i], [10.0, 14.0, 8.0], k);
@@ -193,10 +250,10 @@ impl Canvas {
         }
     }
     pub fn text(&mut self, x: i32, row: i32, s: &str, fg: Rgb, alpha: f32) {
-        self.overlays.push(Overlay { x, row, text: s.to_string(), fg, alpha, pill: 0.0, bold: false });
+        self.overlays.push(Overlay { x, row, text: s.to_string(), fg, alpha, pill: 0.0, bold: false, span: None });
     }
     pub fn pill(&mut self, x: i32, row: i32, s: &str, fg: Rgb, pill: f32, bold: bool) {
-        self.overlays.push(Overlay { x, row, text: s.to_string(), fg, alpha: 1.0, pill, bold });
+        self.overlays.push(Overlay { x, row, text: s.to_string(), fg, alpha: 1.0, pill, bold, span: None });
     }
 
     /// Blit rows [y0, y0+rows) of cells (2 px each) to the buffer area.

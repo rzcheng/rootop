@@ -281,6 +281,7 @@ impl Source for Claude {
             usage: Usage { input: u.input_tokens, output: u.output_tokens, cache_read: u.cache_read_input_tokens, cache_write_5m: w5, cache_write_1h: w1 },
             tools: m.content.0,
             window: 0,
+            chat: false,
         });
     }
 }

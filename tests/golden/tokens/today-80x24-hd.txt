@@ -1,0 +1,26 @@
+ TODAY    1.7M work · ≈$10 value                                today  7d  30d  │aff5aa09746b6ac7
+          █████████████▊██████▊████████████████████████████████████████████████  │309277404e575c27
+          22M total · cache 94% · saved ≈$78  │4563fbd947f8abbb
+          72% of yesterday 2.4M ≈$14 · 126% of your usual 1.4M ≈$8.22  │1dbf07bc5493b417
+          28th best of 131 days · ✿ 42 days in a row, the longest  │4fbdd700b38d540d
+  │eaa5faa15617cfe5
+ NOW      ◆a3f9c1  demo-lab      ███▇█▆█▇██    14k/min  █▎▏▏▏▏▏▏   16%  │09c895faf47d0bb9
+          ◆7be204  demo-lab      ▂▂▂▂▂▂▂▂▂▂   1.6k/min  ▌▏▏▏▏▏▏▏    7%  │ac9c896aca7ba65b
+  │eaa5faa15617cfe5
+ PROJECTS ██████████  demo-lab 80% $8.28  web-app 20% $2.04  │7c7a1561caac3e25
+ AGENTS   ██████████  claude 91% $9.39  codex 7% $0.72  gemini 2% $0.21  │2d0b3cf95b38f684
+ MODELS   ██████████  opus-5.5 62% $7.90  sonnet-5.5 29% $1.85  +2 more  │2533ff5bbe087ead
+  │eaa5faa15617cfe5
+ WHEN     ▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀    this week 11M ≈$69 · ─ usual 1.4M  │3501c71f957d28cf
+       8d ▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀  │3f8db8a4be801a57
+          ▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀  │400f67387110b93f
+    today ▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀  │90efe8be409b9680
+          0     6     12 ▲  18          T   W   T   F   S   S   M  │43bea2a701e5f5c8
+  │eaa5faa15617cfe5
+ SESSIONS session    span   work  cache   peak/min   ≈ value  runs  │91be1a9bf2ba3905
+          ◆a3f9c1   2h14m   519k   91%         14k     $5.44  │32ae6ff6d1de19dc
+          ◆c41d07   1h11m   119k   92%        6.4k     $0.64  │fefac495d53b9abe
+          ◆7be204     52m    87k   95%        6.1k     $0.51  │32ae6ff6d1de19dc
+          ◆9e2b55     38m    43k   93%        3.9k     $0.24  │2a49b83546b984df
+jar 28x32 at 2,1 7x4 cells: d672479fabb3ca47
+shelf 112x24 at 38,14 28x3 cells: 8a0a944a95f7d948

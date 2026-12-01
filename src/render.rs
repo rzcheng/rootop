@@ -273,7 +273,7 @@ pub fn mock_scene(
 /// Terminal-accurate vector frame (ImageMagick MVG): half blocks, partial blocks, braille and
 /// box lines are exact rectangles, other glyphs are text in a monospace font. Used to make the
 /// README images from the real views: `magick mvg:frame.mvg frame.png`.
-pub fn buffer_mvg(path: &str, buf: &Buffer, img: Option<(&Canvas, ratatui::layout::Rect)>, font: &str) -> std::io::Result<()> {
+pub fn buffer_mvg(path: &str, buf: &Buffer, imgs: &[(&Canvas, ratatui::layout::Rect)], font: &str) -> std::io::Result<()> {
     use std::fmt::Write;
     let (cw, ch) = (10i32, 20i32);
     let hex = |c: [u8; 3]| format!("#{:02x}{:02x}{:02x}", c[0], c[1], c[2]);
@@ -300,9 +300,11 @@ pub fn buffer_mvg(path: &str, buf: &Buffer, img: Option<(&Canvas, ratatui::layou
             x = x2;
         }
     }
-    // graphics-mode garden: the scene canvas as exact pixels (runs of equal color merged)
-    if let Some((cv, r)) = img {
-        let (sx, sy) = (cw / cv.pxc.max(1), ch / cv.pyr.max(1));
+    // graphics-mode pictures (the garden, the token page's jars): canvases as exact pixels (runs
+    // of equal color merged)
+    for &(cv, r) in imgs {
+        // scene px → device px (HD's 4×8 px a cell needn't divide the cell evenly)
+        let (pxc, pyr) = (cv.pxc.max(1), cv.pyr.max(1));
         let (ox, oy) = (r.x as i32 * cw, r.y as i32 * ch);
         let px = |x: i32, y: i32| {
             let c = cv.get(x, y);
@@ -316,7 +318,7 @@ pub fn buffer_mvg(path: &str, buf: &Buffer, img: Option<(&Canvas, ratatui::layou
                 while x2 < cv.w && px(x2, y) == c {
                     x2 += 1;
                 }
-                rect(&mut m, c, ox + x * sx, oy + y * sy, ox + x2 * sx, oy + (y + 1) * sy);
+                rect(&mut m, c, ox + x * cw / pxc, oy + y * ch / pyr, ox + x2 * cw / pxc, oy + (y + 1) * ch / pyr);
                 x = x2;
             }
         }

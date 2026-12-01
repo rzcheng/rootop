@@ -384,6 +384,8 @@ pub struct Values {
     dt: f32,
     t: f64,
     snap: bool,
+    /// some value drawn this frame has not reached its target yet
+    moving: bool,
 }
 
 impl Values {
@@ -395,9 +397,15 @@ impl Values {
         self.dt = dt.max(0.0);
         self.t = t;
         self.snap = snap;
+        self.moving = false;
         if self.m.len() > 96 {
             self.m.retain(|_, (_, seen)| t - *seen < 10.0);
         }
+    }
+
+    /// Did a value drawn in the last frame stop short of its target (so another frame is wanted)?
+    pub fn moving(&self) -> bool {
+        self.moving
     }
 
     /// The value to draw for `key` this frame, gliding toward `target`.
@@ -415,6 +423,8 @@ impl Values {
                     *v += (target - *v) * (1.0 - (-dt / Self::TAU).exp());
                     if (target - *v).abs() <= 1e-3 * target.abs().max(1.0) {
                         *v = target;
+                    } else {
+                        self.moving = true;
                     }
                 }
                 *seen = t;

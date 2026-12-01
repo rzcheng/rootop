@@ -160,12 +160,12 @@ fn fill_bg(buf: &mut Buffer, area: Rect, pal: &Palette) {
 
 // ------------------------------------------------------------------ entry
 pub fn draw(f: &mut Frame, app: &mut App) {
-    // the CPU graph's fast part: a sample every `FAST_DT` (on a fixed grid), the last `FAST_SECS`
-    let slot = (app.t / FAST_DT).floor() * FAST_DT;
-    if app.live_cpu.back().is_none_or(|b| slot > b.0 + 1e-9) {
-        app.live_cpu.push_back((slot, app.m.snap.machine));
+    // the CPU graph's fast part: every reading as it arrives (one dot column each)
+    let when = app.m.snap.when;
+    if app.m.ticks > 0 && app.live_cpu.back().is_none_or(|b| when > b.0 + 1e-9) {
+        app.live_cpu.push_back((when, app.m.snap.machine));
     }
-    while app.live_cpu.front().is_some_and(|f| app.t - f.0 > FAST_SECS + 1.0) {
+    while app.live_cpu.len() > FAST_KEEP {
         app.live_cpu.pop_front();
     }
     let area = f.area();
@@ -193,6 +193,7 @@ pub fn draw(f: &mut Frame, app: &mut App) {
         3 => timeline(buf, body, app, panel_fade),
         4 => disk(buf, body, app, panel_fade),
         super::TOKENS => super::tokens_view::draw_view(buf, body, app, panel_fade),
+        super::BOTH => both(buf, body, app, panel_fade),
         // a new view must get its own arm here (and in `footer`)
         v => debug_assert!(false, "no draw arm for view {v}"),
     }
@@ -303,7 +304,7 @@ fn footer(buf: &mut Buffer, area: Rect, app: &App) {
         2 => "n notify when batch finishes · a all",
         3 => "←→ scrub · ⏎ details at cursor · 12h kept in memory",
         4 => "sizes are blocks on disk · rootop never deletes",
-        super::TOKENS => super::tokens_view::hints(&app.tokv),
+        super::TOKENS | super::BOTH => super::tokens_view::hints(&app.tokv),
         _ => "",
     };
     // v2 rewind: its keys in the garden views (`\` first while rewound)
@@ -377,18 +378,45 @@ fn footer(buf: &mut Buffer, area: Rect, app: &App) {
 fn garden_strip(buf: &mut Buffer, area: Rect, app: &mut App, rows: u16) {
     // half blocks: 1×2 scene pixels per cell; kitty graphics: 2×4 (sent as a crisp image)
     let (pxc, pyr) = app.px_per_cell();
-    let w = area.width as i32 * pxc;
     let h = rows as i32 * pyr;
     app.garden_rows = rows as i32;
-    app.cv.pxc = pxc;
-    app.cv.pyr = pyr;
-    app.cv.density = app.caps.density();
-    app.cv.resize(w, h);
+    // motion: the beds were laid out (on the data tick, or on a resize) for the garden height
+    // of the frame before; a new height (the first frame, a resize, `g`, Machine ↔ Runs) can
+    // change which runs stand on a terrace. Lay them out again now, before they are drawn, so
+    // they move once instead of once now and again at the next tick
+    if app.layout_rows != app.garden_rows && !app.rw.on {
+        app.layout(app.term.0 as i32);
+    }
+    // HD (beta): the Sky Garden draws 4×8 px a cell; the layout stays in 2×4 px
+    let hd = app.hd();
+    let (cpx, cpy) = if hd { (pxc * 2, pyr * 2) } else { (pxc, pyr) };
+    app.cv.pxc = cpx;
+    app.cv.pyr = cpy;
+    app.cv.density = if hd { 2 } else { app.caps.density() };
+    let wh0 = (app.cv.w, app.cv.h);
+    app.cv.resize(area.width as i32 * cpx, rows as i32 * cpy);
     // a garden too short to draw (a terminal only a few rows tall): leave it out rather than
     // draw a sky with no room below it (the scene needs its 8-px soil plus some sky)
     if h < 24 {
         return;
     }
+    // motion: the hellscape's looks (the tree's lava and embers, the eclipse, the flames, the
+    // lanterns) switch together where the eased heat crosses 2.5; the frame before dissolves
+    // into the new one (Rewind's 0.4 s crossfade) instead of every one of them popping
+    // (and so do the tree's cracks, sap and dry patch when memory pressure steps down: stepping
+    // up plays its own act; the crown's low-disk palette; a sprout that stops burning)
+    let hot = app.heat > 2.5;
+    let pressure = app.m.snap.mem.pressure.min(2);
+    let eased_off = pressure < app.garden_pressure;
+    // (the crown's palette for a nearly full disk switches at the eased low-disk weight's middle)
+    let low = app.disk_low_s > 0.5;
+    // (on fire, a sprout whose run finishes or ends drops its flames and its scared face)
+    let burning = if hot { app.garden.burning_sig(&app.beds, app.t) } else { 0 };
+    let burn_change = hot && app.garden_hot && burning != app.garden_burning;
+    if (hot != app.garden_hot || eased_off || low != app.garden_low || burn_change) && !hd && !app.rw.on && wh0 == (app.cv.w, app.cv.h) && app.started_popin {
+        super::rewind::hold_frame(app);
+    }
+    (app.garden_hot, app.garden_pressure, app.garden_low, app.garden_burning) = (hot, pressure, low, burning);
     let mut weeds = [0f32; 3];
     for (k, o) in app.m.snap.others.iter().take(3).enumerate() {
         weeds[k] = o.cpu;
@@ -419,7 +447,9 @@ fn garden_strip(buf: &mut Buffer, area: Rect, app: &mut App, rows: u16) {
         season: app.season,
     };
     // v2 closeup: the close-up (or its crossfade) replaces the garden while it's open
-    if !app.closeup.frame(&mut app.cv, &mut app.garden, &si, &app.m.tracker, app.calm) {
+    if hd {
+        app.hd.draw(&mut app.cv, &si, &mut app.garden);
+    } else if !app.closeup.frame(&mut app.cv, &mut app.garden, &si, &app.m.tracker, app.calm) {
         app.garden.draw(&mut app.cv, &si);
     }
     if let Some((sc, ln)) = sky_clock {
@@ -430,9 +460,9 @@ fn garden_strip(buf: &mut Buffer, area: Rect, app: &mut App, rows: u16) {
     #[cfg(test)]
     let mut prof = super::golden::Prof::start();
     // a defined bottom edge: the last pixel row of soil reads as a dark bedrock line
-    for x in 0..w {
-        let c = app.cv.get(x, h - 1);
-        app.cv.set(x, h - 1, mix(c, BG, 0.65));
+    for x in 0..app.cv.w {
+        let c = app.cv.get(x, app.cv.h - 1);
+        app.cv.set(x, app.cv.h - 1, mix(c, BG, 0.65));
     }
     super::rewind::after_draw(app); // v2 rewind
     #[cfg(test)]
@@ -450,16 +480,45 @@ fn garden_strip(buf: &mut Buffer, area: Rect, app: &mut App, rows: u16) {
     // pills are placed in cells, left of the floating thermometer (they keep the tree clear),
     // or top right when the sky above the crown is free or there is no room left of the dock
     let s2w_max = 30;
-    let wc = match app.garden.hud_right(2 * pyr) {
+    let hud_right = if hd { app.hd.hud_right(2 * cpy).map(|x| x / 2) } else { app.garden.hud_right(2 * pyr) };
+    let wc = match hud_right {
         Some(x) if x / pxc - 1 - s2w_max >= 0 => (x / pxc).min(area.width as i32),
         _ => area.width as i32,
     };
-    app.cv.pill(wc - 1 - s1w, 0, &s1, fg1, pill1, ld >= 2);
+    // (never left of the window: a pill cut at its start loses words; past the right edge it
+    // only loses its end padding)
+    app.cv.pill((wc - 1 - s1w).max(0), 0, &s1, fg1, pill1, ld >= 2);
     let pressure = ["ok", "drought", "desert · swapping"][app.m.snap.mem.pressure.min(2) as usize];
     let s2 = format!(" memory {} · disk {:.0}% free ", pressure, app.disk_s * 100.0);
     let s2w = s2.chars().count() as i32;
     let warn = app.m.snap.mem.pressure >= 1 || app.disk_s < 0.10;
-    app.cv.pill(wc - 1 - s2w, 1, &s2, if warn { YEL } else { TX }, 0.5, false);
+    app.cv.pill((wc - 1 - s2w).max(0), 1, &s2, if warn { YEL } else { TX }, 0.5, false);
+    // motion: in image mode each pill darkens the scene under it; when its text changes length
+    // ("memory desert · swapping" → "memory ok") that band glides to the new width instead of
+    // uncovering or covering a stretch of sky in one frame (the text itself changes as text)
+    let n = app.cv.overlays.len();
+    let pxc = app.cv.pxc as f32;
+    let same = wh0 == (app.cv.w, app.cv.h);
+    for (j, idx) in [(0usize, n - 2), (1, n - 1)] {
+        let o = &app.cv.overlays[idx];
+        let target = (o.x as f32 * pxc, (o.x + o.text.chars().count() as i32) as f32 * pxc);
+        let (x0, x1, t0) = app.pill_span[j];
+        let dt = app.t - t0;
+        let glide = same && !app.calm && t0 >= 0.0 && (0.0..super::motion::GAP).contains(&dt);
+        let mut cur = target;
+        if glide {
+            // eased out, at most 20 cells a second (a 14-cell change takes ~0.7 s)
+            let k = 1.0 - (-(dt as f32) / 0.15).exp();
+            let cap = 20.0 * pxc * dt as f32;
+            let step = |from: f32, to: f32| from + ((to - from) * k).clamp(-cap, cap);
+            cur = (step(x0, target.0), step(x1, target.1));
+            if (cur.0 - target.0).abs() < 0.5 && (cur.1 - target.1).abs() < 0.5 {
+                cur = target;
+            }
+        }
+        app.pill_span[j] = (cur.0, cur.1, app.t);
+        app.cv.overlays[idx].span = Some(cur);
+    }
     if ld == 3 {
         // red pill: tint the overlay text background via a warm fg; the pill itself darkens
         if let Some(o) = app.cv.overlays.iter_mut().rev().nth(1) {
@@ -602,12 +661,14 @@ fn pulse(buf: &mut Buffer, r: Rect, app: &App, fade: f32) {
         p.cell(x, 0, "─", rule, BG);
     }
     let s = &app.m.snap;
-    let x = p.put(1, 1, &format!("{}  ", cpu_label(app)), FAINT);
+    let x = 1 + CPU_LABEL_W + 2;
+    let gw = w.saturating_sub(x + 10) as usize;
+    p.put(1, 1, &cpu_label(app, gw), FAINT);
     let x2 = p.put(w.saturating_sub(9), 1, &format!("{:>4.0}% ", s.machine * 100.0), cpu_col(s.machine));
     let _ = x2;
     // the graph grows into height the event list does not need
     let gh = r.height.saturating_sub(5 + 12).clamp(2, 8);
-    cpu_graph(&mut p, x, 1, (w.saturating_sub(x + 10)) as usize, gh as usize, app, false);
+    cpu_graph(&mut p, x, 1, gw, gh as usize, app, false);
     let my = gh + 2;
     let m = &s.mem;
     let used = m.app + m.wired + m.compressed;
@@ -1145,9 +1206,9 @@ fn ops(buf: &mut Buffer, area: Rect, app: &mut App, fade: f32) {
         })
         .collect();
     match app.sort {
-        Sort::Cpu => projects.sort_by(|a, b| b.cpu.partial_cmp(&a.cpu).unwrap()),
+        Sort::Cpu => projects.sort_by(|a, b| b.cpu.total_cmp(&a.cpu)),
         Sort::Mem => projects.sort_by_key(|g| std::cmp::Reverse(g.mem)),
-        Sort::Disk => projects.sort_by(|a, b| (b.rd + b.wr).partial_cmp(&(a.rd + a.wr)).unwrap()),
+        Sort::Disk => projects.sort_by(|a, b| (b.rd + b.wr).total_cmp(&(a.rd + a.wr))),
         Sort::Name => projects.sort_by_key(|g| g.name.to_lowercase()),
     }
     let mut rows_meta: Vec<Option<String>> = vec![];
@@ -1483,6 +1544,26 @@ fn stack(v: Vec<Blk>, avail: u16) -> (Vec<(Blk, u16)>, Vec<&'static str>) {
     (out, hidden)
 }
 
+/// 7 · both: the Machine view (garden, cores, memory, the CPU graph) on top and the Tokens page
+/// under it, each drawn by its own view into its share of the height, with a rule between.
+/// The Machine half gets 45% (at least 22 rows when there's room for both); the Tokens page
+/// lays itself out for the rows it gets.
+fn both(buf: &mut Buffer, area: Rect, app: &mut App, fade: f32) {
+    let h = area.height;
+    let top = if h >= 44 { (h * 45 / 100).max(22) } else { h / 2 };
+    let m = Rect { height: top, ..area };
+    let t = Rect { y: area.y + top + 1, height: h.saturating_sub(top + 1), ..area };
+    machine(buf, m, app, fade);
+    let mut p = Pen { buf, area, pal: &app.pal, fade };
+    let rule = mix(BG, hex(0x7a5c3c), 0.45);
+    for x in 0..area.width {
+        p.cell(x, top, "─", rule, BG);
+    }
+    if t.height > 0 {
+        super::tokens_view::draw_view(buf, t, app, fade);
+    }
+}
+
 fn machine(buf: &mut Buffer, area: Rect, app: &mut App, fade: f32) {
     let rows = app.garden_rows_for(area.height, 12);
     garden_strip(buf, area, app, rows);
@@ -1551,7 +1632,7 @@ fn gv(app: &App, key: &str, v: f32) -> f32 {
 /// A bar `w` cells wide, filled left to right by `segs` (value, colour) out of `total`, to an eighth
 /// of a cell: the cell where one segment ends shows it and the next one side by side. The empty
 /// track after the last segment is drawn in `track`.
-fn stacked(p: &mut Pen, x: u16, y: u16, w: u16, segs: &[(f32, Rgb)], total: f32, track: Rgb) {
+pub(super) fn stacked(p: &mut Pen, x: u16, y: u16, w: u16, segs: &[(f32, Rgb)], total: f32, track: Rgb) {
     let total = total.max(1e-6);
     let w8 = w as f32 * 8.0;
     let mut acc = 0.0f32;
@@ -1794,11 +1875,11 @@ fn machine_block(p: &mut Pen, app: &App, k: MB, x0: u16, y: u16, cw: u16, h: u16
         MB::Graph => {
             // CPU history braille graph (and the live strip); tall panels give it more rows (up
             // to 10), then the load line
-            let label = cpu_label(app);
-            p.put(x0 + 1, y, &label, FAINT);
-            // the graph starts after the label (past the other rows' labels when it's longer)
-            let g0 = lab.max(x0 + 2 + label.chars().count() as u16);
+            // the graph starts after the label (past the other rows' labels when it's longer);
+            // the label's widest form is reserved, so the span it names matches the graph
+            let g0 = lab.max(x0 + 2 + CPU_LABEL_W);
             let gw = cw.saturating_sub(12 + (g0 - lab)) as usize;
+            p.put(x0 + 1, y, &cpu_label(app, gw), FAINT);
             let gh = h.saturating_sub(1).max(1);
             let top = cpu_graph(p, g0, y, gw, gh as usize, app, true);
             if gh >= 3 {
@@ -1861,41 +1942,59 @@ fn braille_cols(v: &[f32], span: usize, cols: usize, now: Option<f32>) -> Vec<Op
     samples
 }
 
-/// "CPU 10m┊30s": the history's span (`history_mins`), then the fast part's.
-fn cpu_label(app: &App) -> String {
-    format!("CPU {}m┊{:.0}s", app.m.cfg.history_mins, FAST_SECS)
+/// "CPU 10m┊6s": the history's span (`history_mins`), then the fast part's: its dot columns times
+/// the data interval (one reading a column), so it follows `--hz` and the graph's width.
+fn cpu_label(app: &App, graph_w: usize) -> String {
+    let cols = fast_split(graph_w).1 * 2;
+    if cols == 0 {
+        return format!("CPU {}m", app.m.cfg.history_mins);
+    }
+    format!("CPU {}m┊{}", app.m.cfg.history_mins, span_label(cols as f64 * app.data_tick()))
 }
 
-/// The fast part of the CPU graph: the last `FAST_SECS`, from samples every `FAST_DT`.
-pub const FAST_SECS: f64 = 30.0;
-pub const FAST_DT: f64 = 0.125;
+/// The label's widest form ("CPU 10m┊99s"): layouts reserve this much so the graph's width (and
+/// with it the span the label names) doesn't depend on the label.
+const CPU_LABEL_W: u16 = 11;
 
-/// The fast part's dot columns, oldest on the left. Each column is a fixed slice of time (its
-/// edges are multiples of `FAST_SECS / cols`, so the picture shifts one whole column at a time,
-/// never wobbling) showing the peak of its samples; a slice with none holds the reading before it.
-fn fast_cols(live: &std::collections::VecDeque<(f64, f32)>, t: f64, cols: usize) -> Vec<Option<f32>> {
-    let per = FAST_SECS / cols.max(1) as f64;
-    let last = (t / per).floor();
-    (0..cols)
-        .map(|j| {
-            let k = last - (cols - 1 - j) as f64; // this column's slice: [k·per, (k+1)·per)
-            let (a, b) = (k * per, (k + 1.0) * per);
-            let inside = live.iter().filter(|(ts, _)| (a..b).contains(ts)).map(|(_, v)| *v).reduce(f32::max);
-            inside.or_else(|| live.iter().rev().find(|(ts, _)| *ts < a).map(|(_, v)| *v)).map(|v| v.clamp(0.0, 1.0))
-        })
-        .collect()
+/// A short span: "4s", "13s", "99s", then whole minutes ("2m"), then hours ("2h").
+fn span_label(secs: f64) -> String {
+    if secs < 99.5 {
+        format!("{:.0}s", secs.max(1.0))
+    } else if secs < 59.5 * 60.0 {
+        format!("{:.0}m", secs / 60.0)
+    } else {
+        format!("{:.0}h", secs / 3600.0)
+    }
+}
+
+/// Readings kept for the fast part (more than the widest graph's dot columns).
+pub const FAST_KEEP: usize = 1024;
+
+/// The graph's split: (history cells, fast cells). Narrow graphs keep only the history; otherwise
+/// the fast part takes two thirds, after a one-cell divider.
+fn fast_split(w: usize) -> (usize, usize) {
+    if w >= 24 { (w / 3, w - w / 3 - 1) } else { (w, 0) }
+}
+
+/// The fast part's dot columns, oldest on the left: one reading a column, the newest at the right
+/// edge, so each reading slides the picture exactly one column (as smooth as the data rate).
+/// Columns older than the first reading are empty.
+fn fast_cols(live: &std::collections::VecDeque<(f64, f32)>, cols: usize) -> Vec<Option<f32>> {
+    let have = live.len().min(cols);
+    let mut out = vec![None; cols - have];
+    out.extend(live.iter().skip(live.len() - have).map(|(_, v)| Some(v.clamp(0.0, 1.0))));
+    out
 }
 
 /// The CPU graph: the long history (`history_mins`, a column every few seconds, its newest
-/// column live) on the left third, and the last `FAST_SECS` on the right two thirds, sliding a
-/// column at a time, on one scale, after a dotted divider. Returns the ceiling used (0..1).
+/// column live) on the left third, and the latest readings on the right two thirds, one dot
+/// column each, sliding a column a reading, on one scale, after a dotted divider. Returns the ceiling used (0..1).
 fn cpu_graph(p: &mut Pen, x0: u16, y0: u16, w: usize, h: usize, app: &App, auto: bool) -> f32 {
     let hist: Vec<f32> = app.m.cpu_hist.v.iter().cloned().collect();
     let now = Some(app.m.snap.machine);
-    // narrow graphs keep only the history; otherwise the fast part takes two thirds
-    let (mw, fw) = if w >= 24 { (w / 3, w - w / 3 - 1) } else { (w, 0) };
+    let (mw, fw) = fast_split(w);
     let main = braille_cols(&hist, app.m.cpu_hist.cap(), mw * 2, now);
-    let fast = if fw > 0 { fast_cols(&app.live_cpu, app.t, fw * 2) } else { vec![] };
+    let fast = if fw > 0 { fast_cols(&app.live_cpu, fw * 2) } else { vec![] };
     let peak = main.iter().chain(fast.iter()).flatten().fold(0f32, |m, x| m.max(*x));
     let vmax = if auto { [0.25, 0.5, 1.0].into_iter().find(|c| peak <= *c).unwrap_or(1.0) } else { 1.0 };
     braille_draw(p, x0, y0, mw, h, &main, vmax, app.heat);
@@ -2255,27 +2354,40 @@ mod live_strip_tests {
     use super::*;
 
     #[test]
-    fn the_fast_part_slides_a_whole_column_at_a_time() {
-        // samples every FAST_DT of a rising reading, 40 s of them
+    fn the_fast_part_slides_one_column_a_reading() {
         let mut live = std::collections::VecDeque::new();
-        let n = (40.0 / FAST_DT) as usize;
-        for k in 0..n {
-            live.push_back((k as f64 * FAST_DT, k as f32 / n as f32));
+        let cols = 120;
+        // fewer readings than columns: right-aligned, empty on the left
+        for k in 0..50 {
+            live.push_back((k as f64 / 16.0, k as f32 / 200.0));
         }
-        let cols = 120; // 30 s over 120 columns: 0.25 s a column, 2 samples each
-        let t = 39.9;
-        let a = fast_cols(&live, t, cols);
-        // each column is the peak of its slice: rising, and the newest is the latest reading
-        assert!(a.windows(2).all(|w| w[1] >= w[0]));
-        assert_eq!(a.last().copied().flatten(), live.back().map(|x| x.1));
-        // within the same slice nothing moves; a slice later everything moved one column left
-        assert_eq!(fast_cols(&live, t + 0.05, cols), a);
-        live.push_back((40.0, 1.0));
-        let b = fast_cols(&live, 40.1, cols);
+        let a = fast_cols(&live, cols);
+        assert_eq!(a.len(), cols);
+        assert!(a[..cols - 50].iter().all(|c| c.is_none()));
+        assert_eq!(a[cols - 1], Some(49.0 / 200.0));
+        // each new reading shifts everything exactly one column left
+        live.push_back((50.0 / 16.0, 1.0));
+        let b = fast_cols(&live, cols);
         assert_eq!(&b[..cols - 1], &a[1..]);
         assert_eq!(b[cols - 1], Some(1.0));
-        // before any sample: nothing drawn
-        assert_eq!(fast_cols(&live, 5.0, cols)[0], None);
+        // more readings than columns: only the newest
+        for k in 51..400 {
+            live.push_back((k as f64 / 16.0, 0.5));
+        }
+        let c = fast_cols(&live, cols);
+        assert!(c.iter().all(|v| *v == Some(0.5)));
+    }
+
+    #[test]
+    fn the_span_label_stays_short() {
+        assert_eq!(span_label(240.0 / 16.0), "15s");
+        assert_eq!(span_label(4.2), "4s");
+        assert_eq!(span_label(0.3), "1s");
+        assert_eq!(span_label(150.0), "2m");
+        assert_eq!(span_label(7200.0), "2h");
+        for s in [1.0, 9.9, 99.0, 99.6, 600.0, 3500.0, 3600.0, 36000.0] {
+            assert!(span_label(s).len() <= 3, "{s}");
+        }
     }
 }
 

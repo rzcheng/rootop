@@ -96,11 +96,6 @@ pub struct Summary {
     /// the reader has published at least once (until then "no logs" would be a guess)
     pub ready: bool,
 }
-/// Local day number and local hour (0..24) of a unix time.
-pub fn local_day_hour(ts: f64) -> (i32, u8) {
-    util::Days::new().day_hour(ts)
-}
-
 impl Summary {
     pub fn any(&self) -> bool {
         !self.agents.is_empty()
@@ -389,11 +384,20 @@ struct Scanner {
     rows: Vec<Row>,
     dirty: bool,
     pacer: Pacer,
+    /// the "chatgpt" agent's index: rows of ChatGPT work chats (see `Row::chat`) count there
+    chat: u8,
+}
+
+/// The "chatgpt" agent's index among the sources.
+fn chat_index(srcs: &[Box<dyn Source>]) -> u8 {
+    srcs.iter().position(|s| s.name() == "chatgpt").unwrap_or(0) as u8
 }
 
 impl Scanner {
     fn new(srcs: Vec<Box<dyn Source>>, roots: Vec<String>, sh: Arc<Mutex<Summary>>) -> Self {
+        let chat = chat_index(&srcs);
         let mut s = Scanner {
+            chat,
             srcs,
             roots,
             files: HashMap::new(),
@@ -783,7 +787,7 @@ impl Scanner {
                     // another block of a streamed response: only what grew (and its tool calls)
                     let d = e.1.max_delta(&r.usage);
                     if !d.is_zero() || r.tools != [0; 6] {
-                        self.store.add(st.agent, &r, &d, 0, &self.roots, t, sub);
+                        self.store.add(if r.chat { self.chat } else { st.agent }, &r, &d, 0, &self.roots, t, sub);
                     }
                     continue;
                 }
@@ -792,7 +796,7 @@ impl Scanner {
                     st.ring.remove(0);
                 }
             }
-            self.store.add(st.agent, &r, &r.usage, 1, &self.roots, t, sub);
+            self.store.add(if r.chat { self.chat } else { st.agent }, &r, &r.usage, 1, &self.roots, t, sub);
             st.kept += 1;
             st.last_ts = st.last_ts.max(r.ts);
         }
@@ -823,7 +827,7 @@ impl Scanner {
             if let Some(e) = st.seen.iter_mut().find(|e| e.0 == r.key) {
                 let d = e.2.max_delta(&r.usage);
                 if !d.is_zero() {
-                    self.store.add(st.agent, &r, &d, 0, &self.roots, t, false);
+                    self.store.add(if r.chat { self.chat } else { st.agent }, &r, &d, 0, &self.roots, t, false);
                 }
                 continue;
             }
@@ -831,7 +835,7 @@ impl Scanner {
                 continue; // counted before the seen-list existed
             }
             st.seen.push((r.key, r.ts, r.usage));
-            self.store.add(st.agent, &r, &r.usage, 1, &self.roots, t, false);
+            self.store.add(if r.chat { self.chat } else { st.agent }, &r, &r.usage, 1, &self.roots, t, false);
             newest = newest.max(r.ts);
         }
         st.last_ts = newest;
@@ -873,7 +877,7 @@ fn summarize(store: &Store, srcs: &[Box<dyn Source>], files: &HashMap<u64, FileS
             }
             if age == 0 {
                 e.today.add(&g.u);
-                match prices::estimate(model, &g.u) {
+                match prices::value(model, *day, &g.u, &g.long) {
                     Some(c) => e.cost_today += c,
                     None => e.cost_unknown = true,
                 }
@@ -924,7 +928,9 @@ fn summarize(store: &Store, srcs: &[Box<dyn Source>], files: &HashMap<u64, FileS
     let mut states: HashMap<&str, (AgentState, f64)> = HashMap::new();
     let mut acts: HashMap<&str, (state::Activity, f64)> = HashMap::new(); // v2 trails
     for f in files.values() {
-        if f.ctx.tail.last == state::Last::None || f.ctx.session.is_empty() || srcs.get(f.agent as usize).map(|s| s.name()) != Some("claude") {
+        // Claude Code and Codex logs (ChatGPT work chats included) carry a live state
+        if f.ctx.tail.last == state::Last::None || f.ctx.session.is_empty() || !matches!(srcs.get(f.agent as usize).map(|s| s.name()), Some("claude" | "codex"))
+        {
             continue;
         }
         let st = f.ctx.tail.state(t);
@@ -1065,6 +1071,32 @@ mod tests {
     }
 
     #[test]
+    fn a_chatgpt_work_chat_counts_as_chatgpt_and_shows_working() {
+        let p = tmpfile("rollout-w.jsonl");
+        let (t0, t1) = (now_iso(-20.0), now_iso(-10.0));
+        let mut f = std::fs::File::create(&p).unwrap();
+        writeln!(f, r#"{{"timestamp":"{t0}","type":"session_meta","payload":{{"id":"w1","cwd":"/h/code/web-app","originator":"codex_work_desktop"}}}}"#)
+            .unwrap();
+        writeln!(f, r#"{{"timestamp":"{t0}","type":"event_msg","payload":{{"type":"task_started"}}}}"#).unwrap();
+        writeln!(f, r#"{{"timestamp":"{t1}","type":"event_msg","payload":{{"type":"token_count","info":{{"total_token_usage":{{"total_tokens":50}},"last_token_usage":{{"input_tokens":40,"output_tokens":10,"total_tokens":50}}}}}}}}"#).unwrap();
+        drop(f);
+        let sh = Arc::new(Mutex::new(Summary::default()));
+        let mut s = Scanner::new(source::all("/nonexistent", &["/h/code".into()]), vec!["/h/code".into()], sh);
+        s.files.clear();
+        s.store = Store::default();
+        let codex = s.srcs.iter().position(|x| x.name() == "codex").unwrap() as u8;
+        s.register(codex, &p);
+        let k = *s.files.keys().next().unwrap();
+        while s.process(k) {}
+        let out = summarize(&s.store, &s.srcs, &s.files, false, 0);
+        let w = out.sessions.iter().find(|x| x.id == "w1").expect("the work chat's session");
+        assert_eq!(w.agent, "chatgpt");
+        assert_eq!(w.state, AgentState::Working, "its turn started and hasn't ended");
+        assert!(s.store.buckets.keys().all(|b| b.0 == s.chat), "its tokens count under chatgpt");
+        let _ = std::fs::remove_file(&p);
+    }
+
+    #[test]
     fn line_longer_than_read_budget_makes_progress() {
         let p = tmpfile("c.jsonl");
         let ts = now_iso(5.0);
@@ -1115,8 +1147,10 @@ mod bench {
         let home = std::env::var("HOME").unwrap();
         let roots = vec![format!("{home}/code")];
         let sh = Arc::new(Mutex::new(Summary::default()));
+        let srcs = source::all(&home, &roots);
         let mut s = Scanner {
-            srcs: source::all(&home, &roots),
+            chat: chat_index(&srcs),
+            srcs,
             roots,
             files: HashMap::new(),
             dirs: HashMap::new(),

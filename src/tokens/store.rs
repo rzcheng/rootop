@@ -12,6 +12,10 @@ use std::collections::{HashMap, VecDeque};
 pub struct Agg {
     pub u: Usage,
     pub n: u32,
+    /// the part of `u` from requests whose prompt was over the model's long-prompt size (only for
+    /// models priced higher there, see `prices::long_over`)
+    #[serde(default, skip_serializing_if = "Usage::is_zero")]
+    pub long: Usage,
 }
 
 #[derive(Clone, Debug, Default, Serialize, Deserialize)]
@@ -48,6 +52,9 @@ pub struct Store {
     /// day buckets of an older cache, while its logs are read again (see `merge_carry`)
     #[serde(default, with = "bucket_list")]
     pub carry: HashMap<BucketKey, Agg>,
+    /// per interned model: the prompt size above which it is priced higher (looked up once)
+    #[serde(skip)]
+    long_at: Vec<Option<Option<u64>>>,
 }
 
 /// How long recent rows are kept: the live rate uses the last 5 minutes, the token page's live
@@ -87,9 +94,19 @@ impl Store {
         let proj = intern(&mut self.projects, &project_of(roots, &row.cwd));
         let model = intern(&mut self.models, &row.model);
         let (day, hour) = self.days.get_or_insert_with(Days::new).day_hour(row.ts);
+        let mi = model as usize;
+        if self.long_at.len() <= mi {
+            self.long_at.resize(mi + 1, None);
+        }
+        let over = *self.long_at[mi].get_or_insert_with(|| super::prices::long_over(&row.model));
+        let f = &row.usage;
+        let prompt = f.input + f.cache_read + f.cache_write_5m + f.cache_write_1h;
         let b = self.buckets.entry((agent, proj, model, day)).or_default();
         b.u.add(u);
         b.n += n;
+        if over.is_some_and(|o| prompt > o) {
+            b.long.add(u);
+        }
         let w = u.work();
         if !row.session.is_empty() && now - row.ts < 8.0 * 86400.0 {
             let s = self.sessions.entry(row.session.clone()).or_insert(Sess { agent, proj, model, day, today: 0, last_ts: 0.0 });
@@ -102,6 +119,7 @@ impl Store {
             }
             if row.ts >= s.last_ts {
                 s.last_ts = row.ts;
+                s.agent = agent;
                 s.proj = proj;
                 s.model = model;
             }
@@ -145,6 +163,7 @@ impl Store {
                 let b = self.buckets.entry((a, p, m, d)).or_default();
                 b.u.add(&g.u);
                 b.n += g.n;
+                b.long.add(&g.long);
             }
         }
     }

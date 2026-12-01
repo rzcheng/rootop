@@ -1,0 +1,51 @@
+  │6d6937ed91ab6835
+  │6d6937ed91ab6835
+  │6d6937ed91ab6835
+  │6d6937ed91ab6835
+  │6d6937ed91ab6835
+  │6d6937ed91ab6835
+  │6d6937ed91ab6835
+  │6d6937ed91ab6835
+  │6d6937ed91ab6835
+  │6d6937ed91ab6835
+  │6d6937ed91ab6835
+  │6d6937ed91ab6835
+                         ◆a3f9c1 ! 10s   ◆7be204 ! 2s  │719039162603924c
+                         demo-lab        demo-lab  │e7b5d5002d72fbf5
+  │6d6937ed91ab6835
+ TODAY    1.7M work · ≈$10 value            today  7d  30d  │ac551a83dbc32a57
+          █████████▊████▊██████████████████████████████████  │ce7716d3a9be68a1
+          ■ out 344k   ■ in 172k   ■ cache write 1.2M  │f6b0e41f531e5909
+          22M total · cache 94% · saved ≈$78  │f035d0516f2793fb
+          72% of yesterday 2.4M ≈$14  │6210b95ceeaf2189
+          126% of your usual 1.4M ≈$8.22  │995dd083143933dd
+          28th best of 131 days · ✿ 42 days  │27d1f41b5693d4b5
+  │6d6937ed91ab6835
+ NOW      ◆a3f9c1  ███▇█▆█▇██    14k/min  █▎▏▏▏▏▏▏   16%  │0b5852051f18cfa9
+          ◆7be204  ▂▂▂▂▂▂▂▂▂▂   1.6k/min  ▌▏▏▏▏▏▏▏    7%  │829d59298746aa53
+  │6d6937ed91ab6835
+  │6d6937ed91ab6835
+  │6d6937ed91ab6835
+ PROJECTS ██████████  demo-lab 80% $8.28  web-app 20% $2.04  │266884f0739f3275
+ AGENTS   ██████████  claude 91% $9.39  +2 more  │3991b81bab285214
+ MODELS   ██████████  opus-5.5 62% $7.90  +3 more  │de4e97ecbc0ce419
+  │6d6937ed91ab6835
+ WHEN     ▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀  │e1dce37bea5dbd13
+      16d ▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀  │51f0c58a801d2145
+          ▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀  │8d5aeb0cae675b47
+          ▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀  │2c5f827b1d1f0827
+          ▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀  │bded15f6d4f7e5ab
+          ▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀  │badadfaab1c0fbab
+          ▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀  │20306385606080ff
+    today ▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀  │0ee04824833d6610
+          0     6     12 ▲  18  │51c3b6d50302d15a
+  │6d6937ed91ab6835
+ SESSIONS session    span   work  cache   ≈ value  runs  │20af89606332239b
+          ◆a3f9c1   2h14m   519k   91%      $5.44  │a165c47bd5e1fdf4
+          ◆c41d07   1h11m   119k   92%      $0.64  │daf66f68a5940952
+          ◆7be204     52m    87k   95%      $0.51  │a165c47bd5e1fdf4
+          ◆9e2b55     38m    43k   93%      $0.24  │b17321fc7a7d0b8d
+  │6d6937ed91ab6835
+  │6d6937ed91ab6835
+  │6d6937ed91ab6835
+jar 120x48 at 0,0 60x12 cells: 7e63bc5e72507398

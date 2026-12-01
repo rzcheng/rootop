@@ -87,19 +87,7 @@ fn tick(app: &mut App, cols: i32, snap: Option<Snapshot>) {
         app.m.snap.machine = [0.18, 0.55, 0.85, 0.97][l.clamp(0, 3) as usize];
     }
     app.m.disk_free_frac = app.fs.free as f32 / app.fs.total.max(1) as f32;
-    app.disk.poll(app.fs);
-    app.layout(cols);
-    for b in &app.beds {
-        for s in &b.sprouts {
-            app.disp.entry(s.key.clone()).or_insert(s.frac);
-        }
-    }
-    app.handle_run_events();
-    app.tree_tick();
-    app.attention_tick();
-    if app.m.ticks >= 2 {
-        app.startup_popin();
-    }
+    app.settle_tick(cols);
     app.tick_at = app.t;
     let keep: Vec<String> = app.beds.iter().flat_map(|b| b.sprouts.iter().map(|s| s.key.clone())).collect();
     let keep_ref: Vec<&str> = keep.iter().map(|s| s.as_str()).collect();
@@ -154,12 +142,14 @@ pub fn capture(cfg: Config, demo: bool, cols: u16, rows: u16, warm: f64, n: usiz
     let cfg = if demo { Config { graphics: "auto".into(), ..Default::default() } } else { cfg };
     let mut app = App::new(cfg, Some(3));
     app.view = 2;
-    app.caps = kitty::Caps { graphics: true, cell_w: 8, cell_h: 17 };
+    app.caps = kitty::Caps { graphics: true, cell_w: 8, cell_h: 17, hd: false };
     app.term = (cols, rows);
     app.calm = false;
     app.garden_rows = rows as i32;
     // a 12-fps GIF of ~9.5 s: the Seedwyrm crosses in 6 s, so the loop closes once it is gone
     app.garden.wyrm_secs = Some(6.0);
+    // (the soil dive runs ~25 s: it would break the loop)
+    app.garden.no_dive = true;
     if !demo && let Ok(mut g) = app.disk.sh.lock() {
         g.recent.clear(); // the quiet disk stand-in has made-up files: none on a real card
     }

@@ -53,6 +53,8 @@ pub struct Flight {
 /// motion: a flight whose session went idle or ended flies home to its bed post and folds away.
 #[derive(Clone, Debug)]
 pub struct Homing {
+    /// the session it flew for (HD draws it as the same bee)
+    pub sid: String,
     pub project: String,
     pub tint: Rgb,
     /// its slot (which post), when it left, and its glide (starts where it was drawn last)
@@ -189,7 +191,15 @@ impl Trails {
             if x.is_finite() {
                 let k = self.flights.iter().filter(|g| g.project == f.project).position(|g| g.sid == f.sid).unwrap_or(0);
                 let g = super::motion::Glide::start_at((x, y), t, f.glide.get().frame());
-                self.homing.push(Homing { project: f.project.clone(), tint: f.tint, k, t0: t, glide: Cell::new(g), landed: Cell::new(None) });
+                self.homing.push(Homing {
+                    sid: f.sid.clone(),
+                    project: f.project.clone(),
+                    tint: f.tint,
+                    k,
+                    t0: t,
+                    glide: Cell::new(g),
+                    landed: Cell::new(None),
+                });
             }
         }
         self.flights.retain(keep);
@@ -420,6 +430,10 @@ pub fn draw_bed(cv: &mut Canvas, tr: &Trails, project: &str, sp: &Spots, t: f64,
         f.last.set((x, y));
         let (x, y) = (x.round(), y.round());
         let settled = f.from.get().is_none();
+        if cv.actors.is_some() {
+            record_bed(cv, f, sp, k, (x, y), settled, t, tau);
+            continue;
+        }
         // under the bee, so the bee stays on top
         match f.kind {
             Activity::Running if settled => {
@@ -505,6 +519,81 @@ pub fn draw_bed(cv: &mut Canvas, tr: &Trails, project: &str, sp: &Spots, t: f64,
     }
 }
 
+/// HD (beta): a working bee described for the Sky Garden (what `draw_bed` paints, as actors).
+#[allow(clippy::too_many_arguments)]
+fn record_bed(cv: &mut Canvas, f: &Flight, sp: &Spots, k: usize, (x, y): (f32, f32), settled: bool, t: f64, tau: f64) {
+    use super::canvas::Actor;
+    let (mut glow, mut glint) = (None, None);
+    match f.kind {
+        Activity::Running if settled => {
+            for j in 1..=3 {
+                let (px, py) = at(f.kind, sp, k, f.ph, tau - 0.14 * j as f64);
+                cv.record(|| Actor::Speck { x: px.round() + 1.0, y: py.round(), c: WHT, a: 0.30 - 0.08 * j as f32 });
+            }
+        }
+        Activity::Thinking if settled => {
+            let br = 0.5 + 0.5 * ((t + f.ph * 5.0) * TAU / 3.6).sin() as f32;
+            glow = Some((CTR, 0.06 + 0.16 * br));
+        }
+        Activity::Writing if settled => {
+            let (_, u, trip) = shuttle(sp, k, f.ph, tau);
+            let (dx, dy) = drop_at(sp, k, trip);
+            if u >= 0.5 {
+                let v = ((u - 0.5) / 0.1).min(1.0) as f32;
+                let a = if u < 0.62 { 0.95 } else { 0.95 * (1.0 - ((u - 0.62) / 0.38) as f32) };
+                let soil = sp.gy - 1.0;
+                cv.record(|| Actor::Speck { x: dx + 1.0, y: (dy + 1.0 + (soil - dy - 1.0) * v).round(), c: f.tint, a });
+            }
+        }
+        Activity::Reading if settled => {
+            let u = frac((t + f.ph * 7.0) / 2.4);
+            if u < 0.35 {
+                let side = if frac((t + f.ph * 7.0) / 4.8) < 0.5 { -1.0 } else { 1.0 };
+                glint = Some((WHITE, (1.0 - (u / 0.35) as f32) * 0.75, side));
+            }
+        }
+        Activity::Web if settled => {
+            let (_, ly) = at(f.kind, sp, k, f.ph, tau);
+            if (ly - sp.sky_y).abs() < 0.5 {
+                let tw = 0.5 + 0.5 * (t * TAU / 1.2).sin() as f32;
+                glint = Some((SKYBLUE, 0.4 + 0.4 * tw, 0.0));
+            }
+        }
+        _ => {}
+    }
+    let carrying = f.kind != Activity::Writing || {
+        let (_, u, _) = shuttle(sp, k, f.ph, tau);
+        !(0.56..=1.0).contains(&u)
+    };
+    let basket = carrying.then(|| mix(f.tint, YEL, 0.15 + 0.35 * f.burn));
+    let id = super::motion::key(&[f.sid.as_bytes(), b"bee"]);
+    cv.record(|| Actor::Bee { id, x, y, bob: 0.0, face: 0.0, fly: true, small: false, a: 1.0, basket, lamp: None, glint, glow });
+    if let Some((h, gone)) = f.sister {
+        let born = ease(((t - h) as f32 / SISTER_HATCH) as f64) as f32;
+        let a = born * gone.map(|g| 1.0 - ((t - g) as f32 / SISTER_FADE).clamp(0.0, 1.0)).unwrap_or(1.0);
+        if a > 0.0 {
+            let (mx, my) = at(Activity::Delegating, sp, k, f.ph, tau - 0.7);
+            let (mx, my) = if f.kind == Activity::Delegating { (mx, my) } else { (x, y) };
+            let (ox, oy) = (-5.0 * born, -3.0 * born + (t * 1.7).sin() as f32 * 0.8);
+            let id = super::motion::key(&[f.sid.as_bytes(), b"sister"]);
+            cv.record(|| Actor::Bee {
+                id,
+                x: mx + ox,
+                y: my + oy,
+                bob: 0.0,
+                face: 0.0,
+                fly: true,
+                small: true,
+                a,
+                basket: None,
+                lamp: None,
+                glint: None,
+                glow: None,
+            });
+        }
+    }
+}
+
 /// motion: this bed's homing bees (call after `draw_bed`).
 pub fn draw_homing(cv: &mut Canvas, tr: &Trails, project: &str, sp: &Spots, t: f64) {
     let frame = super::motion::Frame::new(cv.w, sp.gy as i32);
@@ -517,7 +606,13 @@ pub fn draw_homing(cv: &mut Canvas, tr: &Trails, project: &str, sp: &Spots, t: f
         }
         let a = h.landed.get().map(|l| 1.0 - super::motion::ease((t - l) as f32 / HOME_FADE)).unwrap_or(1.0);
         if a > 0.0 {
-            super::tree::bee(cv, x.round(), y.round(), h.landed.get().is_none(), t, a, Some(mix(h.tint, YEL, 0.15)));
+            let basket = Some(mix(h.tint, YEL, 0.15));
+            let id = super::motion::key(&[h.sid.as_bytes(), b"bee"]);
+            let fly = h.landed.get().is_none();
+            if cv.record(|| super::canvas::Actor::Bee { id, x, y, bob: 0.0, face: 0.0, fly, small: false, a, basket, lamp: None, glint: None, glow: None }) {
+                continue;
+            }
+            super::tree::bee(cv, x.round(), y.round(), fly, t, a, basket);
         }
     }
 }
