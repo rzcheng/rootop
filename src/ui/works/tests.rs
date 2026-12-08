@@ -1,0 +1,309 @@
+//! The Rootworks board, tested on synthetic data only (the made-up crowd in `demo`).
+use super::*;
+use crate::tokens::page::Page;
+use crate::tokens::{ProjTok, SessTok};
+use crate::ui::color::Palette;
+
+/// A fixed instant (a weekday afternoon).
+const T0: f64 = 1_790_000_000.0;
+
+struct Crowd {
+    s: Vec<SessTok>,
+    p: Page,
+    m: HashMap<String, ProjTok>,
+    t: ProjTok,
+}
+
+fn crowd(at: f64) -> Crowd {
+    let (s, p, m, t) = demo::crowd(at);
+    Crowd { s, p, m, t }
+}
+
+fn inputs<'a>(c: &'a Crowd, now: f64, (graphics, hd): (bool, bool), t: f64) -> Inputs<'a> {
+    Inputs {
+        feed: Feed { sessions: &c.s, page: &c.p, projects: &c.m, total: &c.t, now },
+        t,
+        calm: false,
+        graphics,
+        hd,
+        show_cost: true,
+        machine: "cpu 47% · mem 24.1/36G · swap 1.2G · load 5.2".into(),
+    }
+}
+
+/// Draw one frame into a fresh buffer.
+fn frame(c: &Crowd, v: &mut View, (w, h): (u16, u16), look: (bool, bool), t: f64) -> Buffer {
+    let pal = Palette { truecolor: true, light: false };
+    let area = Rect { x: 0, y: 0, width: w, height: h };
+    let mut buf = Buffer::empty(area);
+    let inp = inputs(c, T0 + t, look, t);
+    let mut p = Pen { buf: &mut buf, area, pal: &pal, fade: 1.0 };
+    draw(&mut p, &inp, v);
+    buf
+}
+
+fn fnv(s: &[u8], mut h: u64) -> u64 {
+    for b in s {
+        h = (h ^ *b as u64).wrapping_mul(0x100000001b3);
+    }
+    h
+}
+
+/// The frame as text: each row's symbols and a digest of its colours, then the picture's digest.
+fn frame_text(buf: &Buffer, v: &View) -> String {
+    let (w, h) = (buf.area.width, buf.area.height);
+    let mut out = String::new();
+    for y in 0..h {
+        let text: String = (0..w).map(|x| buf[(x, y)].symbol().to_string()).collect();
+        let style: String = (0..w).map(|x| format!("{:?}{:?}{:?}", buf[(x, y)].fg, buf[(x, y)].bg, buf[(x, y)].modifier)).collect();
+        out.push_str(&format!("{}  │{:016x}\n", text.trim_end(), fnv(style.as_bytes(), 0xcbf29ce484222325)));
+    }
+    if let Some(r) = v.art_at {
+        let px: Vec<u8> = v.art.px.iter().flat_map(|c| c.iter().map(|x| x.clamp(0.0, 255.0) as u8)).collect();
+        out.push_str(&format!("art {}x{} at {},{} {}x{} cells: {:016x}\n", v.art.w, v.art.h, r.x, r.y, r.width, r.height, fnv(&px, 0xcbf29ce484222325)));
+    }
+    out
+}
+
+/// (name, size, graphics, hd, keys)
+type Case = (&'static str, (u16, u16), bool, bool, &'static str);
+const CASES: [Case; 9] = [
+    ("full-200x53", (200, 53), true, false, ""),
+    ("full-200x53-hd", (200, 53), true, true, ""),
+    ("full-200x53-cells", (200, 53), false, false, ""),
+    ("full-200x53-focus", (200, 53), true, false, "2"),
+    ("full-200x53-focus-hd", (200, 53), true, true, "2"),
+    ("mid-120x38", (120, 38), true, false, ""),
+    ("mid-120x38-hd-focus", (120, 38), true, true, "dddd"),
+    ("mid-120x38-cells-focus", (120, 38), false, false, "1"),
+    ("text-80x22", (80, 22), false, false, "1"),
+];
+
+/// Draw a case: one frame to lay it out (the keys need the tickets), the keys, then the frame.
+fn run_case(c: &Crowd, size: (u16, u16), look: (bool, bool), keys: &str, t: f64) -> (Buffer, View) {
+    let mut v = View::default();
+    frame(c, &mut v, size, look, t);
+    script(&mut v, keys);
+    let buf = frame(c, &mut v, size, look, t);
+    (buf, v)
+}
+
+/// Golden frames of the board at its three sizes, standard and HD, with and without graphics,
+/// picked and not. Re-record after an intended change: `GOLDEN_UPDATE=1 cargo test works`.
+#[test]
+fn golden_frames_of_the_board() {
+    let c = crowd(T0 + 30.0);
+    let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/golden/works");
+    let update = std::env::var("GOLDEN_UPDATE").is_ok();
+    let mut bad = vec![];
+    for (name, size, g, hd, keys) in CASES {
+        let (buf, v) = run_case(&c, size, (g, hd), keys, 30.0);
+        let got = frame_text(&buf, &v);
+        let path = dir.join(format!("{name}.txt"));
+        if update {
+            std::fs::create_dir_all(&dir).unwrap();
+            std::fs::write(&path, &got).unwrap();
+            continue;
+        }
+        let want = std::fs::read_to_string(&path).unwrap_or_default();
+        if want != got {
+            bad.push(format!("{name}: differs from {} (GOLDEN_UPDATE=1 to re-record)\n{got}", path.display()));
+        }
+    }
+    assert!(bad.is_empty(), "{}", bad.join("\n"));
+}
+
+/// Renders to look at (ignored): `WORKS_OUT=dir cargo test --release works_sheet -- --ignored`
+/// writes each case as an .mvg (`magick mvg:x.mvg x.png`) with the text and the picture, and
+/// the picture alone as a PNG.
+#[test]
+#[ignore]
+fn works_sheet() {
+    let Ok(dir) = std::env::var("WORKS_OUT") else { return };
+    std::fs::create_dir_all(&dir).unwrap();
+    let at: f64 = std::env::var("WORKS_AT").ok().and_then(|v| v.parse().ok()).unwrap_or(30.0);
+    let c = crowd(T0 + at);
+    let font = std::env::var("ROOTOP_FONT").unwrap_or("/System/Library/Fonts/Menlo.ttc".into());
+    for (name, size, g, hd, keys) in CASES {
+        let (buf, v) = run_case(&c, size, (g, hd), keys, at);
+        let imgs: Vec<(&Canvas, Rect)> = v.art_at.map(|r| (&v.art, r)).into_iter().collect();
+        crate::render::buffer_mvg(&format!("{dir}/{name}.mvg"), &buf, &imgs, &font).unwrap();
+        if v.art_at.is_some() {
+            let rgb: Vec<u8> = v.art.px.iter().flat_map(|p| p.map(|x| x.clamp(0.0, 255.0) as u8)).collect();
+            crate::render::write_png(&format!("{dir}/{name}-art.png"), v.art.w as usize, v.art.h as usize, &rgb).unwrap();
+        }
+    }
+}
+
+fn ticket_ids(v: &View) -> Vec<String> {
+    v.tickets.clone()
+}
+
+#[test]
+fn keys_pick_tickets_and_step_through_the_cabinet() {
+    let c = crowd(T0 + 30.0);
+    let mut v = View::default();
+    frame(&c, &mut v, (200, 53), (false, false), 30.0);
+    let tk = ticket_ids(&v);
+    assert!(tk.len() >= 2, "the crowd has people waiting");
+    assert_eq!(key(&mut v, KeyCode::Char('2')), Key::Done);
+    assert_eq!(v.sel.as_deref(), Some(tk[1].as_str()));
+    assert_eq!(key(&mut v, KeyCode::Enter), Key::Details(tk[1].clone()));
+    assert!(matches!(key(&mut v, KeyCode::Char('9')), Key::Flash(_)) || tk.len() >= 9);
+    assert_eq!(key(&mut v, KeyCode::Esc), Key::Done);
+    assert_eq!(v.sel, None);
+    assert_eq!(key(&mut v, KeyCode::Esc), Key::Pass, "esc with nothing picked is the app's");
+    // ↓ from nothing picks the first drawer, then steps in cabinet order, stopping at the ends
+    key(&mut v, KeyCode::Down);
+    assert_eq!(v.sel.as_deref(), Some(v.cabinet[0].as_str()));
+    key(&mut v, KeyCode::Up);
+    assert_eq!(v.sel.as_deref(), Some(v.cabinet[0].as_str()));
+    key(&mut v, KeyCode::Down);
+    assert_eq!(v.sel.as_deref(), Some(v.cabinet[1].as_str()));
+    assert_eq!(key(&mut v, KeyCode::Tab), Key::Pass);
+}
+
+#[test]
+fn a_click_picks_the_drawer_or_ticket_under_it() {
+    let c = crowd(T0 + 30.0);
+    for (size, g) in [((200u16, 53u16), true), ((120, 38), false), ((80, 22), false)] {
+        let mut v = View::default();
+        frame(&c, &mut v, size, (g, false), 30.0);
+        let (r, id) = v.hits.iter().find(|h| v.tickets.first() == Some(&h.1)).cloned().expect("ticket 1 is clickable");
+        assert!(click(&mut v, r.x + r.width / 2, r.y));
+        assert_eq!(v.sel.as_ref(), Some(&id));
+        // a drawer's hit box: every cell of it picks it
+        let last = v.cabinet.last().unwrap().clone();
+        if let Some((r, _)) = v.hits.iter().find(|h| h.1 == last).cloned() {
+            assert!(click(&mut v, r.x + r.width - 1, r.y + r.height - 1));
+            assert_eq!(v.sel.as_ref(), Some(&last));
+        }
+        // clicking the top line clears the pick
+        assert!(click(&mut v, 0, 0));
+        assert_eq!(v.sel, None);
+    }
+}
+
+#[test]
+fn calm_mode_is_still_and_waiting_alone_moves_fast() {
+    let c = crowd(T0 + 30.0);
+    let mut v = View::default();
+    let pal = Palette { truecolor: true, light: false };
+    let area = Rect { x: 0, y: 0, width: 200, height: 53 };
+    let mut buf = Buffer::empty(area);
+    let mut inp = inputs(&c, T0 + 30.0, (true, true), 30.0);
+    inp.calm = true;
+    let mut p = Pen { buf: &mut buf, area, pal: &pal, fade: 1.0 };
+    draw(&mut p, &inp, &mut v);
+    assert!(!v.moves, "calm: no frames needed");
+    let first = v.art.px.clone();
+    inp.t = 30.3;
+    let mut p = Pen { buf: &mut buf, area, pal: &pal, fade: 1.0 };
+    draw(&mut p, &inp, &mut v);
+    assert!(first == v.art.px, "calm: the picture holds still between frames");
+    // not calm: it moves while someone waits
+    inp.calm = false;
+    let mut p = Pen { buf: &mut buf, area, pal: &pal, fade: 1.0 };
+    draw(&mut p, &inp, &mut v);
+    assert!(v.moves);
+}
+
+/// Saturated warm colour (amber, orange, red) belongs to waiting: with no one waiting, neither
+/// the picture nor the words use it.
+#[test]
+fn warm_colour_is_reserved_for_waiting() {
+    let warm = |c: Rgb| {
+        let (r, g, b) = (c[0], c[1], c[2]);
+        let (mx, mn) = (r.max(g).max(b), r.min(g).min(b));
+        let sat = if mx > 0.0 { (mx - mn) / mx } else { 0.0 };
+        // hue between red and yellow-orange, bright and saturated
+        r == mx && g < r * 0.8 && sat > 0.55 && mx > 150.0
+    };
+    let now = T0 + 30.0;
+    let mut c = crowd(now);
+    for s in &mut c.s {
+        if matches!(s.state, crate::tokens::AgentState::Waiting | crate::tokens::AgentState::YourTurn) {
+            s.state = crate::tokens::AgentState::Working;
+        }
+    }
+    for (size, hd) in [((200u16, 53u16), false), ((200, 53), true), ((120, 38), false)] {
+        let mut v = View::default();
+        let buf = frame(&c, &mut v, size, (true, hd), 30.0);
+        let hot = v.art.px.iter().filter(|p| warm(**p)).count();
+        assert_eq!(hot, 0, "{size:?} hd={hd}: {hot} warm px with no one waiting");
+        for y in 0..buf.area.height {
+            for x in 0..buf.area.width {
+                if let ratatui::style::Color::Rgb(r, g, b) = buf[(x, y)].fg
+                    && buf[(x, y)].symbol() != " "
+                {
+                    assert!(!warm([r as f32, g as f32, b as f32]), "warm text at {x},{y}: {:?}", buf[(x, y)].symbol());
+                }
+            }
+        }
+    }
+    // and with people waiting there is some (the stripes, lamps, ages)
+    let c = crowd(now);
+    let mut v = View::default();
+    frame(&c, &mut v, (200, 53), (true, false), 30.0);
+    assert!(v.art.px.iter().any(|p| warm(*p)));
+}
+
+/// A lamp changes colour over 0.4 s, never in one frame.
+#[test]
+fn lamps_fade_between_states() {
+    let now = T0 + 30.0;
+    let mut c = crowd(now);
+    let i = c.s.iter().position(|s| s.state == crate::tokens::AgentState::Working).unwrap();
+    let id = c.s[i].id.clone();
+    let mut v = View::default();
+    frame(&c, &mut v, (200, 53), (true, false), 30.0);
+    let before = v.lamps[&id].shown;
+    c.s[i].state = crate::tokens::AgentState::Idle;
+    let b = board::build(&Feed { sessions: &c.s, page: &c.p, projects: &c.m, total: &c.t, now }, &mut v.order);
+    let target = draw::lamp_c(&b.agents[b.find(&id).unwrap()], now);
+    let mut last = before;
+    for k in 1..=8 {
+        let t = 30.0 + k as f64 * 0.0625;
+        let b = board::build(&Feed { sessions: &c.s, page: &c.p, projects: &c.m, total: &c.t, now }, &mut v.order);
+        let cols = lamps(&mut v, &b, now, t, false);
+        let cur = cols[b.find(&id).unwrap()];
+        let step = (0..3).map(|j| (cur[j] - last[j]).abs()).fold(0.0, f32::max);
+        let span = (0..3).map(|j| (target[j] - before[j]).abs()).fold(0.0, f32::max);
+        assert!(step <= span * 0.2 + 1.0, "frame {k}: the lamp jumped {step} of {span}");
+        last = cur;
+    }
+    assert!((0..3).all(|j| (last[j] - target[j]).abs() < 1.0), "it arrives within 0.5 s");
+}
+
+/// The text board at the smallest sizes keeps its first answers: who needs you and the agents.
+#[test]
+fn the_text_board_fits_small_windows() {
+    let c = crowd(T0 + 30.0);
+    for (w, h) in [(80u16, 22u16), (60, 18), (100, 30), (119, 37), (40, 6)] {
+        let mut v = View::default();
+        let buf = frame(&c, &mut v, (w, h), (false, false), 30.0);
+        let text: String = (0..h).map(|y| (0..w).map(|x| buf[(x, y)].symbol().to_string()).collect::<String>() + "\n").collect();
+        assert!(text.contains("need you"), "{w}x{h}:\n{text}");
+        if h >= 18 {
+            assert!(text.contains("NEED YOU") && text.contains("AGENTS"), "{w}x{h}:\n{text}");
+        }
+    }
+}
+
+/// Frame cost at 200×53 and 120×38, standard and HD (ignored; run with --release).
+#[test]
+#[ignore]
+fn works_bench() {
+    let c = crowd(T0 + 30.0);
+    for (size, hd) in [((200u16, 53u16), false), ((200, 53), true), ((120, 38), false), ((120, 38), true)] {
+        let mut v = View::default();
+        frame(&c, &mut v, size, (true, hd), 30.0);
+        let n = 200;
+        let t0 = std::time::Instant::now();
+        for k in 0..n {
+            frame(&c, &mut v, size, (true, hd), 30.0 + k as f64 / 8.0);
+        }
+        let ms = t0.elapsed().as_secs_f64() * 1000.0 / n as f64;
+        println!("BENCH works {}x{} {}: {ms:.2} ms/frame", size.0, size.1, if hd { "HD" } else { "std" });
+    }
+}

@@ -268,6 +268,9 @@ pub(super) fn play(sc: &Sc, fps: f64, look: &mut dyn FnMut(&App, &Shot, usize)) 
                 let art = &app.tokv.art;
                 imgs.extend([(&art.jar, art.jar_at), (&art.shelf, art.shelf_at)].into_iter().filter_map(|(c, r)| r.map(|r| (c, r))));
             }
+            if let (Some(r), super::WORKS) = (app.works.art_at, app.view) {
+                imgs.push((&app.works.art, r));
+            }
         }
         look(&app, &Shot { buf: term.backend().buffer(), imgs }, k);
     }

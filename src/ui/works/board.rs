@@ -1,0 +1,463 @@
+//! The board's model: who is on it, in what order, and what each one shows. Pure (no drawing,
+//! no clock but `now`), so every rule here is tested on synthetic sessions.
+//!
+//! - **Who:** every session that is live (working, waiting, your turn) or was seen in the last
+//!   hour ([`PRESENT_S`]).
+//! - **The cabinet:** one drawer per agent, grouped by project, in the order they first came.
+//!   It is never re-sorted: [`Order`] remembers the order across frames, and a newcomer joins the
+//!   end of its project's group.
+//! - **The rail:** everyone waiting on you: asking first, then finished; oldest first within each.
+//! - **The top line:** how many need you, the oldest wait, how many ask, the quiet problems, and
+//!   today's ≈$ with its rate per hour.
+
+use crate::tokens::page::{Page, Sess};
+use crate::tokens::state::Activity;
+use crate::tokens::{AgentState, ProjTok, SessTok};
+use std::collections::HashMap;
+
+/// A session seen this recently (or live) has a drawer.
+pub const PRESENT_S: f64 = 3600.0;
+/// An idle session quiet this long is napping.
+pub const NAP_S: f64 = 1200.0;
+/// A working session with no output this long is stalled (quiet).
+pub const STALL_S: f64 = 300.0;
+
+/// What the board reads. `now`: unix seconds.
+pub struct Feed<'a> {
+    pub sessions: &'a [SessTok],
+    pub page: &'a Page,
+    pub projects: &'a HashMap<String, ProjTok>,
+    pub total: &'a ProjTok,
+    pub now: f64,
+}
+
+/// Why someone is on the rail.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Wait {
+    /// blocked on you: a permission or a question
+    Ask,
+    /// finished its turn: the next move is yours
+    Done,
+}
+
+/// What a drawer's lamp and words say.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Doing {
+    Wait(Wait),
+    Work(Activity),
+    Idle,
+    Nap,
+}
+
+/// The quiet problems: drawn still and grey (waiting stays the only loud thing).
+#[derive(Clone, PartialEq, Debug)]
+pub enum Prob {
+    None,
+    /// working, but no output for this many seconds
+    Stalled(f64),
+    /// the last turn ended in an error this many seconds ago
+    #[allow(dead_code)] // no log reader reports it yet
+    Crashed(f64),
+    /// rate-limited until this clock time ("14:05")
+    #[allow(dead_code)] // no log reader reports it yet
+    Limited(String),
+    /// compacting its context right now
+    Compacting,
+}
+
+#[derive(Clone, Debug)]
+pub struct Agent {
+    pub id: String,
+    /// "claude", "codex", "gemini" …
+    pub provider: String,
+    pub project: String,
+    /// short model name ("opus-5.5"), or the family when the page doesn't list the session
+    pub model: String,
+    /// the task's name, or the session's short id until it is known
+    pub name: String,
+    pub doing: Doing,
+    /// the kind of its current / last tool call (what a waiting agent's pending call is)
+    pub act: Activity,
+    /// when the current state began (unix secs)
+    pub since: f64,
+    /// context fill 0..1, when known
+    pub ctx: Option<f32>,
+    /// ≈$ of the session so far, when its model is priced
+    pub cost: Option<f64>,
+    /// when the session began
+    pub first: f64,
+    /// the pending tool call ("Bash: rm -rf .cache/auth"), when known
+    pub ask: Option<String>,
+    pub branch: Option<String>,
+    pub last_msg: Option<String>,
+    pub prob: Prob,
+}
+
+impl Agent {
+    pub fn waiting(&self) -> Option<Wait> {
+        match self.doing {
+            Doing::Wait(w) => Some(w),
+            _ => None,
+        }
+    }
+    /// Seconds waited (0 when not waiting).
+    pub fn wait_age(&self, now: f64) -> f64 {
+        if self.waiting().is_some() { (now - self.since).max(0.0) } else { 0.0 }
+    }
+}
+
+/// One project's group in the cabinet.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Group {
+    pub name: String,
+    pub n: usize,
+    pub waiting: usize,
+    /// ≈$ today
+    pub cost: Option<f64>,
+}
+
+/// The top line's numbers.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Top {
+    pub agents: usize,
+    pub need: usize,
+    pub asking: usize,
+    /// the longest wait, seconds
+    pub oldest: f64,
+    pub quiet: usize,
+    pub crashed: usize,
+    pub limited: usize,
+    pub cost_today: Option<f64>,
+    pub per_hour: Option<f64>,
+    /// work tokens today
+    pub tokens: u64,
+}
+
+#[derive(Clone, Debug, Default)]
+pub struct Board {
+    /// cabinet order: grouped by project, never re-sorted
+    pub agents: Vec<Agent>,
+    pub groups: Vec<Group>,
+    /// the rail: indices into `agents`
+    pub tickets: Vec<usize>,
+    pub top: Top,
+}
+
+impl Board {
+    pub fn find(&self, id: &str) -> Option<usize> {
+        self.agents.iter().position(|a| a.id == id)
+    }
+}
+
+/// The cabinet's memory: projects and sessions in the order they first came.
+#[derive(Default, Debug, Clone)]
+pub struct Order {
+    projects: Vec<String>,
+    ids: Vec<String>,
+}
+
+/// "◆a3f9c1": a session's short id (the app's usual tag).
+pub fn short_id(id: &str) -> String {
+    format!("◆{}", id.chars().take(6).collect::<String>())
+}
+
+fn doing_of(s: &SessTok, now: f64) -> Doing {
+    match s.state {
+        AgentState::Waiting => Doing::Wait(Wait::Ask),
+        AgentState::YourTurn => Doing::Wait(Wait::Done),
+        AgentState::Working => Doing::Work(s.activity),
+        AgentState::Idle => {
+            if now - s.last_ts >= NAP_S {
+                Doing::Nap
+            } else {
+                Doing::Idle
+            }
+        }
+    }
+}
+
+fn agent_of(s: &SessTok, sess: Option<&Sess>, now: f64) -> Agent {
+    let doing = doing_of(s, now);
+    Agent {
+        id: s.id.clone(),
+        provider: s.agent.clone(),
+        project: if s.project.is_empty() { "(no project)".into() } else { s.project.clone() },
+        model: sess.map(|x| x.model.clone()).filter(|m| !m.is_empty()).unwrap_or_else(|| s.model.clone()),
+        name: short_id(&s.id),
+        doing,
+        act: s.activity,
+        since: if s.state_since > 0.0 { s.state_since } else { s.last_ts },
+        ctx: sess.and_then(|x| x.fill()),
+        cost: sess.and_then(|x| x.cost),
+        first: sess.map(|x| x.first).filter(|f| *f > 0.0).unwrap_or(s.last_ts),
+        ask: None,
+        branch: None,
+        last_msg: None,
+        prob: if s.state == AgentState::Working && now - s.last_ts >= STALL_S { Prob::Stalled(now - s.last_ts) } else { Prob::None },
+    }
+}
+
+/// Work tokens over the last 60 minutes, from the page's local-hour buckets: this hour so far
+/// plus the unexpired part of the one before. None when the page has no hours (a demo page).
+fn last_hour(p: &Page, now: f64) -> Option<u64> {
+    let today = p.hours.last()?;
+    let h = p.hour as usize % 24;
+    let into = (now as i64 + crate::tokens::util::utc_offset(now as i64)).rem_euclid(3600) as f64 / 3600.0;
+    let before = if h > 0 { today[h - 1] } else { p.hours.iter().rev().nth(1).map_or(0, |d| d[23]) };
+    Some(today[h] + (before as f64 * (1.0 - into)).round() as u64)
+}
+
+/// Build the board from the summary. `order` keeps the cabinet's order across calls.
+pub fn build(f: &Feed, order: &mut Order) -> Board {
+    let now = f.now;
+    let by_id: HashMap<&str, &Sess> = f.page.sess.iter().map(|s| (s.id.as_str(), s)).collect();
+    let mut present: Vec<Agent> = f
+        .sessions
+        .iter()
+        .filter(|s| s.state != AgentState::Idle || now - s.last_ts < PRESENT_S)
+        .map(|s| agent_of(s, by_id.get(s.id.as_str()).copied(), now))
+        .collect();
+    // newcomers join in the order they began (a stable first order on the very first call)
+    present.sort_by(|a, b| a.first.total_cmp(&b.first).then(a.id.cmp(&b.id)));
+    order.ids.retain(|id| present.iter().any(|a| &a.id == id));
+    for a in &present {
+        if !order.ids.contains(&a.id) {
+            order.ids.push(a.id.clone());
+        }
+    }
+    order.projects.retain(|p| present.iter().any(|a| &a.project == p));
+    for id in &order.ids {
+        let p = &present.iter().find(|a| &a.id == id).expect("present").project;
+        if !order.projects.contains(p) {
+            order.projects.push(p.clone());
+        }
+    }
+    let rank: HashMap<&str, usize> = order.ids.iter().enumerate().map(|(i, id)| (id.as_str(), i)).collect();
+    let prank: HashMap<&str, usize> = order.projects.iter().enumerate().map(|(i, p)| (p.as_str(), i)).collect();
+    present.sort_by_key(|a| (prank[a.project.as_str()], rank[a.id.as_str()]));
+    let groups = order
+        .projects
+        .iter()
+        .map(|p| {
+            let mine = present.iter().filter(|a| &a.project == p);
+            Group {
+                name: p.clone(),
+                n: mine.clone().count(),
+                waiting: mine.filter(|a| a.waiting().is_some()).count(),
+                cost: f.projects.get(p).map(|t| t.cost_today).filter(|c| *c > 0.0),
+            }
+        })
+        .collect();
+    let mut tickets: Vec<usize> = (0..present.len()).filter(|&i| present[i].waiting().is_some()).collect();
+    tickets.sort_by(|&a, &b| {
+        let (x, y) = (&present[a], &present[b]);
+        (x.waiting() != Some(Wait::Ask)).cmp(&(y.waiting() != Some(Wait::Ask))).then(x.since.total_cmp(&y.since)).then(x.id.cmp(&y.id))
+    });
+    let cost_today = (f.total.cost_today > 0.0).then_some(f.total.cost_today);
+    let work = f.total.today.work();
+    // spend over the last hour at today's price per token (the 5-minute rate swings too much)
+    let hour = last_hour(f.page, now).map(|t| t as f64).unwrap_or(f.total.rate as f64 * 60.0);
+    let per_hour = cost_today.filter(|_| work > 0 && hour > 0.0).map(|c| c / work as f64 * hour);
+    let top = Top {
+        agents: present.len(),
+        need: tickets.len(),
+        asking: tickets.iter().filter(|&&i| present[i].waiting() == Some(Wait::Ask)).count(),
+        oldest: tickets.iter().map(|&i| present[i].wait_age(now)).fold(0.0, f64::max),
+        quiet: present.iter().filter(|a| matches!(a.prob, Prob::Stalled(_))).count(),
+        crashed: present.iter().filter(|a| matches!(a.prob, Prob::Crashed(_))).count(),
+        limited: present.iter().filter(|a| matches!(a.prob, Prob::Limited(_))).count(),
+        cost_today,
+        per_hour,
+        tokens: work,
+    };
+    Board { agents: present, groups, tickets, top }
+}
+
+// ------------------------------------------------------------------ words
+
+/// A wait's age, short ("36s", "9m", "2h").
+pub fn age(secs: f64) -> String {
+    let s = secs.max(0.0) as u64;
+    if s < 60 {
+        format!("{}s", s.max(1))
+    } else if s < 3600 {
+        format!("{}m", s / 60)
+    } else {
+        format!("{}h", s / 3600)
+    }
+}
+
+/// What a working agent is doing, in one word.
+pub fn verb(a: Activity) -> &'static str {
+    match a {
+        Activity::Writing => "write",
+        Activity::Reading => "read",
+        Activity::Thinking => "think",
+        Activity::Running => "run",
+        Activity::Web => "web",
+        Activity::Delegating => "helpers",
+        Activity::None => "work",
+    }
+}
+
+/// "$7.37", "$14", "$1.2k".
+pub fn money(v: f64) -> String {
+    if v >= 9_999.5 {
+        format!("${:.0}k", v / 1000.0)
+    } else if v >= 999.5 {
+        format!("${:.1}k", v / 1000.0)
+    } else if v >= 99.95 {
+        format!("${v:.0}")
+    } else {
+        format!("${v:.2}")
+    }
+}
+
+/// The rail's one line for a ticket: the ask, or what finished.
+pub fn ask_line(a: &Agent) -> String {
+    match (a.waiting(), &a.ask) {
+        (Some(Wait::Ask), Some(s)) => s.clone(),
+        (Some(Wait::Ask), None) => match ask_verb(a) {
+            Some(v) => format!("asks you · {v}"),
+            None => "asks you".into(),
+        },
+        (Some(Wait::Done), _) => match &a.last_msg {
+            Some(m) => format!("done · {m}"),
+            None => "done · your turn".into(),
+        },
+        (None, _) => String::new(),
+    }
+}
+
+/// The kind of tool a waiting agent stopped at, when the log said (its pending call's kind).
+fn ask_verb(a: &Agent) -> Option<&'static str> {
+    match a.act {
+        Activity::None | Activity::Thinking | Activity::Delegating => None,
+        k => Some(verb(k)),
+    }
+}
+
+#[cfg(test)]
+pub(crate) mod tests {
+    use super::*;
+
+    pub fn sess(id: &str, project: &str, state: AgentState, since_ago: f64, now: f64) -> SessTok {
+        SessTok {
+            agent: "claude".into(),
+            id: id.into(),
+            project: project.into(),
+            model: "opus".into(),
+            today: 10_000,
+            rate: 100.0,
+            last_ts: now - 5.0,
+            state,
+            state_since: now - since_ago,
+            activity: Activity::Thinking,
+            act_since: now - 3.0,
+        }
+    }
+
+    fn feed<'a>(s: &'a [SessTok], p: &'a Page, m: &'a HashMap<String, ProjTok>, t: &'a ProjTok, now: f64) -> Feed<'a> {
+        Feed { sessions: s, page: p, projects: m, total: t, now }
+    }
+
+    #[test]
+    fn the_rail_puts_asking_first_then_finished_oldest_first() {
+        let now = 1_000_000.0;
+        use AgentState::*;
+        let s = vec![
+            sess("d1", "web-app", YourTurn, 500.0, now),
+            sess("a1", "demo-lab", Waiting, 30.0, now),
+            sess("w1", "demo-lab", Working, 10.0, now),
+            sess("d2", "web-app", YourTurn, 60.0, now),
+            sess("a2", "api-server", Waiting, 400.0, now),
+        ];
+        let (p, m, t) = (Page::default(), HashMap::new(), ProjTok::default());
+        let b = build(&feed(&s, &p, &m, &t, now), &mut Order::default());
+        let ids: Vec<&str> = b.tickets.iter().map(|&i| b.agents[i].id.as_str()).collect();
+        assert_eq!(ids, ["a2", "a1", "d1", "d2"]);
+        assert_eq!((b.top.need, b.top.asking), (4, 2));
+        assert_eq!(b.top.oldest, 500.0);
+    }
+
+    #[test]
+    fn the_cabinet_never_re_sorts_and_newcomers_join_their_project() {
+        let now = 1_000_000.0;
+        use AgentState::*;
+        let mut s = vec![sess("p1", "web-app", Working, 10.0, now), sess("q1", "demo-lab", Working, 10.0, now), sess("p2", "web-app", Idle, 10.0, now)];
+        let (p, m, t) = (Page::default(), HashMap::new(), ProjTok::default());
+        let mut o = Order::default();
+        let b = build(&feed(&s, &p, &m, &t, now), &mut o);
+        let ids = |b: &Board| b.agents.iter().map(|a| a.id.clone()).collect::<Vec<_>>();
+        let first = ids(&b);
+        // grouped by project: each project's agents together
+        let projs: Vec<&str> = b.agents.iter().map(|a| a.project.as_str()).collect();
+        let mut seen: Vec<&str> = vec![];
+        for p in &projs {
+            if seen.last() != Some(p) {
+                assert!(!seen.contains(p), "{p} split in two: {projs:?}");
+                seen.push(p);
+            }
+        }
+        // states change, a wait starts: same order
+        s[0].state = Waiting;
+        s[2].state = Working;
+        s.reverse();
+        let b = build(&feed(&s, &p, &m, &t, now + 5.0), &mut o);
+        assert_eq!(ids(&b), first);
+        // a newcomer in web-app joins the end of web-app's group
+        s.push(sess("p3", "web-app", Working, 1.0, now));
+        let b = build(&feed(&s, &p, &m, &t, now + 6.0), &mut o);
+        let i3 = b.find("p3").unwrap();
+        assert_eq!(b.agents[i3 - 1].project, "web-app");
+        assert!(b.agents.get(i3 + 1).is_none_or(|a| a.project != "web-app"));
+        // one leaves: the rest keep their order
+        s.retain(|x| x.id != "q1");
+        let b = build(&feed(&s, &p, &m, &t, now + 7.0), &mut o);
+        let mut want = first.clone();
+        want.retain(|x| x != "q1");
+        want.insert(want.iter().position(|x| x == "p2").unwrap() + 1, "p3".into());
+        assert_eq!(ids(&b), want);
+    }
+
+    #[test]
+    fn old_idle_sessions_leave_the_board_and_quiet_ones_nap() {
+        let now = 1_000_000.0;
+        let mut a = sess("a", "x", AgentState::Idle, 10.0, now);
+        a.last_ts = now - PRESENT_S - 1.0;
+        let mut b = sess("b", "x", AgentState::Idle, 10.0, now);
+        b.last_ts = now - NAP_S - 1.0;
+        let c = sess("c", "x", AgentState::Idle, 10.0, now);
+        let s = vec![a, b, c];
+        let (p, m, t) = (Page::default(), HashMap::new(), ProjTok::default());
+        let bd = build(&feed(&s, &p, &m, &t, now), &mut Order::default());
+        assert!(bd.find("a").is_none());
+        assert_eq!(bd.agents[bd.find("b").unwrap()].doing, Doing::Nap);
+        assert_eq!(bd.agents[bd.find("c").unwrap()].doing, Doing::Idle);
+    }
+
+    #[test]
+    fn spend_per_hour_follows_the_last_hour() {
+        let now = 1_000_000.0;
+        let s = vec![sess("a", "x", AgentState::Working, 10.0, now)];
+        let p = Page::default();
+        let mut t = ProjTok { cost_today: 10.0, rate: 1000.0, ..Default::default() };
+        t.today.output = 100_000;
+        let m = HashMap::new();
+        let b = build(&feed(&s, &p, &m, &t, now), &mut Order::default());
+        // $10 per 100k tokens, 1k tokens a minute: $0.10 a minute, $6 an hour
+        assert!((b.top.per_hour.unwrap() - 6.0).abs() < 1e-9);
+        // with hour buckets it is the last 60 minutes: all of this hour, the rest of the last
+        let mut p = Page { hour: 10, hours: vec![[0; 24]], ..Default::default() };
+        p.hours[0][9] = 60_000;
+        p.hours[0][10] = 30_000;
+        let off = crate::tokens::util::utc_offset(now as i64) as f64;
+        let into = (now + off).rem_euclid(3600.0) / 3600.0;
+        let b = build(&feed(&s, &p, &m, &t, now), &mut Order::default());
+        let want = 10.0 / 100_000.0 * (30_000.0 + (60_000.0 * (1.0 - into)).round());
+        assert!((b.top.per_hour.unwrap() - want).abs() < 1e-9);
+        assert_eq!(age(36.4), "36s");
+        assert_eq!(age(9.0 * 60.0 + 5.0), "9m");
+        assert_eq!(money(14.75), "$14.75");
+    }
+}

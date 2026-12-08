@@ -1,0 +1,301 @@
+//! 8 · The Rootworks: for someone running 10–30 coding agents at once, "who needs me, about
+//! what, and where", at a glance (docs/design.md, "The Rootworks").
+//!
+//! This is the board (round 5's first stage):
+//! - **the top line:** how many need you, the oldest wait, how many ask, the quiet problems,
+//!   ≈$ today and per hour;
+//! - **the ticket rail:** everyone waiting on you, asking first, then finished; oldest first
+//!   within each. Each ticket has its number (`1`–`9` picks it), a glyph (`?` asks, `✉`
+//!   finished), the task, the project, what it asks, and how long it has waited, amber to red;
+//! - **the cabinet:** a drawer per agent, grouped by project and never re-sorted: its lamp (the
+//!   state; blinking while it asks you), its vial (the context: sap green, yellow from 75%, a red
+//!   top from 90%), its name, what it is doing;
+//! - **the focus card:** `↑` `↓` or a click picks an agent: its drawer is outlined and a card
+//!   shows the branch, context, the ask or what it does, its last message, spend and running time.
+//!   `⏎` opens its details on the Tokens page.
+//!
+//! At 200×55 drawers are two rows; at 120×40 one line, the tag that matters on the right; below
+//! that the board becomes text ([`text`]). Motion is on the clock: the asking lamp's blink, the
+//! finished one's breath, a bubble in each working vial, lamps fading 0.4 s between states. Calm
+//! mode draws all of them still.
+
+pub mod board;
+pub mod demo;
+mod draw;
+pub mod layout;
+mod text;
+
+use crate::ui::App;
+use crate::ui::canvas::Canvas;
+use crate::ui::color::{Palette, Rgb, mix};
+use crate::ui::views::Pen;
+use board::{Board, Doing, Feed, Order};
+use layout::Mode;
+use ratatui::buffer::Buffer;
+use ratatui::crossterm::event::KeyCode;
+use ratatui::layout::Rect;
+use std::collections::HashMap;
+
+/// A lamp fades this long between states.
+const LAMP_FADE: f64 = 0.4;
+
+/// The view's own state (kept on the App).
+pub struct View {
+    /// the picked agent (session id)
+    pub sel: Option<String>,
+    order: Order,
+    /// each agent's lamp
+    lamps: HashMap<String, Lamp>,
+    /// last frame's hit boxes (absolute cells → session id), ticket ids and cabinet order
+    hits: Vec<(Rect, String)>,
+    tickets: Vec<String>,
+    cabinet: Vec<String>,
+    /// the board's picture (graphics terminals) and where it goes (absolute cells)
+    pub art: Canvas,
+    pub art_at: Option<Rect>,
+    /// something on the board moves (frames needed)
+    pub moves: bool,
+}
+
+impl Default for View {
+    fn default() -> Self {
+        let mut art = Canvas::new(1, 1);
+        art.pxc = 2;
+        art.pyr = 4;
+        View { sel: None, order: Order::default(), lamps: HashMap::new(), hits: vec![], tickets: vec![], cabinet: vec![], art, art_at: None, moves: false }
+    }
+}
+
+impl std::fmt::Debug for View {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "works::View {{ sel: {:?}, art_at: {:?} }}", self.sel, self.art_at)
+    }
+}
+
+/// What the board draws from.
+pub struct Inputs<'a> {
+    pub feed: Feed<'a>,
+    /// the frame clock (seconds)
+    pub t: f64,
+    pub calm: bool,
+    pub graphics: bool,
+    pub hd: bool,
+    pub show_cost: bool,
+    /// one line about the machine, for the text board
+    pub machine: String,
+}
+
+/// A drawer's lamp: the state it shows, since when (frame clock), the colour it fades from, and
+/// the colour it showed last frame.
+#[derive(Clone, Copy, Debug)]
+struct Lamp {
+    kind: u8,
+    t0: f64,
+    from: Rgb,
+    shown: Rgb,
+}
+
+/// A lamp state's code (a change starts a fade).
+fn lamp_kind(a: &board::Agent) -> u8 {
+    match a.doing {
+        Doing::Wait(board::Wait::Ask) => 1,
+        Doing::Wait(board::Wait::Done) => 2,
+        Doing::Work(_) if matches!(a.prob, board::Prob::Stalled(_)) => 3,
+        Doing::Work(_) => 4,
+        Doing::Idle => 5,
+        Doing::Nap => 6,
+    }
+}
+
+/// Each agent's lamp colour this frame, fading 0.4 s from its last state's colour.
+fn lamps(v: &mut View, b: &Board, now: f64, t: f64, calm: bool) -> Vec<Rgb> {
+    let mut out = Vec::with_capacity(b.agents.len());
+    for a in &b.agents {
+        let target = draw::lamp_c(a, now);
+        let kind = lamp_kind(a);
+        let e = v.lamps.entry(a.id.clone()).or_insert(Lamp { kind, t0: f64::NEG_INFINITY, from: target, shown: target });
+        if e.kind != kind {
+            // fade from what it showed a moment ago
+            e.from = e.shown;
+            e.kind = kind;
+            e.t0 = t;
+        }
+        let u = if calm { 1.0 } else { ((t - e.t0) / LAMP_FADE).clamp(0.0, 1.0) as f32 };
+        e.shown = mix(e.from, target, u);
+        out.push(e.shown);
+    }
+    v.lamps.retain(|id, _| b.agents.iter().any(|a| &a.id == id));
+    out
+}
+
+/// One frame of the board in `p`'s area.
+pub fn draw(p: &mut Pen, inp: &Inputs, v: &mut View) {
+    let b = board::build(&inp.feed, &mut v.order);
+    let now = inp.feed.now;
+    let sel = v.sel.as_ref().and_then(|id| b.find(id));
+    if sel.is_none() {
+        v.sel = None;
+    }
+    let lamp_cols = lamps(v, &b, now, inp.t, inp.calm);
+    let fading = !inp.calm && v.lamps.values().any(|l| inp.t - l.t0 < LAMP_FADE);
+    let (w, h) = (p.area.width, p.area.height);
+    let mode = layout::mode(w, h);
+    let hits = if mode == Mode::Text {
+        v.art_at = None;
+        let tf = text::Text { b: &b, now, t: inp.t, calm: inp.calm, sel, lamps: &lamp_cols, show_cost: inp.show_cost, machine: &inp.machine };
+        text::draw(p, &tf)
+    } else {
+        let g = layout::geo(w, h, mode);
+        let pl = layout::place(&g, &b);
+        let fr = draw::Frame { b: &b, g: &g, pl: &pl, now, t: inp.t, calm: inp.calm, sel, lamps: &lamp_cols, show_cost: inp.show_cost };
+        if inp.graphics {
+            let k = if inp.hd { 2 } else { 1 };
+            v.art.pxc = 2 * k;
+            v.art.pyr = 4 * k;
+            v.art.resize(w as i32 * 2 * k, h as i32 * 4 * k);
+            v.art_at = Some(p.area);
+            let mut px = draw::Px { cv: &mut v.art, k };
+            draw::board(p, Some(&mut px), &fr)
+        } else {
+            v.art_at = None;
+            draw::board(p, None, &fr)
+        }
+    };
+    let asking = b.agents.iter().any(|a| matches!(a.doing, Doing::Wait(_)));
+    let bubbles = inp.graphics && mode != Mode::Text && b.agents.iter().any(|a| matches!(a.doing, Doing::Work(_)) && a.ctx.is_some());
+    v.moves = !inp.calm && (asking || bubbles || fading);
+    v.hits = hits.into_iter().map(|(r, i)| (r, b.agents[i].id.clone())).collect();
+    v.tickets = b.tickets.iter().map(|&i| b.agents[i].id.clone()).collect();
+    v.cabinet = b.agents.iter().map(|a| a.id.clone()).collect();
+}
+
+/// "cpu 47% · mem 24.1/36G · swap 1.2G · load 5.2"
+fn machine_line(app: &App) -> String {
+    let s = &app.m.snap;
+    if app.m.ticks == 0 {
+        return String::new();
+    }
+    let g = |b: u64| b as f64 / (1u64 << 30) as f64;
+    let used = s.mem.app + s.mem.wired + s.mem.compressed;
+    let mut v = vec![format!("cpu {:.0}%", s.machine * 100.0), format!("mem {:.1}/{:.0}G", g(used), g(s.mem.total))];
+    if s.mem.swap_used > 0 {
+        v.push(format!("swap {:.1}G", g(s.mem.swap_used)));
+    }
+    if let Some(gpu) = s.gpu {
+        v.push(format!("gpu {gpu:.0}%"));
+    }
+    v.push(format!("load {:.1}", s.load));
+    v.join(" · ")
+}
+
+/// The page, in the body area of view 8.
+pub fn draw_view(buf: &mut Buffer, area: Rect, app: &mut App, fade: f32) {
+    let now = app.m.snap.when;
+    // --demo: a made-up crowd of 30 (the summary's own two sessions are too few to show the board)
+    let crowd = app.script.as_ref().map(|_| demo::crowd(now));
+    let tok = &app.tok;
+    let feed = match &crowd {
+        Some((s, p, m, t)) => Feed { sessions: s, page: p, projects: m, total: t, now },
+        None => Feed { sessions: &tok.sessions, page: &tok.page, projects: &tok.projects, total: &tok.total, now },
+    };
+    let inp = Inputs { feed, t: app.t, calm: app.calm, graphics: app.graphics(), hd: app.hd(), show_cost: app.tok_value, machine: machine_line(app) };
+    let pal: &Palette = &app.pal;
+    let mut p = Pen { buf, area, pal, fade };
+    draw(&mut p, &inp, &mut app.works);
+}
+
+/// What a key did on this view.
+#[derive(Debug, PartialEq)]
+pub enum Key {
+    /// not ours: the app's usual keys
+    Pass,
+    Done,
+    /// open this session's details (the Tokens page)
+    Details(String),
+    Flash(String),
+}
+
+pub fn key(v: &mut View, code: KeyCode) -> Key {
+    match code {
+        KeyCode::Char(c @ '1'..='9') => {
+            let n = c as usize - '0' as usize;
+            match v.tickets.get(n - 1) {
+                Some(id) => {
+                    v.sel = Some(id.clone());
+                    Key::Done
+                }
+                None => Key::Flash(if v.tickets.is_empty() { "no one waits".into() } else { format!("no ticket {n} (tab or shift-tab for other views)") }),
+            }
+        }
+        KeyCode::Down | KeyCode::Char('j') => {
+            step(v, 1);
+            Key::Done
+        }
+        KeyCode::Up | KeyCode::Char('k') => {
+            step(v, -1);
+            Key::Done
+        }
+        KeyCode::Esc if v.sel.is_some() => {
+            v.sel = None;
+            Key::Done
+        }
+        KeyCode::Enter => match &v.sel {
+            Some(id) => Key::Details(id.clone()),
+            None => Key::Flash("pick an agent first (↑↓, 1-9 or a click)".into()),
+        },
+        _ => Key::Pass,
+    }
+}
+
+/// Move the pick through the cabinet's order.
+fn step(v: &mut View, d: i32) {
+    let n = v.cabinet.len() as i32;
+    if n == 0 {
+        return;
+    }
+    let cur = v.sel.as_ref().and_then(|id| v.cabinet.iter().position(|c| c == id));
+    let next = match cur {
+        Some(i) => (i as i32 + d).clamp(0, n - 1),
+        None if d > 0 => 0,
+        None => n - 1,
+    };
+    v.sel = Some(v.cabinet[next as usize].clone());
+}
+
+/// A mouse click at an absolute cell: picks what is there (a ticket or a drawer), or clears the
+/// pick on empty board. True when it changed something.
+pub fn click(v: &mut View, col: u16, row: u16) -> bool {
+    let hit = v.hits.iter().find(|(r, _)| col >= r.x && col < r.x + r.width && row >= r.y && row < r.y + r.height).map(|h| h.1.clone());
+    match hit {
+        Some(id) if v.sel.as_ref() == Some(&id) => false,
+        Some(id) => {
+            v.sel = Some(id);
+            true
+        }
+        None => v.sel.take().is_some(),
+    }
+}
+
+pub fn hints(v: &View) -> &'static str {
+    if v.sel.is_some() {
+        "1-9 ticket · ↑↓ pick · ⏎ details · esc close · tab views"
+    } else {
+        "1-9 ticket · ↑↓ pick · click a drawer · tab views"
+    }
+}
+
+/// Script keys for snapshots and tests: digits pick tickets, `d` ↓, `u` ↑, `e` ⏎ is ignored.
+pub fn script(v: &mut View, keys: &str) {
+    for c in keys.chars() {
+        let code = match c {
+            'd' => KeyCode::Down,
+            'u' => KeyCode::Up,
+            'x' => KeyCode::Esc,
+            c => KeyCode::Char(c),
+        };
+        let _ = key(v, code);
+    }
+}
+
+#[cfg(test)]
+mod tests;

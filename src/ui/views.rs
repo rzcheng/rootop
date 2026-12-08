@@ -1,4 +1,4 @@
-//! The six views. Text is laid out directly into the ratatui buffer.
+//! The views. Text is laid out directly into the ratatui buffer.
 use super::canvas::Canvas;
 use super::color::*;
 use super::garden::{SceneIn, St};
@@ -194,6 +194,7 @@ pub fn draw(f: &mut Frame, app: &mut App) {
         4 => disk(buf, body, app, panel_fade),
         super::TOKENS => super::tokens_view::draw_view(buf, body, app, panel_fade),
         super::BOTH => both(buf, body, app, panel_fade),
+        super::WORKS => super::works::draw_view(buf, body, app, panel_fade),
         // a new view must get its own arm here (and in `footer`)
         v => debug_assert!(false, "no draw arm for view {v}"),
     }
@@ -305,6 +306,7 @@ fn footer(buf: &mut Buffer, area: Rect, app: &App) {
         3 => "←→ scrub · ⏎ details at cursor · 12h kept in memory",
         4 => "sizes are blocks on disk · rootop never deletes",
         super::TOKENS | super::BOTH => super::tokens_view::hints(&app.tokv),
+        super::WORKS => super::works::hints(&app.works),
         _ => "",
     };
     // v2 rewind: its keys in the garden views (`\` first while rewound)
