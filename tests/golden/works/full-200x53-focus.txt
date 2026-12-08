@@ -1,54 +1,54 @@
- 30 agents  ● 6 need you  oldest 1m  5 asking  · 1 quiet  · 1 crashed  · 1 limited                                                                                              ≈$104 today · ≈$66.78/h  │33b0c383b7d5e61c
-  │b933a70270d0d355
-   1 ? Split the user serv… api-server   fetch docs.example.com                                                                                                                                     1m  │a0db44708e664fe3
-   2 ? Fix the login redir… web-app      run python train.py --lr 3e-4                                                                                                                             43s  │05a3170402bb234e
-   3 ? Add a search index   docs-site    write migrations/0042.sql                                                                                                                                 41s  │fd9e3d2c479172fa
-   4 ? Fix the N+1 in repo… api-server   run cargo test --workspace                                                                                                                                35s  │fd9e3d2c479172fa
-   5 ? Cache the tokenizer  demo-lab     run python train.py --lr 3e-4                                                                                                                              6s  │87d9be6b694f3d3d
-   6 ✉ ◆b22958              demo-lab     done · your turn                                                                                                                                           1m  │5a429b0fc86498c3
-  │b933a70270d0d355
-  demo-lab 10 ●2     $30.24   web-app 8 ●1       $31.70   docs-site 5 ●1     $13.98   api-server 7 ●2    $27.81  │a8746400a34a963b
-     Write the ablation ta…      Write the onboarding …      Proofread the guides        Paginate the orders q…  │dca715c949fd1d42
-     quiet 6m                    helpers                     nap                         think  │3559e55d0c23732c
-     Sweep the learning-ra…      Shrink the bundle           ◆479327                     Fix the N+1 in reports  │9ee78b26884caf3e
-     write                       read                        work                        asks 35s  │74862238fef6bcde
-     Profile the training …      Fix the login redirect  │cd2cf952f26340c8
-     run                         asks 43s                  Fix the login redirect  web-app  claude opus-5.5  │b37def7f319505f6
-     Fix the flaky seed te…      Migrate to the new ro…    branch feat/fix-the-login   ctx 43%  │556db29ec9215eb2
-     write                       work                      asks   run python train.py --lr 3e-4  │8751232599323cdb
-     Add checkpoint resume       Add a billing page        last   "I need your go-ahead for the next step."  │1ac0daac50a4c5b2
-     write                       write              76%    spend  ≈$6.89 · 1h25m running  │b1fb5cc622e2699e
-     Cache the tokenizer         Dark mode for settings    ⏎ details   esc close  │9c9c4c96443d6290
-     asks 6s                     read               93%  │a5b466ce15323f54
-     Tidy the data loader        Speed up the search b…                                  Rate-limit the upload…  │50e244dbe01e2f8f
-     nap                         think                                                   web                93%  │6173c1fb2c0aa2af
-     Port the eval script        Fix date formatting  │99b985b970baecc4
-     work                        limited till 4pm  │91d571614c82155a
-     ◆b22958  │3d6e20b441f0fa89
-     done 1m  │dea8edc1759f6327
-     Plot the loss curves  │4c489b1ceaf7ff1d
-     think              78%  │299834fa254f58e3
-  │2825b6b32bc132fe
-  │2825b6b32bc132fe
-  │2825b6b32bc132fe
-  │2825b6b32bc132fe
-  │2825b6b32bc132fe
-  │2825b6b32bc132fe
-  │2825b6b32bc132fe
-  │2825b6b32bc132fe
-  │2825b6b32bc132fe
-  │2825b6b32bc132fe
-  │2825b6b32bc132fe
-  │2825b6b32bc132fe
-  │2825b6b32bc132fe
-  │2825b6b32bc132fe
-  │2825b6b32bc132fe
-  │2825b6b32bc132fe
-  │2825b6b32bc132fe
-  │2825b6b32bc132fe
-  │2825b6b32bc132fe
-  │2825b6b32bc132fe
-  │2825b6b32bc132fe
-  │2825b6b32bc132fe
-  │29bb488b00f7858a
-art 400x212 at 0,0 200x53 cells: 2a438143267f29be
+ 30 agents  ● 6 need you  oldest 1m  5 asking  · 1 quiet  · 1 crashed  · 1 limited                                                                                              ≈$104 today · ≈$66.78/h  │209ebd7478afd946
+  │9abd44065942ac3d
+                                                                                                                                               1 ? Split the user serv… fetch docs.example.com      1m  │baccb9e493bf9651
+                                                                                                                                               2 ? Fix the login redir… run python train.py --lr … 43s  │4e484e8652625e18
+                                                                                                                                               3 ? Add a search index   write migrations/0042.sql  41s  │4b85afc207531ee4
+   bell porch 6 (+1 more)                   periscope 1                    study 3                                                             4 ? Fix the N+1 in repo… run cargo test --workspace 35s  │018981fc2dbdab70
+                                                                                                                                               5 ? Cache the tokenizer  run python train.py --lr 3… 6s  │8675ace816d028cf
+                                                                                                                                               6 ✉ ◆b22958              done · your turn            1m  │10cdc8fd485bcdc3
+  │9abd44065942ac3d
+                                                                                                                                              demo-lab 10 ●2      $30.24   docs-site 5 ●1      $13.98  │fdfa9a7e5a11e4a7
+                                                                                                                                                 Write the ablation tab…      Proofread the guides  │d803025e959ba4e5
+                                                                                                                                                 quiet 6m                     nap  │351b92498c5f33db
+                                                                                                                                                 Sweep the learning-rat…      ◆479327  │36eba10219689c03
+    1 1m    2 43s   3 41s  4 35s   5 6s                                                                                                          write                        work  │4841cba18a1e4ab9
+                                                                                                                                                 Profile the training s…      Add API reference pages  │7cdd613aeef73a6f
+                                                                                                                                                 run                          ✗ crashed 2m  │6e95955d73e1c4b9
+                                                                                                                                                 Fix the flaky seed test      Write the changelog  │36eba10219689c03
+                                                                                                                                                 write                        read  │2808740b51fb72ed
+                                                                                                                                                 Add checkpoint resume        Add a search index  │fae39bbaf24f35d3
+                                                                                                                                                 write                        asks 41s  │ad87e1cd4ab13bac
+                                                                                                                                                 Cache the tokenizer       api-server 7 ●2     $27.81  │69ad2311aa6e47a9
+   press 5 (+1 more)                        workshop 9 (+4 more)                                   hive 1                                        asks 6s                      Paginate the orders qu…  │b1577749b8a91025
+                                                                                                                                                 Tidy the data loader         think  │89764f1aa194262e
+                                                                                                                                                 nap                          Fix the N+1 in reports  │1a84ca2a8e515685
+                                                                                                                                                 Port the eval script         asks 35s  │8f95bae718ea8dbf
+                                                                                                                                                 work                         Add a health endpoint  │714070e2bb283516
+                                                                                                                                                 ◆b22958                      think  │60be738d46626240
+                                                                                                                                                 done 1m                      Add request tracing  │69b93d7e08d24142
+                                                                                                                                                 Plot the loss curves         work  │8483c196dfe17c8c
+                                                                                                                                                 think               78%      Split the user service  │7d7376b97cf9d8b6
+                                                                                                                                              web-app 8 ●1        $31.70      asks 1m             78%  │b00a969c4af37cb3
+                                                                                                                                                 Write the onboarding t…      Retry failed webhooks  │36eba10219689c03
+                                                                                                                                                 helpers                      think  │2808740b51fb72ed
+                                                                                                                                                 Shrink the bundle            Rate-limit the upload …  │36eba10219689c03
+                                                                                                                                                 read                         web                 93%  │43a02fb6f51f5e2f
+                                                                                                                                                 Fix the login redirect  │15f58002d994dca9
+                                                                                                                                                 asks 43s  │d70fe3aea71f1485
+   engine 1                                    hot spring 1                                     dorm 2                                           Migrate to the new rou…  │93b6ec2be521cb4e
+  │e4fcc734c22951c5
+                                                                                                                                               Fix the login redirect  web-app  claude opus-5.5  │d06b6149b143ee89
+                                                                                                                                               branch feat/fix-the-login   ctx 43%  │1e0520b53533d019
+                                                                                                                                               asks   run python train.py --lr 3e-4  │e60e2e683ad0c332
+                                                                                                                                               last   "I need your go-ahead for the next step."  │442cc741b6086b1f
+                                                                                                                                               spend  ≈$6.89 · 1h25m running  │25c8d816e368f941
+                                                                                                                                               ⏎ details   esc close  │1960da381ba2f955
+  │e4fcc734c22951c5
+                                                                                                                                                 limited till 4pm  │cd38682600a116ec
+  │10683985b174913d
+  │10683985b174913d
+  │10683985b174913d
+  │10683985b174913d
+  │10683985b174913d
+  │10683985b174913d
+art 400x212 at 0,0 200x53 cells: 63550f5a22d52147
