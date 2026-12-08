@@ -1,0 +1,194 @@
+//! A made-up crowd for `--demo` and the tests: 30 agents across four made-up projects
+//! (`demo-lab`, `web-app`, `api-server`, `docs-site`), scripted on the clock so people start and
+//! stop waiting, napping and working. Nothing here is real.
+
+use crate::tokens::page::{Live, Page, Sess};
+use crate::tokens::state::Activity;
+use crate::tokens::{AgentState, ProjTok, SessTok};
+use std::collections::HashMap;
+
+/// (project, provider, model family, short model)
+const ROSTER: [(&str, &str, &str, &str); 30] = [
+    ("demo-lab", "claude", "opus", "opus-5.5"),
+    ("demo-lab", "claude", "opus", "opus-5.5"),
+    ("demo-lab", "claude", "sonnet", "sonnet-5.5"),
+    ("demo-lab", "codex", "gpt-6", "gpt-6.1"),
+    ("demo-lab", "claude", "opus", "opus-5.5"),
+    ("demo-lab", "claude", "sonnet", "sonnet-5.5"),
+    ("demo-lab", "claude", "opus", "opus-5.5"),
+    ("demo-lab", "claude", "opus", "opus-5.5"),
+    ("demo-lab", "gemini", "gemini-pro", "gemini-2.5-pro"),
+    ("demo-lab", "claude", "sonnet", "sonnet-5.5"),
+    ("web-app", "claude", "opus", "opus-5.5"),
+    ("web-app", "claude", "sonnet", "sonnet-5.5"),
+    ("web-app", "claude", "opus", "opus-5.5"),
+    ("web-app", "codex", "gpt-6", "gpt-6.1"),
+    ("web-app", "claude", "opus", "opus-5.5"),
+    ("web-app", "claude", "sonnet", "sonnet-5.5"),
+    ("web-app", "claude", "opus", "opus-5.5"),
+    ("web-app", "claude", "haiku", "haiku-5.5"),
+    ("api-server", "claude", "opus", "opus-5.5"),
+    ("api-server", "claude", "opus", "opus-5.5"),
+    ("api-server", "claude", "sonnet", "sonnet-5.5"),
+    ("api-server", "claude", "sonnet", "sonnet-5.5"),
+    ("api-server", "codex", "gpt-6", "gpt-6.1"),
+    ("api-server", "claude", "opus", "opus-5.5"),
+    ("api-server", "claude", "opus", "opus-5.5"),
+    ("docs-site", "claude", "haiku", "haiku-5.5"),
+    ("docs-site", "claude", "sonnet", "sonnet-5.5"),
+    ("docs-site", "gemini", "gemini-pro", "gemini-2.5-pro"),
+    ("docs-site", "claude", "sonnet", "sonnet-5.5"),
+    ("docs-site", "claude", "opus", "opus-5.5"),
+];
+
+/// A stable 0..1 from a seed.
+fn h01(seed: u64) -> f64 {
+    let mut h = seed.wrapping_mul(0x9E37_79B9_7F4A_7C15) ^ 0xcbf2_9ce4_8422_2325;
+    h ^= h >> 29;
+    h = h.wrapping_mul(0xBF58_476D_1CE4_E5B9);
+    h ^= h >> 32;
+    (h % 10_000) as f64 / 10_000.0
+}
+
+/// A made-up session id ("a3f9c1d2"-like hex).
+pub fn id(i: usize) -> String {
+    format!("{:08x}", (h01(i as u64 * 7 + 3) * 4.0e9) as u64 ^ 0x5a17_0000)
+}
+
+/// Agent `i`'s state at `t`: each works in cycles of its own length and, near the end of a
+/// cycle, asks you something or finishes its turn. A few sit idle or nap the whole time.
+fn script(i: usize, t: f64) -> (AgentState, f64, Activity, f64) {
+    use Activity::*;
+    match i {
+        // napping and idle the whole time
+        // (each wakes for a moment every half hour / quarter hour: the quiet times stay in range)
+        2 | 25 => {
+            let since = (t / 1800.0).floor() * 1800.0 - 1300.0 - i as f64 * 7.0;
+            return (AgentState::Idle, since, None, since);
+        }
+        17 | 26 => {
+            let since = (t / 900.0).floor() * 900.0 - 120.0 - i as f64 * 3.0;
+            return (AgentState::Idle, since, None, since);
+        }
+        _ => {}
+    }
+    let per = 140.0 + 260.0 * h01(i as u64 * 13 + 1);
+    let off = per * h01(i as u64 * 31 + 5);
+    let k = ((t + off) / per).floor();
+    let u = (t + off) / per - k;
+    let start = t - u * per;
+    // the last part of a cycle is a wait: asking for most, a finished turn for some
+    let wait_from = 0.80 - 0.10 * h01(i as u64 * 17 + k as u64);
+    if u >= wait_from {
+        let ask = h01(i as u64 * 41 + k as u64) < 0.6;
+        let s = if ask { AgentState::Waiting } else { AgentState::YourTurn };
+        let since = start + wait_from * per;
+        let act = if ask { [Running, Writing, Running, Web][i % 4] } else { Thinking };
+        return (s, since, act, since);
+    }
+    let acts = [Thinking, Reading, Writing, Running, Thinking, Writing, Delegating, Web];
+    let step = wait_from / acts.len() as f64;
+    let j = ((u / step) as usize + i) % acts.len();
+    let a_since = start + (u / step).floor() * step * per;
+    (AgentState::Working, start, acts[j], a_since)
+}
+
+/// The crowd at unix time `t`: sessions (as the summary lists them), the page's session details,
+/// per-project totals and the grand total.
+pub fn crowd(t: f64) -> (Vec<SessTok>, Page, HashMap<String, ProjTok>, ProjTok) {
+    let mut sessions = vec![];
+    let mut page = Page::default();
+    let mut projects: HashMap<String, ProjTok> = HashMap::new();
+    let mut total = ProjTok::default();
+    for (i, &(project, agent, family, model)) in ROSTER.iter().enumerate() {
+        let (state, since, act, act_since) = script(i, t);
+        let working = state == AgentState::Working;
+        let rate = if working { (1_500.0 + 14_000.0 * h01(i as u64 * 3 + 9)) as f32 } else { 0.0 };
+        let last_ts = match state {
+            AgentState::Idle => since,
+            AgentState::Working => t - 2.0 - 6.0 * h01(i as u64),
+            _ => since,
+        };
+        let today = (90_000.0 + 900_000.0 * h01(i as u64 * 5 + 2)) as u64;
+        let cost = today as f64 * if family == "opus" { 9e-6 } else { 3e-6 };
+        let first = t - 600.0 - 5400.0 * h01(i as u64 * 11 + 4);
+        let id = id(i);
+        sessions.push(SessTok {
+            agent: agent.into(),
+            id: id.clone(),
+            project: project.into(),
+            model: family.into(),
+            today,
+            rate,
+            last_ts,
+            state,
+            state_since: since,
+            activity: if agent == "claude" || state != AgentState::Working { act } else { Activity::None },
+            act_since,
+        });
+        // context: grows through the cycle, a few near full
+        let fill = match i {
+            11 | 19 => 0.93,
+            1 | 23 => 0.78,
+            _ => 0.10 + 0.6 * h01(i as u64 * 19 + 7) + 0.1 * ((t / 97.0 + i as f64).sin() * 0.5 + 0.5),
+        };
+        let window = 200_000u64;
+        page.sess.push(Sess {
+            id: id.clone(),
+            agent: agent.into(),
+            project: project.into(),
+            model: model.into(),
+            first,
+            last: last_ts,
+            ctx: (fill * window as f64) as u64,
+            window,
+            cost: Some(cost),
+            ..Default::default()
+        });
+        if state != AgentState::Idle {
+            page.live.push(Live { i, rate, state, since, ..Default::default() });
+        }
+        let pt = projects.entry(project.into()).or_default();
+        for e in [pt, &mut total] {
+            e.today.output += today / 5;
+            e.today.input += today - today / 5;
+            e.rate += rate;
+            e.cost_today += cost;
+            e.live |= working;
+        }
+    }
+    (sessions, page, projects, total)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_crowd_always_has_someone_waiting_and_someone_working() {
+        for k in 0..200 {
+            let t = 1_790_000_000.0 + k as f64 * 7.3;
+            let (s, ..) = crowd(t);
+            assert_eq!(s.len(), 30);
+            let n = |st: AgentState| s.iter().filter(|x| x.state == st).count();
+            assert!(n(AgentState::Working) >= 10, "at {k}: {} working", n(AgentState::Working));
+            assert!(n(AgentState::Waiting) + n(AgentState::YourTurn) >= 1, "at {k}: no one waits");
+        }
+    }
+
+    #[test]
+    fn states_hold_between_changes() {
+        // a state's start never moves while the state lasts (no jumps in the wait ages)
+        let t0 = 1_790_000_000.0;
+        for i in 0..30 {
+            let mut last = script(i, t0);
+            for k in 1..400 {
+                let now = script(i, t0 + k as f64 * 0.5);
+                if now.0 == last.0 && now.0 != AgentState::Idle {
+                    assert!((now.1 - last.1).abs() < 1e-6, "agent {i}: since moved {} → {}", last.1, now.1);
+                }
+                last = now;
+            }
+        }
+    }
+}

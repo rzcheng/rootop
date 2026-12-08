@@ -32,6 +32,7 @@ pub mod trails; // v2 trails
 pub mod tree;
 mod views;
 pub mod vitals;
+pub mod works; // 8 · the Rootworks: who needs you, about what, where
 mod wyrm_art; // the Seedwyrm's five looks
 
 use crate::config::Config;
@@ -47,11 +48,13 @@ use std::collections::{HashMap, HashSet, VecDeque};
 use std::io::{self, Write};
 use std::time::{Duration, Instant};
 
-pub const VIEWS: [&str; 7] = ["ops", "machine", "runs", "timeline", "disk", "tokens", "both"];
+pub const VIEWS: [&str; 8] = ["ops", "machine", "runs", "timeline", "disk", "tokens", "both", "works"];
 /// The token page's index in `VIEWS`.
 pub const TOKENS: usize = 5;
 /// The Machine view and the Tokens page on one page (`VIEWS`' "both").
 pub const BOTH: usize = 6;
+/// The Rootworks (`VIEWS`' "works"): the board of who needs you.
+pub const WORKS: usize = 7;
 
 /// `rootop --demo`: scripted garden (see demo.rs)
 pub static DEMO: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
@@ -213,6 +216,12 @@ pub struct App {
     pub kitty_tok: [kitty::Kitty; 2],
     /// after a publish the Tokens page's numbers glide until then (frames run meanwhile)
     pub tok_glide_until: f64,
+    /// 8 · the Rootworks: its pick, cabinet order and picture (a kitty image of its own)
+    pub works: works::View,
+    pub kitty_works: kitty::Kitty,
+    /// mouse reports are on (only while the Rootworks is shown: clicks pick drawers there, and
+    /// everywhere else the terminal keeps its own text selection)
+    pub mouse_on: bool,
 }
 
 /// CPU seconds this thread has used.
@@ -347,6 +356,9 @@ impl App {
             tok_value: cfg_tok_value,
             kitty_tok: [kitty::Kitty::new(caps, 7312), kitty::Kitty::new(caps, 7313)],
             tok_glide_until: 0.0,
+            works: Default::default(),
+            kitty_works: kitty::Kitty::new(caps, 7314),
+            mouse_on: false,
         }
     }
 
@@ -854,12 +866,28 @@ impl App {
         if self.shows_tokens() && tokens_view::key(&mut self.tokv, code) {
             return false;
         }
+        // 8 · the Rootworks: 1-9 tickets, ↑↓ pick, ⏎ details, Esc close
+        if self.view == WORKS {
+            match works::key(&mut self.works, code) {
+                works::Key::Pass => {}
+                works::Key::Done => return false,
+                works::Key::Flash(m) => {
+                    self.flash(&m);
+                    return false;
+                }
+                works::Key::Details(id) => {
+                    self.tokv.open = Some(id);
+                    self.switch(TOKENS);
+                    return false;
+                }
+            }
+        }
         match code {
             KeyCode::Char('q') => return true,
             KeyCode::Char('c') if mods.contains(KeyModifiers::CONTROL) => return true,
             KeyCode::Tab => self.switch((self.view + 1) % VIEWS.len()),
             KeyCode::BackTab => self.switch((self.view + VIEWS.len() - 1) % VIEWS.len()),
-            KeyCode::Char(c @ '1'..='7') => self.switch(c as usize - '1' as usize),
+            KeyCode::Char(c @ '1'..='8') => self.switch(c as usize - '1' as usize),
             KeyCode::Char('p') => {
                 self.paused = !self.paused;
                 self.flash(if self.paused { "paused" } else { "resumed" });
@@ -1516,7 +1544,7 @@ fn main_loop<W: Write>(term: &mut Terminal<CrosstermBackend<CountingWriter<W>>>,
         // the Tokens page, just after a publish: its numbers glide (a few frames, then still)
         let tok_glide = !app.calm && app.shows_tokens() && (app.t < app.tok_glide_until || app.vals.borrow().moving());
         // the Tokens page's agent lab, while anyone is at a bench
-        let tok_lab = !app.calm && app.shows_tokens() && app.tokv.lab_moves;
+        let tok_lab = !app.calm && ((app.shows_tokens() && app.tokv.lab_moves) || (app.view == WORKS && app.works.moves));
         while app.bursts.front().map(|&b| app.t - b > 60.0).unwrap_or(false) {
             app.bursts.pop_front();
         }
@@ -1528,7 +1556,8 @@ fn main_loop<W: Write>(term: &mut Terminal<CrosstermBackend<CountingWriter<W>>>,
         } else if animating || panel_anim || tok_glide {
             Some(Duration::from_secs_f64(1.0 / ambient.max(1.0)))
         } else if tok_lab {
-            // the lab's drips, packets and gags are slow: 8 frames a second is enough
+            // the lab's drips, packets and gags are slow: 8 frames a second is enough (and so are
+            // the Rootworks' lamps and bubbles)
             Some(Duration::from_secs_f64(1.0 / ambient.clamp(1.0, 8.0)))
         } else {
             None
@@ -1593,6 +1622,10 @@ fn main_loop<W: Write>(term: &mut Terminal<CrosstermBackend<CountingWriter<W>>>,
                             Some(r) if on => app.kitty_tok[k].show(&mut so, cv, r)?,
                             _ => app.kitty_tok[k].hide(&mut so)?,
                         }
+                    }
+                    match app.works.art_at {
+                        Some(r) if app.view == WORKS && !panel_only => app.kitty_works.show(&mut so, &app.works.art, r)?,
+                        _ => app.kitty_works.hide(&mut so)?,
                     }
                 }
                 so.write_all(b"\x1b[?2026l")?;
@@ -1666,6 +1699,10 @@ fn main_loop<W: Write>(term: &mut Terminal<CrosstermBackend<CountingWriter<W>>>,
                             for k in app.kitty_tok.iter_mut() {
                                 let _ = k.hide(&mut so);
                             }
+                            let _ = app.kitty_works.hide(&mut so);
+                            if app.mouse_on {
+                                let _ = execute!(so, ratatui::crossterm::event::DisableMouseCapture);
+                            }
                             return Ok(());
                         }
                         dirty = true;
@@ -1682,7 +1719,16 @@ fn main_loop<W: Write>(term: &mut Terminal<CrosstermBackend<CountingWriter<W>>>,
                         for k in app.kitty_tok.iter_mut() {
                             k.invalidate();
                         }
+                        app.kitty_works.invalidate();
                         dirty = true;
+                    }
+                    // the Rootworks: a click picks a drawer or a ticket
+                    Event::Mouse(m) if app.view == WORKS => {
+                        if let event::MouseEventKind::Down(event::MouseButton::Left) = m.kind
+                            && works::click(&mut app.works, m.column, m.row)
+                        {
+                            dirty = true;
+                        }
                     }
                     Event::FocusLost => {
                         app.focused = false;
@@ -1701,6 +1747,16 @@ fn main_loop<W: Write>(term: &mut Terminal<CrosstermBackend<CountingWriter<W>>>,
                 }
             }
         }
+        // mouse reports only while the Rootworks is on screen
+        if (app.view == WORKS) != app.mouse_on {
+            app.mouse_on = app.view == WORKS;
+            let mut so = io::stdout().lock();
+            if app.mouse_on {
+                execute!(so, ratatui::crossterm::event::EnableMouseCapture)?;
+            } else {
+                execute!(so, ratatui::crossterm::event::DisableMouseCapture)?;
+            }
+        }
     }
 }
 
@@ -1710,7 +1766,13 @@ pub fn snapshot_png(cfg: Config, view: usize, cols: u16, rows: u16, path: &str) 
     // ROOTOP_SNAP_GRAPHICS=1: emulate a kitty-graphics terminal (images are composited into the PNG)
     let emulate = std::env::var("ROOTOP_SNAP_GRAPHICS").is_ok();
     if emulate {
-        *CAPS.lock().unwrap() = kitty::Caps { graphics: true, cell_w: 8, cell_h: 17, hd: false };
+        // (=hd: a Retina-sized cell, so the HD looks are on)
+        let hd = std::env::var("ROOTOP_SNAP_GRAPHICS").is_ok_and(|v| v == "hd");
+        *CAPS.lock().unwrap() = if hd {
+            kitty::Caps { graphics: true, cell_w: 14, cell_h: 34, hd: true }
+        } else {
+            kitty::Caps { graphics: true, cell_w: 8, cell_h: 17, hd: false }
+        };
     }
     let mut app = App::new(cfg, Some(view));
     app.view = view.saturating_sub(1).min(VIEWS.len() - 1);
@@ -1756,6 +1818,10 @@ pub fn snapshot_png(cfg: Config, view: usize, cols: u16, rows: u16, path: &str) 
     if let Ok(k) = std::env::var("ROOTOP_SNAP_TOKV") {
         tokens_view::script(&mut app.tokv, &k);
     }
+    // ROOTOP_SNAP_WORKS=keys: the Rootworks after these keys (digits pick tickets, d ↓, u ↑)
+    if let Ok(k) = std::env::var("ROOTOP_SNAP_WORKS") {
+        works::script(&mut app.works, &k);
+    }
     let audit = std::env::var("ROOTOP_SNAP_AUDIT").is_ok();
     if audit {
         views::audit::start();
@@ -1777,6 +1843,9 @@ pub fn snapshot_png(cfg: Config, view: usize, cols: u16, rows: u16, path: &str) 
         if app.shows_tokens() {
             let art = &app.tokv.art;
             imgs.extend([(&art.jar, art.jar_at), (&art.shelf, art.shelf_at)].into_iter().filter_map(|(c, r)| r.map(|r| (c, r))));
+        }
+        if let (Some(r), WORKS) = (app.works.art_at, app.view) {
+            imgs.push((&app.works.art, r));
         }
     }
     if path.ends_with(".mvg") {
@@ -1873,6 +1942,9 @@ pub fn record(cfg: Config, view: usize, cols: u16, rows: u16, secs: f64, fps: f6
             if app.shows_tokens() && app.graphics() {
                 let art = &app.tokv.art;
                 imgs.extend([(&art.jar, art.jar_at), (&art.shelf, art.shelf_at)].into_iter().filter_map(|(c, r)| r.map(|r| (c, r))));
+            }
+            if let (Some(r), WORKS, true) = (app.works.art_at, app.view, app.graphics()) {
+                imgs.push((&app.works.art, r));
             }
             crate::render::buffer_mvg(&format!("{dir}/f{:04}.mvg", k - k0), term.backend().buffer(), &imgs, font)?;
             // ROOTOP_DUMP_CANVAS=1: the garden's exact scene pixels too (`DIR/c0000.ppm`)

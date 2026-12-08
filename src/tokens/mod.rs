@@ -18,7 +18,7 @@ pub mod prices;
 pub mod source;
 pub mod state;
 mod store;
-mod util;
+pub(crate) mod util;
 
 use serde::{Deserialize, Serialize};
 use source::{Ctx, Layout, Row, Source, Usage};

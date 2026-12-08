@@ -91,7 +91,7 @@ This is an escape hatch, not the main path. The standard `.rootop/` files are al
 For each progress-enabled project, every tick does one directory read plus one `stat` per file, which is a few microseconds. A file is only opened when its modification time changes, and these files are about 100 bytes.
 
 ## Views
-There are seven views, each answering a different question (the seventh puts two of them together). `Tab` and `Shift-Tab` cycle through them, `1`–`7` jump straight to one, and the last view used is remembered. Every view has the same header: tab bar, heartbeat dot, and refresh rate. rootop only collects the data the current view needs. For example, thread counts and disk I/O are only gathered for rows that are on screen.
+There are eight views, each answering a different question (the seventh puts two of them together). `Tab` and `Shift-Tab` cycle through them, `1`–`8` jump straight to one (in view 8, the digits pick tickets instead), and the last view used is remembered. Every view has the same header: tab bar, heartbeat dot, and refresh rate. rootop only collects the data the current view needs. For example, thread counts and disk I/O are only gathered for rows that are on screen.
 
 ### 1 · Ops: "which process is doing what"
 - Dense table of projects, each expandable to its processes. Columns: PID, command (with a run label if one is known), CPU, memory, threads, disk read/write per second, total CPU time, uptime.
@@ -223,6 +223,14 @@ Projects with no processes are hidden in views 1–3 unless you press `a` (all).
 
 ### 7 · Both: the machine and the tokens at a glance
 - The Machine view (garden strip, cores, WHO, AI, memory, the CPU graph) on top and the Tokens page under it, each drawn by its own view into its share of the height with a rule between: the Machine half gets 45% (at least 22 rows when the window has 44 or more), the Tokens page lays itself out for the rest. Both pictures show at once (the garden and the lab band); the Tokens page's keys (`←→` range, `↑↓` sessions, `$` value) work here too.
+
+### 8 · Works: "which agent needs me, and what is each one doing"
+The Rootworks board: every agent session that is running or ran in the last hour, on one screen.
+- **Top line:** agents · need you · oldest wait · asking · quiet problems (stalled for 5 minutes or more), then ≈$ today and ≈$/h (the last 60 minutes at today's price per token).
+- **Ticket rail:** everyone waiting on you, asking first (a tool call to approve or a question), then finished turns, oldest first within each. Each ticket: number, glyph (`?` asks, `✉` done, `✗` crashed), name, project, the ask line, age. The age goes amber, then orange at 5 minutes, then red at 10.
+- **Cabinet:** a drawer per agent, grouped by project. Projects and drawers keep the order they first appeared in and are never re-sorted, so a drawer stays where your eye left it; newcomers are added at the end. Each drawer has a lamp (asking blinks, done breathes, working green, idle blue, napping off after 20 minutes without output) and a vial of context fill (yellow from 75%, a red top from 90%). Only waiting is warm and blinking.
+- `1`–`9` pick a ticket, `↑↓` step through the drawers, a click picks a drawer, `⏎` opens its details on the Tokens page, `Esc` clears. The picked agent gets a focus card: branch, ask, last message, spend, running time. Fields a provider doesn't report say "needs data".
+- Sizes: two-line drawers from 180x50, one-line drawers from 120x38, and a text board below that.
 
 ## Visual system
 - **Terminal:** Ghostty is recommended (free, GPU-rendered, 24-bit color, can show images). The Claude app's Terminal panel also works. macOS 15's Terminal.app only gets a 256-color fallback that looks flatter. rootop detects support through `COLORTERM=truecolor` and the terminal name.
