@@ -27,7 +27,7 @@ const SPARE: Rgb = hex(0x1d150e);
 const HEAD: Rgb = hex(0x2a2014);
 const TICKET: Rgb = hex(0x18130d);
 const CARD: Rgb = hex(0x0e120e);
-const TOPBAND: Rgb = hex(0x15110c);
+pub const TOPBAND: Rgb = hex(0x15110c);
 const INK: Rgb = hex(0x0b0907);
 const BRASS: [Rgb; 4] = [hex(0x5a4320), hex(0x8a6a30), hex(0xC9A24A), hex(0xF0D890)];
 const WOOD: [Rgb; 3] = [hex(0x3a2616), hex(0x7a5232), hex(0x9a6c44)];
@@ -158,6 +158,8 @@ pub struct Frame<'a> {
     /// each agent's lamp colour this frame (the fade between states done)
     pub lamps: &'a [Rgb],
     pub show_cost: bool,
+    /// draw the top line (off when the rooms share the window: the view draws it across)
+    pub top: bool,
 }
 
 /// The board in `p`'s area; `px`: its picture (graphics terminals). Returns the hit boxes
@@ -172,7 +174,9 @@ pub fn board(p: &mut Pen, mut px: Option<&mut Px>, f: &Frame) -> Vec<(Rect, usiz
     for y in 0..h {
         p.put_bg(0, y, &" ".repeat(w as usize), TXT, PAGE, false);
     }
-    top_line(p, &f.b.top, f.show_cost, 0, w);
+    if f.top {
+        top_line(p, &f.b.top, f.show_cost, 0, w);
+    }
     rail(p, px.as_deref_mut(), f, &mut hits);
     cabinet(p, px.as_deref_mut(), f, &mut hits);
     if let Some(i) = f.sel {

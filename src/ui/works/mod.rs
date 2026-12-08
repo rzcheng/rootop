@@ -23,6 +23,7 @@ pub mod board;
 pub mod demo;
 mod draw;
 pub mod layout;
+pub mod rooms;
 mod text;
 
 use crate::ui::App;
@@ -55,6 +56,10 @@ pub struct View {
     pub art_at: Option<Rect>,
     /// something on the board moves (frames needed)
     pub moves: bool,
+    /// the rooms beside the board (180x50 and up, graphics)
+    pub rooms: rooms::Rooms,
+    /// the board's own picture when it shares the window with the rooms
+    board_art: Canvas,
 }
 
 impl Default for View {
@@ -62,7 +67,19 @@ impl Default for View {
         let mut art = Canvas::new(1, 1);
         art.pxc = 2;
         art.pyr = 4;
-        View { sel: None, order: Order::default(), lamps: HashMap::new(), hits: vec![], tickets: vec![], cabinet: vec![], art, art_at: None, moves: false }
+        View {
+            sel: None,
+            order: Order::default(),
+            lamps: HashMap::new(),
+            hits: vec![],
+            tickets: vec![],
+            cabinet: vec![],
+            art,
+            art_at: None,
+            moves: false,
+            rooms: rooms::Rooms::default(),
+            board_art: Canvas::new(1, 1),
+        }
     }
 }
 
@@ -140,14 +157,40 @@ pub fn draw(p: &mut Pen, inp: &Inputs, v: &mut View) {
     let fading = !inp.calm && v.lamps.values().any(|l| inp.t - l.t0 < LAMP_FADE);
     let (w, h) = (p.area.width, p.area.height);
     let mode = layout::mode(w, h);
-    let hits = if mode == Mode::Text {
+    let scene = inp.graphics && rooms::fits(w, h);
+    let hits = if scene {
+        // the rooms on the left, the board in a column on the right, one top line across
+        let k = if inp.hd { 2 } else { 1 };
+        v.art.pxc = 2 * k;
+        v.art.pyr = 4 * k;
+        v.art.resize(w as i32 * 2 * k, h as i32 * 4 * k);
+        v.art_at = Some(p.area);
+        let sw = w - rooms::BOARD_W;
+        let g = layout::geo(rooms::BOARD_W, h, Mode::Full);
+        let pl = layout::place(&g, &b);
+        let fr = draw::Frame { b: &b, g: &g, pl: &pl, now, t: inp.t, calm: inp.calm, sel, lamps: &lamp_cols, show_cost: inp.show_cost, top: false };
+        v.board_art.resize(rooms::BOARD_W as i32 * 2 * k, h as i32 * 4 * k);
+        let mut sub = Pen { buf: &mut *p.buf, area: Rect { x: p.area.x + sw, width: rooms::BOARD_W, ..p.area }, pal: p.pal, fade: p.fade };
+        let hits = draw::board(&mut sub, Some(&mut draw::Px { cv: &mut v.board_art, k }), &fr);
+        // the board's picture into the right column (below the top line)
+        let (bw, ox) = (v.board_art.w as usize, (sw as i32 * 2 * k) as usize);
+        for y in (4 * k)..v.art.h.min(v.board_art.h) {
+            let (d, s) = (y as usize * v.art.w as usize + ox, y as usize * bw);
+            v.art.px[d..d + bw].copy_from_slice(&v.board_art.px[s..s + bw]);
+        }
+        let sc = rooms::Scene { b: &b, cols: sw, rows: h - 1, k, t: inp.t, now, calm: inp.calm };
+        rooms::draw(p, &mut v.art, &sc, &mut v.rooms);
+        draw::Px { cv: &mut v.art, k }.cells(0, 0, w, 1, draw::TOPBAND);
+        draw::top_line(p, &b.top, inp.show_cost, 0, w);
+        hits
+    } else if mode == Mode::Text {
         v.art_at = None;
         let tf = text::Text { b: &b, now, t: inp.t, calm: inp.calm, sel, lamps: &lamp_cols, show_cost: inp.show_cost, machine: &inp.machine };
         text::draw(p, &tf)
     } else {
         let g = layout::geo(w, h, mode);
         let pl = layout::place(&g, &b);
-        let fr = draw::Frame { b: &b, g: &g, pl: &pl, now, t: inp.t, calm: inp.calm, sel, lamps: &lamp_cols, show_cost: inp.show_cost };
+        let fr = draw::Frame { b: &b, g: &g, pl: &pl, now, t: inp.t, calm: inp.calm, sel, lamps: &lamp_cols, show_cost: inp.show_cost, top: true };
         if inp.graphics {
             let k = if inp.hd { 2 } else { 1 };
             v.art.pxc = 2 * k;
@@ -163,7 +206,7 @@ pub fn draw(p: &mut Pen, inp: &Inputs, v: &mut View) {
     };
     let asking = b.agents.iter().any(|a| matches!(a.doing, Doing::Wait(_)));
     let bubbles = inp.graphics && mode != Mode::Text && b.agents.iter().any(|a| matches!(a.doing, Doing::Work(_)) && a.ctx.is_some());
-    v.moves = !inp.calm && (asking || bubbles || fading);
+    v.moves = !inp.calm && (asking || bubbles || fading || (scene && v.rooms.fading));
     v.hits = hits.into_iter().map(|(r, i)| (r, b.agents[i].id.clone())).collect();
     v.tickets = b.tickets.iter().map(|&i| b.agents[i].id.clone()).collect();
     v.cabinet = b.agents.iter().map(|a| a.id.clone()).collect();

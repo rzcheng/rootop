@@ -1785,6 +1785,15 @@ pub fn snapshot_png(cfg: Config, view: usize, cols: u16, rows: u16, path: &str) 
             std::thread::sleep(Duration::from_millis(600));
         }
     }
+    // ROOTOP_SNAP_WAIT=secs: a live capture waits for the token reader's first full publish
+    if let Some(secs) = std::env::var("ROOTOP_SNAP_WAIT").ok().and_then(|v| v.parse::<f64>().ok()) {
+        let until = Instant::now() + Duration::from_secs_f64(secs.clamp(0.0, 60.0));
+        while !(app.tok.ready && !app.tok.scanning && !app.tok.sessions.is_empty()) && Instant::now() < until {
+            std::thread::sleep(Duration::from_millis(200));
+            app.refresh_tokens();
+        }
+        app.m.tick();
+    }
     app.disk_s = app.fs.free as f32 / app.fs.total.max(1) as f32;
     app.disk.poll(app.fs);
     app.layout(cols as i32);
