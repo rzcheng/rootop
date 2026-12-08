@@ -413,7 +413,7 @@ pub fn status(a: &Agent, now: f64) -> ((String, Rgb), (String, Rgb)) {
     match &a.prob {
         Prob::Stalled(s) => ((format!("quiet {}", board::age(*s)), PROB_T), (format!("{}…", board::age(*s)), PROB_T)),
         Prob::Crashed(s) => ((format!("✗ crashed {}", board::age(*s)), CRASH_T), ("✗".into(), CRASH_T)),
-        Prob::Limited(r) => ((format!("limit {r}"), LIMIT_T), ("limit".into(), LIMIT_T)),
+        Prob::Limited(r) => ((if r.is_empty() { "rate limited".into() } else { format!("limited till {r}") }, LIMIT_T), ("limit".into(), LIMIT_T)),
         Prob::Compacting => (("↻ compacting".into(), COMP_T), ("↻".into(), COMP_T)),
         Prob::None => match a.doing {
             Doing::Work(k) => ((board::verb(k).into(), WORK_T), tag_ctx),

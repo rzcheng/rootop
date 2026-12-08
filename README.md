@@ -37,7 +37,7 @@ Cores, who is using the CPU, today's AI tokens, memory and swap, a 10-minute CPU
 
 <p align="center"><img src="assets/tokens.gif" alt="tokens page: the agent lab, today as a flask of gold, live burn per session, splits and sessions" width="100%"></p>
 
-In the agent lab, each live agent session is a scientist at a bench, pouring gold into today's flask: Claude a marigold, Codex a Venus flytrap, Gemini a star-cap mushroom. Below: live burn per session, today / 7 d / 30 d, split by project, agent and model, read from local agent logs, never message text. [More →](docs/tokens.md)
+In the agent lab, each live agent session is a scientist at a bench, pouring gold into today's flask: Claude a marigold, Codex a Venus flytrap, Gemini a star-cap mushroom. Below: live burn per session, today / 7 d / 30 d, split by project, agent and model, read from local agent logs. Message text is never stored; the agent board shows a live session's title and last line from memory only. [More →](docs/tokens.md)
 
 ## Your disk
 
