@@ -3,9 +3,11 @@
 //! stop waiting, napping and working. Nothing here is real.
 
 use crate::tokens::page::{Live, Page, Sess};
+use crate::tokens::peek::{Fail, Peek};
 use crate::tokens::state::Activity;
 use crate::tokens::{AgentState, ProjTok, SessTok};
 use std::collections::HashMap;
+use std::sync::Arc;
 
 /// (project, provider, model family, short model)
 const ROSTER: [(&str, &str, &str, &str); 30] = [
@@ -40,6 +42,77 @@ const ROSTER: [(&str, &str, &str, &str); 30] = [
     ("docs-site", "claude", "sonnet", "sonnet-5.5"),
     ("docs-site", "claude", "opus", "opus-5.5"),
 ];
+
+/// Made-up task names, one per agent.
+const TASKS: [&str; 30] = [
+    "Sweep the learning-rate grid",
+    "Plot the loss curves",
+    "Tidy the data loader",
+    "Port the eval script",
+    "Fix the flaky seed test",
+    "Write the ablation table",
+    "Cache the tokenizer",
+    "Profile the training step",
+    "Summarize the run logs",
+    "Add checkpoint resume",
+    "Fix the login redirect",
+    "Dark mode for settings",
+    "Speed up the search box",
+    "Migrate to the new router",
+    "Add a billing page",
+    "Shrink the bundle",
+    "Write the onboarding tour",
+    "Fix date formatting",
+    "Add a health endpoint",
+    "Rate-limit the upload API",
+    "Paginate the orders query",
+    "Retry failed webhooks",
+    "Add request tracing",
+    "Split the user service",
+    "Fix the N+1 in reports",
+    "Proofread the guides",
+    "Add API reference pages",
+    "Fix broken links",
+    "Write the changelog",
+    "Add a search index",
+];
+
+/// What agent `i` asks when it waits on you, by what it was doing.
+fn ask(i: usize, act: Activity) -> String {
+    match act {
+        Activity::Running => ["run cargo test --workspace", "run npm run build", "run python train.py --lr 3e-4", "run git push origin HEAD"][i % 4].into(),
+        Activity::Writing => ["edit layout.rs", "write migrations/0042.sql", "edit settings.tsx", "edit loader.py"][i % 4].into(),
+        Activity::Web => "fetch docs.example.com".into(),
+        _ => ["asks: Which chart style?", "a plan to approve", "asks: Keep the old route?"][i % 3].into(),
+    }
+}
+
+/// The demo's peek for agent `i`: Gemini reports none (its fields say "needs data"); one agent
+/// is rate-limited and one hit an API error.
+fn peek(i: usize, agent: &str, state: AgentState, act: Activity, t: f64) -> Option<Arc<Peek>> {
+    if agent == "gemini" {
+        return None;
+    }
+    let task = TASKS[i];
+    let slug: String = task.to_lowercase().split_whitespace().take(3).collect::<Vec<_>>().join("-");
+    let last = match state {
+        AgentState::YourTurn => ["Done: all tests pass.", "Pushed the branch; ready for review.", "Finished, with one open question."][i % 3],
+        AgentState::Waiting => "I need your go-ahead for the next step.",
+        _ => ["Reading the failing test first.", "Two files left to update.", "The numbers look right now."][i % 3],
+    };
+    let fail = match i {
+        17 => Some(Fail::Limited(Some("4pm".into()))),
+        26 => Some(Fail::Error(t - 140.0)),
+        _ => None,
+    };
+    Some(Arc::new(Peek {
+        title: Some(task.into()),
+        ask: (state == AgentState::Waiting).then(|| ask(i, act)),
+        branch: Some(format!("{}/{slug}", if i.is_multiple_of(3) { "fix" } else { "feat" })),
+        last_msg: Some(last.into()),
+        fail,
+    }))
+}
 
 /// A stable 0..1 from a seed.
 fn h01(seed: u64) -> f64 {
@@ -106,6 +179,8 @@ pub fn crowd(t: f64) -> (Vec<SessTok>, Page, HashMap<String, ProjTok>, ProjTok) 
         let rate = if working { (1_500.0 + 14_000.0 * h01(i as u64 * 3 + 9)) as f32 } else { 0.0 };
         let last_ts = match state {
             AgentState::Idle => since,
+            // agent 5 has gone quiet: working, nothing logged for six minutes
+            AgentState::Working if i == 5 => t - 370.0,
             AgentState::Working => t - 2.0 - 6.0 * h01(i as u64),
             _ => since,
         };
@@ -125,6 +200,8 @@ pub fn crowd(t: f64) -> (Vec<SessTok>, Page, HashMap<String, ProjTok>, ProjTok) 
             state_since: since,
             activity: if agent == "claude" || state != AgentState::Working { act } else { Activity::None },
             act_since,
+            log_ts: last_ts,
+            peek: peek(i, agent, state, act, t),
         });
         // context: grows through the cycle, a few near full
         let fill = match i {

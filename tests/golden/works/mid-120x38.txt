@@ -1,21 +1,21 @@
- 30 agents  ● 6 need you  oldest 1m  5 asking                                                   ≈$104 today · ≈$66.78/h  │96fefaddb4378a3c
+ 30 agents  ● 6 need you  oldest 1m  5 asking  · 1 quiet  · 1 crashed  · 1 limited              ≈$104 today · ≈$66.78/h  │eb91f4cdc5494abc
   │9d85828d074c3975
-   1 ? ◆32fa92          api-server   asks you · web                                                                 1m  │a1409da09d10b7ff
-   2 ? ◆da259a          web-app      asks you · run                                                                43s  │04b5020814790b66
-   3 ? ◆43618e          docs-site    asks you · write                                                              41s  │04b5020814790b66
+   1 ? Split the user … api-server   fetch docs.example.com                                                         1m  │a1409da09d10b7ff
+   2 ? Fix the login r… web-app      run python train.py --lr 3e-4                                                 43s  │04b5020814790b66
+   3 ? Add a search in… docs-site    write migrations/0042.sql                                                     41s  │04b5020814790b66
      +3 more · oldest 1m  │152c71c8351c3adf
   │9d85828d074c3975
   demo-lab 10 ●2      $30.24   web-app 8 ●1        $31.70   docs-site 5 ●1      $13.98   api-server 7 ●2     $27.81  │9beede6193da5dcc
-     ◆ec3bf6             49%      ◆58aae7             30%      ◆08d64d             40%      ◆60b78b             52%  │9d6b63f6c33a82ef
-     ◆654e0a             67%      ◆db2828             61%      ◆479327             63%      ◆250ed7             35s  │89a40648bf70d11c
-     ◆e8ec17             34%      ◆da259a             43s      ◆15a30d             29%      ◆9102bf             59%  │0737e1c8df181bc4
-     ◆126db0             47%      ◆5215c8             56%      ◆60b78b             52%      ◆21f0f8             74%  │2974a128d70125cd
-     ◆faedf0             37%      ◆0c8912             76%      ◆43618e             41s      ◆32fa92              1m  │50bc82384de5449f
-     ◆7e6d61              6s      ◆de0c94             93%                                   ◆04fd18             19%  │280efa313cd469b2
-     ◆da461f             28%      ◆5bcb13             19%                                   ◆1495e0             93%  │2c43e4fd8e6d45c2
-     ◆d338a1             42%      ◆be899c             12%  │31b379ea1331e5a1
+     Write the ablation… 6m…      Write the onboardi… 30%      Proofread the guid… 40%      Paginate the order… 52%  │2d0b4ca9b62f442d
+     Sweep the learning… 67%      Shrink the bundle   61%      ◆479327             63%      Fix the N+1 in rep… 35s  │89a40648bf70d11c
+     Profile the traini… 34%      Fix the login redi… 43s      Add API reference pa… ✗      Add a health endpo… 59%  │a2b622c07b127d3b
+     Fix the flaky seed… 47%      Migrate to the new… 56%      Write the changelog 52%      Add request tracing 74%  │2974a128d70125cd
+     Add checkpoint res… 37%      Add a billing page  76%      Add a search index  41s      Split the user serv… 1m  │50bc82384de5449f
+     Cache the tokenizer  6s      Dark mode for sett… 93%                                   Retry failed webho… 19%  │280efa313cd469b2
+     Tidy the data load… 28%      Speed up the searc… 19%                                   Rate-limit the upl… 93%  │2c43e4fd8e6d45c2
+     Port the eval scri… 42%      Fix date formatt… limit  │78a69d844dd801d7
      ◆b22958              1m  │b6b12e63e09ba139
-     ◆25a56d             78%  │831874bdc9f894ae
+     Plot the loss curv… 78%  │831874bdc9f894ae
   │0c840caa87c82455
   │0c840caa87c82455
   │0c840caa87c82455
@@ -36,4 +36,4 @@
   │0c840caa87c82455
   │0c840caa87c82455
   │0c840caa87c82455
-art 240x152 at 0,0 120x38 cells: 8dc94c71061a6263
+art 240x152 at 0,0 120x38 cells: bd1cf2ab338e2d56

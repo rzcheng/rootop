@@ -31,7 +31,7 @@ pub fn quiet(b: &Board) -> Vec<(String, Rgb)> {
         .filter_map(|a| match &a.prob {
             Prob::Stalled(s) => Some((format!("{} quiet {}", a.name, board::age(*s)), PROB_T)),
             Prob::Crashed(s) => Some((format!("{} ✗ crashed {}", a.name, board::age(*s)), CRASH_T)),
-            Prob::Limited(r) => Some((format!("{} limit {r}", a.name), LIMIT_T)),
+            Prob::Limited(r) => Some((format!("{} rate limited {r}", a.name).trim_end().to_string(), LIMIT_T)),
             Prob::Compacting => Some((format!("{} ↻ compacting", a.name), draw::COMP_T)),
             Prob::None => None,
         })

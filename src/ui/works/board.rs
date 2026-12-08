@@ -11,6 +11,7 @@
 //!   today's ≈$ with its rate per hour.
 
 use crate::tokens::page::{Page, Sess};
+use crate::tokens::peek::Fail;
 use crate::tokens::state::Activity;
 use crate::tokens::{AgentState, ProjTok, SessTok};
 use std::collections::HashMap;
@@ -56,12 +57,11 @@ pub enum Prob {
     /// working, but no output for this many seconds
     Stalled(f64),
     /// the last turn ended in an error this many seconds ago
-    #[allow(dead_code)] // no log reader reports it yet
     Crashed(f64),
-    /// rate-limited until this clock time ("14:05")
-    #[allow(dead_code)] // no log reader reports it yet
+    /// rate-limited; until this clock time ("4pm") when the message says, else ""
     Limited(String),
     /// compacting its context right now
+    #[allow(dead_code)] // the logs show a compaction only once it is over
     Compacting,
 }
 
@@ -176,24 +176,41 @@ fn doing_of(s: &SessTok, now: f64) -> Doing {
     }
 }
 
+/// What is wrong, if anything. A failed turn counts once the session stopped working (a new
+/// prompt after it clears it); a working session silent for `STALL_S` is quiet (a sub-agent
+/// out is not: its own log carries on).
+fn prob_of(s: &SessTok, now: f64) -> Prob {
+    let fail = s.peek.as_ref().and_then(|p| p.fail.clone());
+    match (s.state, fail) {
+        (AgentState::Working, _) => {
+            let quiet = now - s.log_ts.max(s.last_ts);
+            if quiet >= STALL_S && s.activity != Activity::Delegating { Prob::Stalled(quiet) } else { Prob::None }
+        }
+        (_, Some(Fail::Limited(r))) => Prob::Limited(r.unwrap_or_default()),
+        (_, Some(Fail::Error(at))) => Prob::Crashed((now - at).max(0.0)),
+        _ => Prob::None,
+    }
+}
+
 fn agent_of(s: &SessTok, sess: Option<&Sess>, now: f64) -> Agent {
     let doing = doing_of(s, now);
+    let pk = s.peek.as_deref();
     Agent {
         id: s.id.clone(),
         provider: s.agent.clone(),
         project: if s.project.is_empty() { "(no project)".into() } else { s.project.clone() },
         model: sess.map(|x| x.model.clone()).filter(|m| !m.is_empty()).unwrap_or_else(|| s.model.clone()),
-        name: short_id(&s.id),
+        name: pk.and_then(|p| p.title.clone()).unwrap_or_else(|| short_id(&s.id)),
         doing,
         act: s.activity,
         since: if s.state_since > 0.0 { s.state_since } else { s.last_ts },
         ctx: sess.and_then(|x| x.fill()),
         cost: sess.and_then(|x| x.cost),
         first: sess.map(|x| x.first).filter(|f| *f > 0.0).unwrap_or(s.last_ts),
-        ask: None,
-        branch: None,
-        last_msg: None,
-        prob: if s.state == AgentState::Working && now - s.last_ts >= STALL_S { Prob::Stalled(now - s.last_ts) } else { Prob::None },
+        ask: pk.and_then(|p| p.ask.clone()),
+        branch: pk.and_then(|p| p.branch.clone()),
+        last_msg: pk.and_then(|p| p.last_msg.clone()),
+        prob: prob_of(s, now),
     }
 }
 
@@ -354,7 +371,51 @@ pub(crate) mod tests {
             state_since: now - since_ago,
             activity: Activity::Thinking,
             act_since: now - 3.0,
+            log_ts: now - 5.0,
+            peek: None,
         }
+    }
+
+    #[test]
+    fn peeks_name_ask_and_flag_problems() {
+        use crate::tokens::peek::Peek;
+        use std::sync::Arc;
+        let now = 1_000_000.0;
+        let pk = |title: &str, ask: Option<&str>, fail: Option<Fail>| {
+            Some(Arc::new(Peek { title: Some(title.into()), ask: ask.map(String::from), branch: Some("feat/x".into()), last_msg: Some("Done.".into()), fail }))
+        };
+        let mut s = vec![
+            sess("a", "web-app", AgentState::Waiting, 30.0, now),
+            sess("b", "web-app", AgentState::YourTurn, 30.0, now),
+            sess("c", "web-app", AgentState::YourTurn, 30.0, now),
+            sess("d", "web-app", AgentState::Working, 900.0, now),
+            sess("e", "web-app", AgentState::Working, 900.0, now),
+            sess("f", "web-app", AgentState::Working, 900.0, now),
+        ];
+        s[0].peek = pk("Fix the login redirect", Some("run cargo test"), None);
+        s[1].peek = pk("Add a billing page", None, Some(Fail::Limited(Some("4pm".into()))));
+        s[2].peek = pk("Shrink the bundle", None, Some(Fail::Error(now - 60.0)));
+        // d: silent for 6 minutes while working; e: the same, but a sub-agent is out
+        s[3].last_ts = now - 360.0;
+        s[3].log_ts = now - 360.0;
+        s[4].last_ts = now - 360.0;
+        s[4].log_ts = now - 360.0;
+        s[4].activity = Activity::Delegating;
+        // f: working again after a failed turn: the failure no longer counts
+        s[5].peek = pk("Retry", None, Some(Fail::Error(now - 600.0)));
+        let (p, m, t) = (Page::default(), HashMap::new(), ProjTok::default());
+        let b = build(&feed(&s, &p, &m, &t, now), &mut Order::default());
+        let ag = |id: &str| &b.agents[b.find(id).unwrap()];
+        assert_eq!(ag("a").name, "Fix the login redirect");
+        assert_eq!(ask_line(ag("a")), "run cargo test");
+        assert_eq!(ag("a").branch.as_deref(), Some("feat/x"));
+        assert_eq!(ag("b").prob, Prob::Limited("4pm".into()));
+        assert_eq!(ag("c").prob, Prob::Crashed(60.0));
+        assert_eq!(ag("d").prob, Prob::Stalled(360.0));
+        assert_eq!(ag("e").prob, Prob::None);
+        assert_eq!(ag("f").prob, Prob::None);
+        assert_eq!(ag("d").name, short_id("d"), "no peek: the short id");
+        assert_eq!(b.top.quiet, 1);
     }
 
     fn feed<'a>(s: &'a [SessTok], p: &'a Page, m: &'a HashMap<String, ProjTok>, t: &'a ProjTok, now: f64) -> Feed<'a> {

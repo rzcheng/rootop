@@ -7,13 +7,15 @@
 //! day buckets per (agent, project, model). The first scan is paced (≤ 4 ms slices, ~15% of one
 //! core); afterwards it stats the recently active files every 2 s, re-reads changed folders every
 //! 10 s and stats everything every 5 min. State is cached in ~/.cache/rootop/tokens-v3.json (0600):
-//! numbers, project names and log file paths only, never message text.
+//! numbers, project names and log file paths only, never message text (the board's `peek` keeps
+//! a few short lines of live sessions in memory only).
 
 mod claude;
 mod codex;
 pub mod detail;
 mod gemini;
 pub mod page;
+pub mod peek;
 pub mod prices;
 pub mod source;
 pub mod state;
@@ -79,6 +81,11 @@ pub struct SessTok {
     // v2 trails: what a working session is doing (its current / last tool kind), since when
     pub activity: state::Activity,
     pub act_since: f64,
+    /// the newest log entry of any kind (a tool result counts): how long a working session has
+    /// been silent
+    pub log_ts: f64,
+    /// sessions on the board: title, ask, branch, last message (memory only, see `peek.rs`)
+    pub peek: Option<Arc<peek::Peek>>,
 }
 
 #[derive(Clone, Debug, Default)]
@@ -237,6 +244,8 @@ pub(crate) fn demo_summary(t: f64, phase: f64) -> Summary {
                 state_since: s1.1,
                 activity: a1.0, // v2 trails
                 act_since: a1.1,
+                log_ts: t - 5.0,
+                peek: None,
             },
             SessTok {
                 agent: "claude".into(),
@@ -250,6 +259,8 @@ pub(crate) fn demo_summary(t: f64, phase: f64) -> Summary {
                 state_since: s2.1,
                 activity: a2.0, // v2 trails
                 act_since: a2.1,
+                log_ts: t - 40.0,
+                peek: None,
             },
         ],
         page: Default::default(),
@@ -386,6 +397,8 @@ struct Scanner {
     pacer: Pacer,
     /// the "chatgpt" agent's index: rows of ChatGPT work chats (see `Row::chat`) count there
     chat: u8,
+    /// present sessions' peeks by log path: (size when peeked, when, the peek); memory only
+    peeks: HashMap<String, (u64, f64, Arc<peek::Peek>)>,
 }
 
 /// The "chatgpt" agent's index among the sources.
@@ -409,6 +422,7 @@ impl Scanner {
             rows: Vec::new(),
             dirty: false,
             pacer: Pacer { duty: 0.15, start: thread_cpu() },
+            peeks: HashMap::new(),
         };
         let load = |p: PathBuf| -> Option<Cache> {
             let f = std::fs::File::open(p).ok()?;
@@ -844,15 +858,55 @@ impl Scanner {
         self.rows = rows;
     }
 
+    /// Peek at the logs of the sessions written in the last hour (the board's present ones):
+    /// again only when a log grew, at most every `peek::EVERY_S`. Returns session → peek.
+    fn peek_present(&mut self) -> HashMap<String, Arc<peek::Peek>> {
+        let t = now();
+        let mut out = HashMap::new();
+        let mut keep = std::collections::HashSet::new();
+        for f in self.files.values() {
+            let src = self.srcs.get(f.agent as usize).map(|s| s.name());
+            if f.ctx.session.is_empty() || t - f.mtime > 3600.0 || !matches!(src, Some("claude" | "codex")) {
+                continue;
+            }
+            // Claude: the main transcript (sub-agents write `agent-*.jsonl` beside it)
+            if src == Some("claude") && Path::new(&f.path).file_stem().and_then(|s| s.to_str()) != Some(f.ctx.session.as_str()) {
+                continue;
+            }
+            keep.insert(f.path.clone());
+            let fresh = match self.peeks.get(&f.path) {
+                Some((size, at, _)) => *size == f.size || t - at < peek::EVERY_S,
+                None => false,
+            };
+            if !fresh {
+                let p = if src == Some("claude") { peek::claude(&f.path) } else { peek::codex(&f.path) };
+                self.peeks.insert(f.path.clone(), (f.size, t, Arc::new(p)));
+            }
+            if let Some((_, _, p)) = self.peeks.get(&f.path) {
+                out.insert(f.ctx.session.clone(), p.clone());
+            }
+        }
+        self.peeks.retain(|k, _| keep.contains(k));
+        out
+    }
+
     fn publish(&mut self, scanning: bool, pending: usize) {
-        let s = summarize(&self.store, &self.srcs, &self.files, scanning, pending);
+        let peeks = if scanning { HashMap::new() } else { self.peek_present() };
+        let s = summarize(&self.store, &self.srcs, &self.files, &peeks, scanning, pending);
         if let Ok(mut g) = self.sh.lock() {
             *g = s;
         }
     }
 }
 
-fn summarize(store: &Store, srcs: &[Box<dyn Source>], files: &HashMap<u64, FileState>, scanning: bool, pending: usize) -> Summary {
+fn summarize(
+    store: &Store,
+    srcs: &[Box<dyn Source>],
+    files: &HashMap<u64, FileState>,
+    peeks: &HashMap<String, Arc<peek::Peek>>,
+    scanning: bool,
+    pending: usize,
+) -> Summary {
     let t = now();
     let today = util::today();
     let mut out = Summary {
@@ -927,6 +981,7 @@ fn summarize(store: &Store, srcs: &[Box<dyn Source>], files: &HashMap<u64, FileS
     // v2: live state per Claude Code session (main transcript and sub-agents merged)
     let mut states: HashMap<&str, (AgentState, f64)> = HashMap::new();
     let mut acts: HashMap<&str, (state::Activity, f64)> = HashMap::new(); // v2 trails
+    let mut log_ts: HashMap<&str, f64> = HashMap::new();
     for f in files.values() {
         // Claude Code and Codex logs (ChatGPT work chats included) carry a live state
         if f.ctx.tail.last == state::Last::None || f.ctx.session.is_empty() || !matches!(srcs.get(f.agent as usize).map(|s| s.name()), Some("claude" | "codex"))
@@ -934,6 +989,8 @@ fn summarize(store: &Store, srcs: &[Box<dyn Source>], files: &HashMap<u64, FileS
             continue;
         }
         let st = f.ctx.tail.state(t);
+        let e = log_ts.entry(f.ctx.session.as_str()).or_insert(0.0);
+        *e = e.max(f.ctx.tail.ts);
         let e = states.entry(f.ctx.session.as_str()).or_insert(st);
         *e = state::merge(*e, st);
         // v2 trails
@@ -964,6 +1021,8 @@ fn summarize(store: &Store, srcs: &[Box<dyn Source>], files: &HashMap<u64, FileS
             // v2 trails
             activity: acts.get(id.as_str()).map(|a| a.0).unwrap_or_default(),
             act_since: acts.get(id.as_str()).map(|a| a.1).unwrap_or(0.0),
+            log_ts: log_ts.get(id.as_str()).copied().unwrap_or(s.last_ts).max(s.last_ts),
+            peek: peeks.get(id.as_str()).cloned(),
         });
     }
     out.sessions.sort_by(|a, b| b.last_ts.total_cmp(&a.last_ts));
@@ -1088,7 +1147,7 @@ mod tests {
         s.register(codex, &p);
         let k = *s.files.keys().next().unwrap();
         while s.process(k) {}
-        let out = summarize(&s.store, &s.srcs, &s.files, false, 0);
+        let out = summarize(&s.store, &s.srcs, &s.files, &HashMap::new(), false, 0);
         let w = out.sessions.iter().find(|x| x.id == "w1").expect("the work chat's session");
         assert_eq!(w.agent, "chatgpt");
         assert_eq!(w.state, AgentState::Working, "its turn started and hasn't ended");
@@ -1161,6 +1220,7 @@ mod bench {
             rows: vec![],
             dirty: false,
             pacer: Pacer { duty: 1.0, start: thread_cpu() },
+            peeks: HashMap::new(),
         };
         let t0 = std::time::Instant::now();
         let c0 = thread_cpu();
@@ -1216,6 +1276,26 @@ mod bench {
             while s.process(k) {}
         }
         println!("dirs {} files {}", s.dirs.len(), s.files.len());
+        // the board's peeks: first (cold) and again with nothing grown (cached)
+        let c = thread_cpu();
+        let n = s.peek_present().len();
+        let cold = thread_cpu() - c;
+        for (sz, at, _) in s.peeks.values_mut() {
+            *at = 0.0; // as if every log grew: the worst steady tick
+            *sz += 1;
+        }
+        let c = thread_cpu();
+        s.peek_present();
+        let grown = thread_cpu() - c;
+        let c = thread_cpu();
+        s.peek_present();
+        println!("peek: {n} sessions, {:.2} ms cold, {:.2} ms all grown, {:.3} ms cached", cold * 1e3, grown * 1e3, (thread_cpu() - c) * 1e3);
+        // the last hour's share of today's tokens (the board's $/h)
+        let sum = summarize(&s.store, &s.srcs, &s.files, &HashMap::new(), false, 0);
+        if let Some(today) = sum.page.hours.last() {
+            let h = sum.page.hour as usize;
+            println!("hours today: {:?} (now {h}), work today {}", today, sum.total.today.work());
+        }
         let mut acc = [0.0f64; 5];
         let mut nproc = 0;
         for tick in 0..30 {

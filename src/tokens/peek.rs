@@ -1,0 +1,487 @@
+//! What a live session is about: its title, the call it waits on, its git branch, its last
+//! message and whether its last turn failed. For the Rootworks board.
+//!
+//! The reader never keeps message text (see `state.rs`). This is the one exception, and it is
+//! kept narrow: a few short strings per *present* session, read on demand from the head and tail
+//! of the session's own log, held in memory only (never written to the cache), and dropped when
+//! the session leaves. Each string is one line, at most [`MAX`] characters.
+//!
+//! Cost: a file is peeked only when it grew, at most every [`EVERY_S`]; a peek reads the last
+//! [`TAIL`] bytes (and the first [`HEAD`] when the tail has no title), parsing only the lines it
+//! needs, newest first, and stops once it has everything.
+
+use serde::Deserialize;
+use serde_json::Value;
+use std::collections::HashSet;
+use std::io::{Read, Seek, SeekFrom};
+
+/// Longest kept string, in characters.
+pub const MAX: usize = 96;
+/// Bytes read from the end of a log.
+pub const TAIL: u64 = 192 << 10;
+/// Bytes read from the start of a log, for its title or first prompt.
+pub const HEAD: u64 = 64 << 10;
+/// A growing file is peeked at most this often.
+pub const EVERY_S: f64 = 2.0;
+
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Peek {
+    /// the session's title, else its first prompt
+    pub title: Option<String>,
+    /// the newest tool call still without a result: `run cargo test`, `edit board.rs`, …
+    pub ask: Option<String>,
+    pub branch: Option<String>,
+    /// the first line of the newest assistant text
+    pub last_msg: Option<String>,
+    /// the newest turn ended in an API error
+    pub fail: Option<Fail>,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub enum Fail {
+    /// rate-limited; when it resets, if the message says ("3pm")
+    Limited(Option<String>),
+    /// another API error, at this time (unix secs)
+    Error(f64),
+}
+
+/// One line, whitespace collapsed, cut to `n` characters with an ellipsis.
+pub fn one_line(s: &str, n: usize) -> String {
+    let out = s.split_whitespace().collect::<Vec<_>>().join(" ");
+    if out.chars().count() <= n {
+        return out;
+    }
+    let mut cut: String = out.chars().take(n.saturating_sub(1)).collect();
+    cut.push('…');
+    cut
+}
+
+/// The text up to its first line break (a title or a message's opening line).
+fn first_line(s: &str) -> &str {
+    s.trim().lines().find(|l| !l.trim().is_empty()).unwrap_or("").trim()
+}
+
+fn base(p: &str) -> &str {
+    p.trim_end_matches('/').rsplit('/').next().unwrap_or(p)
+}
+
+/// A tool call as the board says it: a verb and the short input.
+pub fn describe(name: &str, input: &Value) -> String {
+    let s = |k: &str| input.get(k).and_then(|v| v.as_str()).unwrap_or("");
+    let cut = |x: &str| one_line(first_line(x), 60);
+    let joined = |verb: &str, what: String| if what.is_empty() { verb.to_string() } else { format!("{verb} {what}") };
+    match name {
+        "Bash" | "shell" | "exec_command" | "local_shell" => {
+            let cmd = match input.get("command").or_else(|| input.get("cmd")) {
+                Some(Value::Array(a)) => a.iter().filter_map(|v| v.as_str()).collect::<Vec<_>>().join(" "),
+                Some(Value::String(c)) => c.clone(),
+                _ => String::new(),
+            };
+            joined("run", cut(&cmd))
+        }
+        "Edit" | "MultiEdit" => joined("edit", base(s("file_path")).to_string()),
+        "Write" => joined("write", base(s("file_path")).to_string()),
+        "NotebookEdit" => joined("edit", base(s("notebook_path")).to_string()),
+        "Read" => joined("read", base(s("file_path")).to_string()),
+        "Glob" | "Grep" => joined("search", cut(s("pattern"))),
+        "WebFetch" => {
+            let u = s("url");
+            let host = u.split("://").nth(1).unwrap_or(u).split('/').next().unwrap_or("");
+            joined("fetch", host.to_string())
+        }
+        "WebSearch" => joined("search the web for", cut(s("query"))),
+        "AskUserQuestion" => {
+            let q = input.pointer("/questions/0/question").and_then(|v| v.as_str()).unwrap_or("");
+            joined("asks:", cut(q))
+        }
+        "ExitPlanMode" => "a plan to approve".into(),
+        "apply_patch" => "apply a patch".into(),
+        n if n.starts_with("mcp__") => {
+            let mut it = n.trim_start_matches("mcp__").splitn(2, "__");
+            let (server, tool) = (it.next().unwrap_or(""), it.next().unwrap_or(""));
+            let server = server.rsplit(['-', '_']).next().filter(|s| !s.is_empty()).unwrap_or(server);
+            if tool.is_empty() { n.to_string() } else { format!("{} ({server})", tool.replace('_', " ")) }
+        }
+        n => n.to_string(),
+    }
+}
+
+/// The reset time in a rate-limit message ("… resets 3pm (Europe/…)") if it has one.
+fn resets(text: &str) -> Option<String> {
+    let i = text.find("resets ")?;
+    let rest = &text[i + 7..];
+    let end = rest.find(['(', '\n', '·', '.', ',']).unwrap_or(rest.len());
+    let t = rest[..end].trim().trim_start_matches("at ").trim();
+    (!t.is_empty() && t.chars().count() <= 16).then(|| t.to_string())
+}
+
+/// The tail of a file (from the start of its first whole line) and whether it is the whole file.
+fn read_tail(path: &str, n: u64) -> Option<(Vec<u8>, bool)> {
+    let mut f = std::fs::File::open(path).ok()?;
+    let len = f.metadata().ok()?.len();
+    let from = len.saturating_sub(n);
+    f.seek(SeekFrom::Start(from)).ok()?;
+    let mut b = Vec::with_capacity((len - from) as usize);
+    f.take(n).read_to_end(&mut b).ok()?;
+    if from > 0 {
+        let cut = b.iter().position(|&c| c == b'\n').map_or(b.len(), |i| i + 1);
+        b.drain(..cut);
+    }
+    Some((b, from == 0))
+}
+
+fn read_head(path: &str, n: u64) -> Option<Vec<u8>> {
+    let f = std::fs::File::open(path).ok()?;
+    let mut b = Vec::new();
+    f.take(n).read_to_end(&mut b).ok()?;
+    Some(b)
+}
+
+// ---------------------------------------------------------------- Claude Code
+
+#[derive(Deserialize)]
+struct CLine {
+    #[serde(rename = "type", default)]
+    ty: String,
+    #[serde(rename = "customTitle", default)]
+    title: Option<String>,
+    #[serde(rename = "gitBranch", default)]
+    branch: Option<String>,
+    #[serde(rename = "isApiErrorMessage", default)]
+    api_err: bool,
+    #[serde(default)]
+    error: Option<Value>,
+    #[serde(rename = "isMeta", default)]
+    meta: bool,
+    #[serde(rename = "isCompactSummary", default)]
+    compact: bool,
+    #[serde(default)]
+    timestamp: String,
+    #[serde(default)]
+    message: Option<CMsg>,
+}
+#[derive(Deserialize)]
+struct CMsg {
+    #[serde(default)]
+    content: Value,
+}
+
+/// A typed prompt worth naming the session by: not a command echo, a hook note or a caveat.
+fn is_prompt(text: &str) -> bool {
+    let t = text.trim_start();
+    !t.is_empty() && !t.starts_with('<') && !t.starts_with("Caveat:") && !t.starts_with("[Request interrupted")
+}
+
+/// The first real prompt of a Claude log (its head), for a session with no title.
+fn claude_first_prompt(head: &[u8]) -> Option<String> {
+    for raw in head.split(|&c| c == b'\n') {
+        let Ok(line) = std::str::from_utf8(raw) else { continue };
+        if let Some(t) = claude_title(line) {
+            return Some(t);
+        }
+        if !line.contains("\"type\":\"user\"") {
+            continue;
+        }
+        let Ok(l) = serde_json::from_str::<CLine>(line) else { continue };
+        if l.meta || l.compact {
+            continue;
+        }
+        let text = match l.message.map(|m| m.content) {
+            Some(Value::String(s)) => s,
+            Some(Value::Array(bs)) => {
+                bs.iter().find(|b| b.get("type").and_then(|t| t.as_str()) == Some("text")).and_then(|b| b.get("text")?.as_str()).unwrap_or("").to_string()
+            }
+            _ => continue,
+        };
+        if is_prompt(&text) {
+            return Some(one_line(first_line(&text), MAX));
+        }
+    }
+    None
+}
+
+fn claude_title(line: &str) -> Option<String> {
+    if !line.contains("\"type\":\"custom-title\"") {
+        return None;
+    }
+    let l = serde_json::from_str::<CLine>(line).ok()?;
+    l.title.map(|t| one_line(first_line(&t), MAX)).filter(|t| !t.is_empty())
+}
+
+/// Peek at a Claude Code transcript.
+pub fn claude(path: &str) -> Peek {
+    let mut p = Peek::default();
+    let Some((tail, whole)) = read_tail(path, TAIL) else { return p };
+    // newest first; what is found first is the newest of its kind
+    let mut results: HashSet<String> = HashSet::new();
+    let (mut seen_call, mut seen_assistant) = (false, false);
+    for raw in tail.rsplit(|&c| c == b'\n') {
+        if p.title.is_some() && p.branch.is_some() && p.last_msg.is_some() && seen_call && seen_assistant {
+            break;
+        }
+        let Ok(line) = std::str::from_utf8(raw) else { continue };
+        if line.is_empty() {
+            continue;
+        }
+        if p.title.is_none()
+            && let Some(t) = claude_title(line)
+        {
+            p.title = Some(t);
+            continue;
+        }
+        let user = line.contains("\"type\":\"user\"");
+        let assistant = !user && line.contains("\"type\":\"assistant\"");
+        if !user && !assistant {
+            continue;
+        }
+        let Ok(l) = serde_json::from_str::<CLine>(line) else { continue };
+        if p.branch.is_none()
+            && let Some(b) = l.branch.as_deref().filter(|b| !b.is_empty() && *b != "HEAD")
+        {
+            p.branch = Some(one_line(b, MAX));
+        }
+        let blocks = match l.message.as_ref().map(|m| &m.content) {
+            Some(Value::Array(bs)) => bs.as_slice(),
+            _ => &[],
+        };
+        if user {
+            for b in blocks {
+                if b.get("type").and_then(|t| t.as_str()) == Some("tool_result")
+                    && let Some(id) = b.get("tool_use_id").and_then(|v| v.as_str())
+                {
+                    results.insert(id.to_string());
+                }
+            }
+            continue;
+        }
+        if l.ty != "assistant" {
+            continue;
+        }
+        let text = blocks.iter().find(|b| b.get("type").and_then(|t| t.as_str()) == Some("text")).and_then(|b| b.get("text")?.as_str());
+        if !seen_assistant {
+            seen_assistant = true;
+            if l.api_err {
+                let rate = l.error.as_ref().and_then(|e| e.as_str()) == Some("rate_limit");
+                p.fail = Some(if rate { Fail::Limited(text.and_then(resets)) } else { Fail::Error(super::util::iso(&l.timestamp)) });
+            }
+        }
+        if l.api_err {
+            continue;
+        }
+        if !seen_call {
+            for b in blocks.iter().rev() {
+                if b.get("type").and_then(|t| t.as_str()) != Some("tool_use") {
+                    continue;
+                }
+                seen_call = true;
+                let id = b.get("id").and_then(|v| v.as_str()).unwrap_or("");
+                if !results.contains(id) {
+                    let name = b.get("name").and_then(|v| v.as_str()).unwrap_or("");
+                    p.ask = Some(one_line(&describe(name, b.get("input").unwrap_or(&Value::Null)), MAX));
+                    break;
+                }
+            }
+        }
+        if p.last_msg.is_none()
+            && let Some(t) = text.map(first_line).filter(|t| !t.is_empty())
+        {
+            p.last_msg = Some(one_line(t, MAX));
+        }
+    }
+    if p.title.is_none() {
+        let head = if whole { Some(tail) } else { read_head(path, HEAD) };
+        p.title = head.as_deref().and_then(claude_first_prompt);
+    }
+    p
+}
+
+// ---------------------------------------------------------------- Codex
+
+/// Peek at a Codex rollout: the branch from its `session_meta`, the first typed prompt, the last
+/// agent message and the newest call without output.
+pub fn codex(path: &str) -> Peek {
+    let mut p = Peek::default();
+    // the first line (session_meta) can be large (it carries the instructions): read it alone
+    if let Ok(f) = std::fs::File::open(path) {
+        let mut r = std::io::BufReader::new(f.take(1 << 20));
+        let mut first = String::new();
+        if std::io::BufRead::read_line(&mut r, &mut first).is_ok()
+            && let Ok(v) = serde_json::from_str::<Value>(&first)
+        {
+            p.branch = v.pointer("/payload/git/branch").and_then(|b| b.as_str()).filter(|b| !b.is_empty()).map(|b| one_line(b, MAX));
+        }
+    }
+    let Some((tail, _)) = read_tail(path, TAIL) else { return p };
+    let mut outputs: HashSet<String> = HashSet::new();
+    let mut seen_call = false;
+    for raw in tail.rsplit(|&c| c == b'\n') {
+        if p.last_msg.is_some() && seen_call {
+            break;
+        }
+        let Ok(line) = std::str::from_utf8(raw) else { continue };
+        if !line.contains("\"response_item\"") {
+            continue;
+        }
+        let Ok(v) = serde_json::from_str::<Value>(line) else { continue };
+        let Some(pl) = v.get("payload") else { continue };
+        let ty = pl.get("type").and_then(|t| t.as_str()).unwrap_or("");
+        let call_id = pl.get("call_id").and_then(|t| t.as_str()).unwrap_or("");
+        match ty {
+            "function_call_output" | "custom_tool_call_output" => {
+                outputs.insert(call_id.to_string());
+            }
+            "function_call" | "custom_tool_call" if !seen_call => {
+                seen_call = true;
+                if !outputs.contains(call_id) {
+                    let name = pl.get("name").and_then(|t| t.as_str()).unwrap_or("");
+                    // function_call arguments are a JSON string; custom calls carry raw input
+                    let input = match pl.get("arguments").and_then(|a| a.as_str()) {
+                        Some(a) => serde_json::from_str::<Value>(a).unwrap_or(Value::Null),
+                        None => Value::Null,
+                    };
+                    p.ask = Some(one_line(&describe(name, &input), MAX));
+                }
+            }
+            "message" if p.last_msg.is_none() && pl.get("role").and_then(|r| r.as_str()) == Some("assistant") => {
+                let text = pl.get("content").and_then(|c| c.as_array()).and_then(|bs| bs.iter().find_map(|b| b.get("text")?.as_str()));
+                p.last_msg = text.map(first_line).filter(|t| !t.is_empty()).map(|t| one_line(t, MAX));
+            }
+            _ => {}
+        }
+    }
+    // the title: the first typed prompt (the environment notes come first, in <tags>)
+    if let Some(head) = read_head(path, HEAD) {
+        for raw in head.split(|&c| c == b'\n').skip(1) {
+            let Ok(line) = std::str::from_utf8(raw) else { continue };
+            if !line.contains("\"role\":\"user\"") {
+                continue;
+            }
+            let Ok(v) = serde_json::from_str::<Value>(line) else { continue };
+            let text = v.pointer("/payload/content").and_then(|c| c.as_array()).and_then(|bs| bs.iter().find_map(|b| b.get("text")?.as_str()));
+            if let Some(t) = text.filter(|t| is_prompt(t)) {
+                p.title = Some(one_line(first_line(t), MAX));
+                break;
+            }
+        }
+    }
+    p
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+
+    fn tmp(name: &str, lines: &[String]) -> String {
+        let p = std::env::temp_dir().join(format!("rootop-peek-{}-{name}.jsonl", std::process::id()));
+        std::fs::write(&p, lines.join("\n") + "\n").unwrap();
+        p.to_string_lossy().into_owned()
+    }
+    fn user(text: &str) -> String {
+        json!({"type":"user","timestamp":"2026-01-02T03:04:05.000Z","sessionId":"s1","gitBranch":"main","message":{"role":"user","content":text}}).to_string()
+    }
+    fn said(text: &str, branch: &str) -> String {
+        json!({"type":"assistant","timestamp":"2026-01-02T03:04:06.000Z","sessionId":"s1","gitBranch":branch,"message":{"content":[{"type":"text","text":text}]}}).to_string()
+    }
+    fn call(id: &str, name: &str, input: Value) -> String {
+        json!({"type":"assistant","timestamp":"2026-01-02T03:04:07.000Z","sessionId":"s1","gitBranch":"feat/x","message":{"content":[{"type":"tool_use","id":id,"name":name,"input":input}]}}).to_string()
+    }
+    fn result(id: &str) -> String {
+        json!({"type":"user","timestamp":"2026-01-02T03:04:08.000Z","sessionId":"s1","message":{"content":[{"type":"tool_result","tool_use_id":id,"content":"ok"}]}}).to_string()
+    }
+
+    #[test]
+    fn lines_are_cut_cleanly() {
+        assert_eq!(one_line("  fix   the\n login  bug ", 40), "fix the login bug");
+        assert_eq!(one_line("abcdefghij", 5), "abcd…");
+        assert_eq!(one_line("ab cd", 5), "ab cd");
+        assert_eq!(one_line("ab cdef", 5), "ab c…");
+        assert_eq!(one_line("日本語のテキスト", 4).chars().count(), 4);
+    }
+
+    #[test]
+    fn calls_are_described_briefly() {
+        assert_eq!(describe("Bash", &json!({"command":"cargo test --release\necho done"})), "run cargo test --release");
+        assert_eq!(describe("Edit", &json!({"file_path":"/h/code/web-app/src/board.rs"})), "edit board.rs");
+        assert_eq!(describe("WebFetch", &json!({"url":"https://example.com/a/b"})), "fetch example.com");
+        assert_eq!(describe("AskUserQuestion", &json!({"questions":[{"question":"Which layout?"}]})), "asks: Which layout?");
+        assert_eq!(describe("mcp__demo-lab__list_items", &json!({})), "list items (lab)");
+        assert_eq!(describe("shell", &json!({"command":["bash","-lc","ls"]})), "run bash -lc ls");
+        assert_eq!(resets("You've hit your limit · resets 3pm (UTC)").as_deref(), Some("3pm"));
+    }
+
+    #[test]
+    fn claude_title_ask_branch_and_last_message() {
+        let p = tmp(
+            "c1",
+            &[
+                user("<command-name>/clear</command-name>"),
+                user("Fix the flaky login test\nand tidy up"),
+                said("Looking at the test now.", "main"),
+                call("t1", "Read", json!({"file_path":"/h/code/web-app/login.rs"})),
+                result("t1"),
+                said("Found it: a race on the session cookie.\nMore detail.", "fix/login"),
+                call("t2", "Bash", json!({"command":"cargo test login"})),
+            ],
+        );
+        let k = claude(&p);
+        assert_eq!(k.title.as_deref(), Some("Fix the flaky login test"));
+        assert_eq!(k.ask.as_deref(), Some("run cargo test login"));
+        assert_eq!(k.branch.as_deref(), Some("feat/x"));
+        assert_eq!(k.last_msg.as_deref(), Some("Found it: a race on the session cookie."));
+        assert_eq!(k.fail, None);
+        // once the call has its result, nothing is asked
+        let mut lines: Vec<String> = std::fs::read_to_string(&p).unwrap().lines().map(String::from).collect();
+        lines.push(result("t2"));
+        lines.push(json!({"type":"custom-title","customTitle":"Login test fix","sessionId":"s1"}).to_string());
+        let p = tmp("c2", &lines);
+        let k = claude(&p);
+        assert_eq!(k.ask, None);
+        assert_eq!(k.title.as_deref(), Some("Login test fix"));
+    }
+
+    #[test]
+    fn claude_failures() {
+        let limit = json!({"type":"assistant","timestamp":"2026-01-02T03:05:00.000Z","sessionId":"s1","isApiErrorMessage":true,"error":"rate_limit","message":{"content":[{"type":"text","text":"Limit reached · resets 4pm"}]}}).to_string();
+        let k = claude(&tmp("f1", &[user("go"), said("ok", "main"), limit]));
+        assert_eq!(k.fail, Some(Fail::Limited(Some("4pm".into()))));
+        assert_eq!(k.last_msg.as_deref(), Some("ok"), "an error is not the last message");
+        let crash = json!({"type":"assistant","timestamp":"2026-01-02T03:05:00.000Z","sessionId":"s1","isApiErrorMessage":true,"error":{"message":"Connection error."},"message":{"content":[{"type":"text","text":"API Error"}]}}).to_string();
+        let k = claude(&tmp("f2", &[user("go"), crash]));
+        assert!(matches!(k.fail, Some(Fail::Error(t)) if t > 0.0));
+        // a later good turn clears it
+        let k = claude(&tmp(
+            "f3",
+            &[user("go"), json!({"type":"assistant","isApiErrorMessage":true,"error":"rate_limit","message":{"content":[]}}).to_string(), said("back", "main")],
+        ));
+        assert_eq!(k.fail, None);
+    }
+
+    #[test]
+    fn claude_title_from_the_head_of_a_long_log() {
+        let mut lines = vec![user("Build the demo-lab dashboard")];
+        let pad = "x".repeat(1000);
+        for i in 0..(TAIL as usize / 900) {
+            lines.push(said(&format!("step {i} {pad}"), "main"));
+        }
+        let k = claude(&tmp("h1", &lines));
+        assert_eq!(k.title.as_deref(), Some("Build the demo-lab dashboard"));
+        assert!(k.last_msg.unwrap().starts_with("step "));
+    }
+
+    #[test]
+    fn codex_branch_prompt_and_pending_call() {
+        let lines = [
+            json!({"type":"session_meta","payload":{"id":"x","cwd":"/h/code/api-server","git":{"branch":"main","commit_hash":"abc"}}}).to_string(),
+            json!({"type":"response_item","payload":{"type":"message","role":"user","content":[{"type":"input_text","text":"<environment_context>…</environment_context>"}]}}).to_string(),
+            json!({"type":"response_item","payload":{"type":"message","role":"user","content":[{"type":"input_text","text":"Add a health endpoint"}]}}).to_string(),
+            json!({"type":"response_item","payload":{"type":"message","role":"assistant","content":[{"type":"output_text","text":"Adding /health now."}]}}).to_string(),
+            json!({"type":"response_item","payload":{"type":"function_call","name":"shell","call_id":"c1","arguments":"{\"command\":[\"cargo\",\"build\"]}"}}).to_string(),
+        ];
+        let k = codex(&tmp("x1", &lines));
+        assert_eq!(k.branch.as_deref(), Some("main"));
+        assert_eq!(k.title.as_deref(), Some("Add a health endpoint"));
+        assert_eq!(k.last_msg.as_deref(), Some("Adding /health now."));
+        assert_eq!(k.ask.as_deref(), Some("run cargo build"));
+    }
+}
