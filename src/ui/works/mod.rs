@@ -108,6 +108,14 @@ pub struct Inputs<'a> {
     pub garden: Option<&'a crate::ui::canvas::Canvas>,
     /// the local hour (the scene's night)
     pub hour: f64,
+    /// how the Sky Garden over the scene lays out its ground: (HD, density); None: no garden
+    pub ground: Option<(bool, i32)>,
+}
+
+/// Where the Sky Garden puts its ground line (standard px) in a strip `h` px tall, as the garden
+/// itself does: HD keeps about a quarter for the island's underside, standard 15% for the soil.
+pub fn garden_ground(h: i32, hd: bool, density: i32) -> i32 {
+    if hd { h - ((h as f32 * 0.24).round() as i32).max(8) } else { crate::ui::land::layout(1, h, false, density).gy }
 }
 
 use crate::ui::lab::rw;
@@ -250,7 +258,7 @@ pub fn draw(p: &mut Pen, inp: &Inputs, v: &mut View) {
     let fading = !inp.calm && v.lamps.values().any(|l| inp.t - l.t0 < LAMP_FADE);
     let (w, h) = (p.area.width, p.area.height);
     let mode = layout::mode(w, h);
-    let scene = if inp.graphics { scene_size(w, h) } else { None };
+    let scene = if inp.graphics { scene_size(w, h).map(|z| z.with_crust(inp.ground.map(|(hd, d)| z.crust_under(|h| garden_ground(h, hd, d))))) } else { None };
     let hits = if let Some(z) = scene {
         // one top line across; under it the Rootworks: the Sky Garden, the rooms over the kilns,
         // and the board in the scene's vault on the right
@@ -445,6 +453,7 @@ pub fn draw_view(buf: &mut Buffer, area: Rect, app: &mut App, fade: f32) {
         mach: if crowd.is_some() && app.m.snap.cores.is_empty() { demo_mach(app.t) } else { live_mach(&app.m.snap, app.heat) },
         garden: z.map(|_| &app.cv),
         hour: crate::ui::skyclock::hour_at(app.m.snap.when.max(1.0)),
+        ground: z.map(|_| (app.hd(), app.cv.density.max(1))),
     };
     let pal: &Palette = &app.pal;
     let mut p = Pen { buf, area, pal, fade };

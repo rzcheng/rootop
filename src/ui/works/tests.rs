@@ -32,6 +32,7 @@ fn inputs<'a>(c: &'a Crowd, now: f64, (graphics, hd): (bool, bool), t: f64) -> I
         // (no Sky Garden in the tests: the soil starts under an empty sky)
         garden: None,
         hour: 13.6,
+        ground: None,
     }
 }
 
@@ -391,5 +392,33 @@ fn the_focus_card_sits_in_the_rooms() {
         let row = (0..h).find(|&y| (0..w).map(|x| buf[(x, y)].symbol().to_string()).collect::<String>().contains("branch")).expect("the card shows");
         let x = (0..w).map(|x| buf[(x, row)].symbol().to_string()).collect::<String>().find("branch").unwrap();
         assert!((x as i32) < vx0, "{w}x{h}: the card is in the rooms (x {x}, board from {vx0})");
+    }
+}
+
+/// The crust starts under the Sky Garden's ground at the same depth at every window size (the
+/// garden keeps a quarter of a taller strip for its island's underside: without this the sky
+/// showed between the island and the soil).
+#[test]
+fn the_crust_meets_the_garden_at_any_height() {
+    for hd in [true, false] {
+        let mut gap = None;
+        for (w, h) in [(200u16, 53u16), (200, 70), (240, 66), (120, 38), (130, 42), (160, 50)] {
+            let z = super::scene_size(w, h).unwrap();
+            let ground = |g| super::garden_ground(g, hd, 1);
+            let c = z.crust_under(ground);
+            let d = c - ground(z.garden_rows() * 4);
+            let base = (z.full, d);
+            match gap {
+                None => gap = Some(vec![base]),
+                Some(ref mut v) => {
+                    if let Some(&(_, d0)) = v.iter().find(|b| b.0 == z.full) {
+                        assert_eq!(d, d0, "{w}x{h} hd={hd}: the crust is {d} px under the garden's ground, not {d0}");
+                    } else {
+                        v.push(base);
+                    }
+                }
+            }
+            assert!((0..=10).contains(&d), "{w}x{h} hd={hd}: crust {d} px under the ground");
+        }
     }
 }
