@@ -66,28 +66,42 @@ pub(crate) struct LiveTx {
     pub bold: bool,
 }
 
-#[derive(Clone, Copy, PartialEq, Debug)]
-pub(crate) enum LiveSize {
-    /// 200 × 52 scene rows: three tiers of rooms
-    Full,
-    /// 120 × 37: two tiers, rooms merged
-    Mid,
+/// The scene's size: one of the design's two layouts, stretched to the window. Extra rows go to
+/// the sky (the Sky Garden grows; every room keeps its height) and extra columns to the vault, so
+/// the board gets wider; the rooms keep the design's widths.
+#[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
+pub(crate) struct LiveSize {
+    /// three tiers of nine rooms (else two tiers, rooms merged)
+    pub full: bool,
+    pub cols: i32,
+    pub rows: i32,
 }
 
 impl LiveSize {
+    /// the design's sizes: 200 × 52 and 120 × 37
+    pub const FULL: LiveSize = LiveSize { full: true, cols: 200, rows: 52 };
+    pub const MID: LiveSize = LiveSize { full: false, cols: 120, rows: 37 };
+    /// The layout for `cols` × `rows` cells of scene, if one fits: the full one from 200 columns
+    /// (its rooms take 146, the board's three columns 54), the smaller one from 120.
+    pub fn fit(cols: i32, rows: i32) -> Option<LiveSize> {
+        if cols >= Self::FULL.cols && rows >= Self::FULL.rows {
+            Some(LiveSize { full: true, cols, rows })
+        } else if cols >= Self::MID.cols && rows >= Self::MID.rows {
+            Some(LiveSize { full: false, cols, rows })
+        } else {
+            None
+        }
+    }
+    fn base(self) -> LiveSize {
+        if self.full { Self::FULL } else { Self::MID }
+    }
     /// The scene's size in cells.
     pub fn cells(self) -> (i32, i32) {
-        match self {
-            LiveSize::Full => (200, 52),
-            LiveSize::Mid => (120, 37),
-        }
+        (self.cols, self.rows)
     }
     /// The Sky Garden's rows at the top of the scene.
     pub fn garden_rows(self) -> i32 {
-        match self {
-            LiveSize::Full => 14,
-            LiveSize::Mid => 12,
-        }
+        (if self.full { 14 } else { 12 }) + self.rows - self.base().rows
     }
     /// The board's place (cells: x0, y0, x1, y1) in the scene.
     pub fn vault(self) -> (i32, i32, i32, i32) {
@@ -98,10 +112,32 @@ impl LiveSize {
 }
 
 fn rw_of(z: LiveSize) -> Rw {
-    match z {
-        LiveSize::Full => rw_full(56),
-        LiveSize::Mid => rw_mid(48),
+    let b = z.base();
+    let mut rw = if z.full { rw_full(56) } else { rw_mid(48) };
+    let (dx, dy) = ((z.cols - b.cols) * 2, (z.rows - b.rows) * 4);
+    rw.w += dx;
+    rw.h += dy;
+    rw.crust += dy;
+    rw.gy += dy;
+    for t in &mut rw.tiers {
+        t.0 += dy;
+        t.1 += dy;
     }
+    for q in &mut rw.rooms {
+        q.ceil += dy;
+        q.fy += dy;
+        for p in &mut q.spots {
+            p.1 += dy;
+        }
+    }
+    for s in &mut rw.shafts {
+        s.top += dy;
+        s.bot += dy;
+    }
+    rw.vault = (rw.vault.0, rw.vault.1 + dy, rw.vault.2 + dx, rw.vault.3 + dy);
+    rw.boil = (rw.boil.0, rw.boil.1 + dy, rw.boil.2 + dx, rw.boil.3 + dy);
+    rw.trunk += dx;
+    rw
 }
 
 #[derive(Clone, Debug)]
@@ -234,6 +270,18 @@ fn mach_of(m: &LiveMach) -> Mach {
 }
 
 impl Live {
+    /// Where agent `id` stands (standard px of the scene: its feet) and the top of the tier it
+    /// stands in; None when it is out of sight (up the hatch, or not drawn yet).
+    pub fn sprite(&self, id: &str, t: f64) -> Option<(f32, f32, i32)> {
+        let i = self.ids.iter().position(|x| x == id)?;
+        let a = self.sim.as_ref()?.at(i, t);
+        let rw = self.rw.as_ref()?;
+        if a.st == St::Out || a.y < rw.crust as f32 {
+            return None;
+        }
+        let top = rw.tiers.iter().find(|q| a.y as i32 <= q.1 + 1).map_or(rw.crust, |q| q.0);
+        Some((a.x, a.y, top))
+    }
     /// Start the walking world over, everyone in their place (where they already are, if they
     /// were placed before: nobody jumps).
     fn rebuild(&mut self, t: f64) {
@@ -344,7 +392,7 @@ pub(crate) fn live_frame(l: &mut Live, z: LiveSize, k: i32, agents: &[LiveAg], m
     if calm {
         use std::hash::{Hash, Hasher};
         let mut h = std::collections::hash_map::DefaultHasher::new();
-        (z as u8, k, (hour * 4.0) as i32).hash(&mut h);
+        (z, k, (hour * 4.0) as i32).hash(&mut h);
         for a in agents {
             let (act, ac) = act_of(a);
             (&a.id, act as u8, ac as u8, a.wait.map(|w| w.0), a.gone, a.limited, a.compacting, a.stall_m.is_some()).hash(&mut h);
@@ -593,7 +641,7 @@ mod live_tests {
             if s > 15.0 {
                 ags.push(ag(ids[5], Some(A::Running), None));
             }
-            live_frame(&mut l, LiveSize::Full, 1, &ags, &m, &garden, t, 13.0, false);
+            live_frame(&mut l, LiveSize::FULL, 1, &ags, &m, &garden, t, 13.0, false);
             let sim = l.sim.as_ref().unwrap();
             let rw = l.rw.as_ref().unwrap();
             for (i, id) in l.ids.iter().enumerate() {

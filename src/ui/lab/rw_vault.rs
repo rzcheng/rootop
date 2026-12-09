@@ -145,12 +145,12 @@ impl Sc {
         self.ell(fx as f32 + 0.5, fy as f32, r, r * 0.9, &|nx, ny, d, _, _| Some(if d > 0.86 { GLASS_MID } else if ny > lvl { if nx + ny < -0.4 { GOLD[3] } else if ny > 0.55 { GOLD[1] } else { GOLD[2] } } else if nx < -0.4 && ny < -0.2 { mix(GLASS_IN, WHITE, 0.2) } else { GLASS_IN }));
         if f > 0.0 { self.glow(fx as f32 + 0.5, fy as f32 + 2.0, 14.0, GOLD[2], 0.12 + 0.1 * f); }
         // today: the total, then each project's share
-        let y_t = ((y0 + 3) / 4) * 4; let mut xx = self.pt_px(x0 + 4, y_t, &m.tok, TXT); xx = self.pt_px(xx + 2, y_t, "tokens", DIM_T); xx = self.pt_px(xx + 2, y_t, &m.usd, HONEY_T); self.pt_px(xx + 2, y_t, "today", FAINT);
+        let y_t = ((y0 + 6) / 4) * 4; let mut xx = self.pt_px(x0 + 4, y_t, &m.tok, TXT); xx = self.pt_px(xx + 2, y_t, "tokens", DIM_T); xx = self.pt_px(xx + 2, y_t, &m.usd, HONEY_T); self.pt_px(xx + 2, y_t, "today", FAINT);
         let total: f32 = m.usd.trim_start_matches(|c: char| !c.is_ascii_digit()).parse().unwrap_or(0.0);
         let mut projs: Vec<(&str, f32)> = vec![]; for a in cx.ags { if let Some(p) = projs.iter_mut().find(|p| p.0 == a.s.project) { p.1 += a.cost; } else { projs.push((a.s.project, a.cost)); } }
         let sum: f32 = projs.iter().map(|p| p.1).sum();
         if sum > 0.0 && total > 0.0 && !rwz_mid() { for (j, (p, c)) in projs.iter().enumerate().take(4) { let (col, row) = (j % 2, j / 2); let px = x0 + 4 + col as i32 * 36; let py = y_t + 4 + row as i32 * 4;
-            let v = format!("${:.2}", c / sum * total); let room = 16usize.saturating_sub(v.chars().count()).max(3); let p: String = if p.chars().count() > room { p.chars().take(room - 1).chain(['…']).collect() } else { p.to_string() };
+            let c = c / sum * total; let v = if c >= 10.0 { format!("${c:.0}") } else { format!("${c:.2}") }; let room = 15usize.saturating_sub(v.chars().count()).max(3); let p: String = if p.chars().count() > room { p.chars().take(room - 1).chain(['…']).collect() } else { p.to_string() };
             let e = self.pt_px(px, py, &p, DIM_T); self.pt_px(e + 2, py, &v, SEC); } }
     }
     // ------------------------------------------------------------ the garden's share: the periscope's head, the vent, the bees

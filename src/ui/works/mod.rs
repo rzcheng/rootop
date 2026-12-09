@@ -114,11 +114,8 @@ use crate::ui::lab::rw;
 
 /// The Rootworks scene's size for a body of `w` × `h` cells (with graphics): None, the board alone.
 pub fn scene_size(w: u16, h: u16) -> Option<rw::LiveSize> {
-    let fits = |z: rw::LiveSize| {
-        let (c, r) = z.cells();
-        w as i32 >= c && h as i32 > r
-    };
-    [rw::LiveSize::Full, rw::LiveSize::Mid].into_iter().find(|z| fits(*z))
+    // (the top line takes a row)
+    rw::LiveSize::fit(w as i32, h as i32 - 1)
 }
 
 /// The agents as the scene needs them.
@@ -182,8 +179,8 @@ pub fn live_mach(s: &crate::collect::Snapshot, heat: f32) -> rw::LiveMach {
         swap_tot: ((swap / 2.0).ceil() * 2.0).max(2.0),
         swapping: 0.0,
         gpu: s.gpu.unwrap_or(0.0) / 100.0,
-        net: 0.0,
-        net_in: 0.0,
+        net: s.net.1 / 1e6,
+        net_in: s.net.0 / 1e6,
         heat,
         procs: s.nprocs as u32,
         ..Default::default()
@@ -290,9 +287,9 @@ pub fn draw(p: &mut Pen, inp: &Inputs, v: &mut View) {
         // the board, in the vault (and on to the right edge)
         let (vx0, vy0, _, vy1) = z.vault();
         let (bx, by, bw, bh) = (vx0 as u16, vy0 as u16, w - vx0 as u16, (vy1 - vy0) as u16);
-        let g = layout::geo(bw, bh, Mode::Full);
+        let g = layout::geo_scene(bw, bh, z.full);
         let pl = layout::place(&g, &b);
-        let fr = draw::Frame { b: &b, g: &g, pl: &pl, now, t: inp.t, calm: inp.calm, sel, lamps: &lamp_cols, show_cost: inp.show_cost, top: false };
+        let fr = draw::Frame { b: &b, g: &g, pl: &pl, now, t: inp.t, calm: inp.calm, sel, lamps: &lamp_cols, show_cost: inp.show_cost, top: false, card: false };
         v.board_art.resize(bw as i32 * 2 * k, bh as i32 * 4 * k);
         let mut sub = Pen { buf: &mut *p.buf, area: Rect { x: p.area.x + bx, y: pic.y + by, width: bw, height: bh }, pal: p.pal, fade: p.fade };
         let hits = draw::board(&mut sub, Some(&mut draw::Px { cv: &mut v.board_art, k }), &fr);
@@ -301,10 +298,32 @@ pub fn draw(p: &mut Pen, inp: &Inputs, v: &mut View) {
             let (d, s0) = ((y + oy) as usize * v.art.w as usize + ox, y as usize * bpw);
             v.art.px[d..d + bpw].copy_from_slice(&v.board_art.px[s0..s0 + bpw]);
         }
+        // the picked agent: brackets round its sprite, a dotted leader from its drawer, the card
+        // in the rooms beside it (as the design has it); the scene's words under the card go
+        let focus = sel.map(|i| {
+            let (cw, ch) = (60i32, 8i32);
+            let gtop = z.garden_rows();
+            let drawer = pl.drawers[i].map(|(x, y)| ((bx + x) as i32, (by + y) as i32));
+            let sprite = v.live.sprite(&b.agents[i].id, inp.t).map(|(sx, sy, top)| (sx as i32, sy as i32, top));
+            let (x, y) = match (sprite, drawer) {
+                (Some((sx, sy, top)), _) => {
+                    let above = top / 4 - ch - 1;
+                    ((sx / 2 - cw / 2).clamp(1, (vx0 - cw - 2).max(1)), if above >= gtop { above } else { ((sy + 9) / 4).min(ih as i32 - ch) })
+                }
+                // out of sight: beside its drawer
+                (None, Some((_, dy))) => ((vx0 - cw - 2).max(1), (dy - ch / 2).clamp(gtop, ih as i32 - ch)),
+                (None, None) => ((vx0 - cw - 2).max(1), gtop),
+            };
+            (i, Rect { x: x as u16, y: y as u16, width: cw as u16, height: ch as u16 }, sprite, drawer)
+        });
+        let under_card = |x: i32, y: i32, n: i32| focus.is_some_and(|(_, r, _, _)| y >= r.y as i32 - 1 && y <= (r.y + r.height) as i32 && x <= (r.x + r.width) as i32 + 2 && x + n >= r.x as i32 - 1);
         // the scene's words: a dark pill under those that ask for one, the picture showing round
         // the letters
         for tx in &v.live.tx {
             let n = tx.s.chars().count() as i32;
+            if under_card(tx.x, tx.y, n) {
+                continue;
+            }
             if tx.pill > 0.0 {
                 for py in tx.y * 4 * k..(tx.y + 1) * 4 * k {
                     for px in tx.x * 2 * k - k..(tx.x + n) * 2 * k + k {
@@ -319,6 +338,31 @@ pub fn draw(p: &mut Pen, inp: &Inputs, v: &mut View) {
                 p.over(tx.x as u16, 1 + tx.y as u16, &tx.s, tx.c, tx.bold);
             }
         }
+        if let Some((i, r, sprite, drawer)) = focus {
+            let mut px = draw::Px { cv: &mut v.art, k };
+            if let Some((sx, sy, _)) = sprite {
+                let (x0, y0, x1, y1) = (sx - 8, sy - 17, sx + 8, sy + 1);
+                for (cx0, cy0, dx, dy) in [(x0, y0, 1, 1), (x1, y0, -1, 1), (x0, y1, 1, -1), (x1, y1, -1, -1)] {
+                    px.r(cx0.min(cx0 + 3 * dx), cy0, cx0.max(cx0 + 3 * dx) + 1, cy0 + 1, draw::LINE);
+                    px.r(cx0, cy0.min(cy0 + 3 * dy), cx0 + 1, cy0.max(cy0 + 3 * dy) + 1, draw::LINE);
+                }
+                if let Some((dx, dy)) = drawer {
+                    // dotted, in device px: two on, two off
+                    let (ax, ay) = ((dx * 2 - 2) * k, (dy * 4 + g.dh as i32 * 2) * k);
+                    let (ex, ey) = ((x1 + 2) * k, (y0 + 4) * k);
+                    let n = (ax - ex).abs().max((ay - ey).abs()).max(1);
+                    for j in (0..=n).filter(|j| (j / (2 * k)) % 2 == 0) {
+                        let u = j as f32 / n as f32;
+                        let (x, y) = ((ax as f32 + (ex - ax) as f32 * u).round() as i32, (ay as f32 + (ey - ay) as f32 * u).round() as i32);
+                        for t in 0..k {
+                            px.dot(x, y + t, draw::LINE);
+                        }
+                    }
+                }
+            }
+            let mut sub = Pen { buf: &mut *p.buf, area: pic, pal: p.pal, fade: p.fade };
+            draw::card_in(&mut sub, Some(&mut px), &fr, i, r);
+        }
         p.put_bg(0, 0, &" ".repeat(w as usize), draw::TXT, draw::TOPBAND, false);
         draw::top_line(p, &b.top, inp.show_cost, 0, w);
         hits
@@ -329,7 +373,7 @@ pub fn draw(p: &mut Pen, inp: &Inputs, v: &mut View) {
     } else {
         let g = layout::geo(w, h, mode);
         let pl = layout::place(&g, &b);
-        let fr = draw::Frame { b: &b, g: &g, pl: &pl, now, t: inp.t, calm: inp.calm, sel, lamps: &lamp_cols, show_cost: inp.show_cost, top: true };
+        let fr = draw::Frame { b: &b, g: &g, pl: &pl, now, t: inp.t, calm: inp.calm, sel, lamps: &lamp_cols, show_cost: inp.show_cost, top: true, card: true };
         if inp.graphics {
             let k = if inp.hd { 2 } else { 1 };
             v.art.pxc = 2 * k;

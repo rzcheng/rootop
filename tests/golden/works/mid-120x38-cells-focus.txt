@@ -1,23 +1,23 @@
  30 agents  ● 6 need you  oldest 1m  5 asking  · 1 quiet  · 1 crashed  · 1 limited              ≈$104 today · ≈$66.78/h  │eb91f4cdc5494abc
  ──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────  │8a1871aa04eb9005
-   1 ? Split the user … api-server   fetch docs.example.com                                                         1m  │ccb98204adf727ef
-   2 ? Fix the login r… web-app      run python train.py --lr 3e-4                                                 43s  │04b5020814790b66
-   3 ? Add a search in… docs-site    write migrations/0042.sql                                                     41s  │04b5020814790b66
+   1 ? Split user serv… api-server   fetch docs.example.com                                                         1m  │ccb98204adf727ef
+   2 ? Fix login redir… web-app      run python train.py --lr 3e-4                                                 43s  │04b5020814790b66
+   3 ? Add search index docs-site    write migrations/0042.sql                                                     41s  │04b5020814790b66
      +3 more · oldest 1m  │152c71c8351c3adf
   │9d85828d074c3975
-  demo-lab 10 ●2      $30.24   web-app 8 ●1        $31.70   docs-site 5 ●1      $13.98   api-server 7 ●2     $27.81  │9beede6193da5dcc
- ▄ ● Write the ablation… 6m…  ▂ ● Write the onboardi… 30%  ▃ ● Proofread the guid… 40%  ▄ ● Paginate the order… 52%  │5d2b492af3dbf38c
- ▅ ● Sweep the learning… 67%  ▅ ● Shrink the bundle   61%  ▅ ● ◆479327             63%  ▄ ● Fix the N+1 in rep… 35s  │61b3b51490a3ab66
- ▃ ● Profile the traini… 34%  ▃ ● Fix the login redi… 43s  ▂ ● Add API reference pa… ✗  ▅ ● Add a health endpo… 59%  │29fe96a5ea98e7cc
- ▄ ● Fix the flaky seed… 47%  ▄ ● Migrate to the new… 56%  ▄ ● Write the changelog 52%  ▆ ● Add request tracing 74%  │67a7f7d9258cb84d
- ▃ ● Add checkpoint res… 37┌──────────────────────────────────────────────────────────┐ ▆▸● Split the user serv… 1m  │6ae052e84ab205b6
- ▃ ● Cache the tokenizer  6│ Split the user service  api-server  claude opus-5.5      │ ▂ ● Retry failed webho… 19%  │5aeb25621da7fc05
- ▂ ● Tidy the data load… 28│ branch feat/split-the-user   ctx 78%                     │ ▇ ● Rate-limit the upl… 93%  │f751d32e3b32ecb0
- ▃ ● Port the eval scri… 42│ asks   fetch docs.example.com                            │  │095d7d325bbbc237
- ▆ ● ◆b22958              1│ last   "I need your go-ahead for the next step."         │  │0ab8c73049553656
- ▆ ● Plot the loss curv… 78│ spend  ≈$6.30 · 33m running                              │  │6ae08c7e97a96f84
-                           │ ⏎ details   esc close                                    │  │6c9013556ce15c09
-                           └──────────────────────────────────────────────────────────┘  │8d24d19373a4dd7d
+  api-server 7 ●2     $27.81   demo-lab 10 ●2      $30.24   web-app 8 ●1        $31.70   docs-site 5 ●1      $13.98  │e8af5476b938f6d6
+ ▆ ● Paginate orders qu… 75%  ▄ ● Write ablation tab… 6m…  ▂ ● Write onboarding t… 30%  ▃ ● Proofread guides    40%  │10d3e84031a11312
+ ▄ ● Fix N+1 in reports  35s  ▅ ● Sweep learning-rat… 67%  ▅ ● Shrink bundle       61%  ▅ ● ◆479327             63%  │065ed999b7fcab0e
+ ▅ ● Add health endpoint 59%  ▃ ● Profile training s… 34%  ▃ ● Fix login redirect  43s  ▂ ● Add API reference pa… ✗  │684923cd4e8827b4
+ ▆ ● Add request tracing 74%  ▄ ● Fix flaky seed test 47%  ▄ ● Migrate to new rou… 56%  ▄ ● Write changelog     52%  │67a7f7d9258cb84d
+ ▆▸● Split user service   1m  ┌──────────────────────────────────────────────────────────┐● Add search index    41s  │5342cbbcd457f663
+ ▂ ● Retry failed webho… 19%  │ Split the user service  api-server  claude opus-5.5      │  │a170551ac7bf2323
+ ▇ ● Rate-limit upload … 93%  │ branch feat/split-the-user   ctx 78%                     │  │5177c1bcd26db224
+                              │ asks   fetch docs.example.com                            │  │44fe361f7babf85d
+                              │ last   "I need your go-ahead for the next step."         │  │aa8cf6d015819665
+                              │ spend  ≈$6.30 · 33m running                              │  │b66a6e7dc41974e5
+                              │ ⏎ details   esc close                                    │  │7b0181b4af19a851
+                              └──────────────────────────────────────────────────────────┘  │f3952bd976fa358d
   │0c840caa87c82455
   │0c840caa87c82455
   │0c840caa87c82455

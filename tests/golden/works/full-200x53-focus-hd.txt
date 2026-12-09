@@ -14,41 +14,41 @@
   │70cf138c33a77105
                                                               net ↑0.0 ↓0.0MB/s                                                   mem 24.1/36G  │f6061f51e1191577
   │1b6f7e93016bf581
-  │1b6f7e93016bf581
-                                6 need you             periscope 1                       study 5                                                     1 ? Split the user serv… fetch docs.example.c… 1m  │580936ceee205e49
-                                oldest 1m                                                                                                            2 ? Fix the login redir… run python train.py… 43s  │a08c48a230d7661a
-                                                                                                                                                     3 ? Add a search index   write migrations/00… 41s  │af3592ae5ec5961c
-              5 6s    6 1m   2 43s   3 41s  4 35s                                                                                                      +3 more · oldest 1m  │932623a64ff3f9e4
-  │1b6f7e93016bf581
-                                                                                                                                                    demo-lab 10 ●2   $30.24   web-app 8 ●1     $31.70  │2c021487b71666bb
-                                                                                                                                                       Write the ablation …      Write the onboardin…  │002ec23aba987e29
-                                                                                                                                                       quiet 6m                  helpers  │1810864f76556405
-                                                                                                                                                       Sweep the learning-…      Shrink the bundle  │002ec23aba987e29
-                                                                                                                                                       write                     read  │b29050072b13e6e1
-                                                                                                                                                       Profile the trainin…      Fix the login redir…  │a1e0c8d8319c00b5
-   press 5                                            workshop 6                                         hive 1                                        run                       asks 43s  │932b22b3039ca9ac
-                                                                                                                                                       Fix the flaky seed …      Migrate to the new …  │002ec23aba987e29
-                                                                                        1 1m  │3a48a480d9faee59
-                                                                                                                                                      Fix the login redirect  web-app  claude opus-5.5  │088977c61d8ffb49
-                                                                                                                                                      branch feat/fix-the-login   ctx 43%  │7c9d4dd91ad41565
-                                                                                                                                                      asks   run python train.py --lr 3e-4  │944422d0a44649ec
-                                                                                                                                                      last   "I need your go-ahead for the next step."  │4b9a4052be86237f
-                                                                                                                                                      spend  ≈$6.89 · 1h25m running  │5e76539d3771869d
-                                                                                                                                                      ⏎ details   esc close  │7f7c7f227d33e619
-  │399864df21987af1
-        engine 2                                           hot spring 1                                  dorm 2                                        work                      limited till 4pm  │3afc8711b94e6eb7
-                                                                                                                                                       ◆b22958                docs-site 5 ●1   $13.98  │b25610d7ce4c0b98
-                                                                                                                                                       done 1m                   Proofread the guides  │0a72dc6e781d72ad
-                                                                                                                                                       Plot the loss curves      nap  │c781685a7761fb15
-                                                                                                                                                       think            78%      ◆479327  │ba066614eb8fe125
-                                                                                                                                                                                 work  │c290a436eadfb660
-                                                                                                                                                                                 +10 more  │f8f61c4b02dd35db
-  │34312bf11ce33d23
-  │2d625442a4ea0df0
+                                                                                                                                                     1 ? Split user … fetch docs.example.com        1m  │e95098ead70b0481
+                                6 need you             periscope 1                       study 5                                                     2 ? Fix login r… run python train.py --lr 3e… 43s  │005d29c5d4bc1cc8
+                                oldest 1m                                                                                                            3 ? Add search … write migrations/0042.sql    41s  │5f89713109d16116
+                                                                                                                                                       +3 more · oldest 1m  │133888d2e2a7fd13
+             4 35s    1 1m    5 6s    6 1m  2 43s  │2b17df0bb9c3a7d5
+                                                                                                                                                    api-server 7 ●2  demo-lab 10 ●2   web-app 8 ●1  │6db05903d1d0b1a5
+                                                                                                                                                       Paginate or…     Cache token…     Fix date fo…  │a70e54f04e962539
+                                                                                                                                                       think   75%      asks 6s          limited til…  │175101d500c20071
+                                                                                                                                                       Fix N+1 in …     Tidy data l…  docs-site 5 ●1  │3cdd678d26d1bb24
+                                                                                                                                                       asks 35s         nap              Proofread g…  │c67010195a36b235
+                                                                                                                                                       Add health …     Port eval s…     nap  │c4b58b8c764349d9
+                                                                                                                                                       think            work             ◆479327  │ad0010badbc30dd5
+   press 5         Fix the login redirect  web-app  claude opus-5.5                                      hive 1                                        Add request…     ◆b22958          work  │641cadd4458efa68
+                   branch feat/fix-the-login   ctx 43%                                                                                                 work             done 1m          Add API ref…  │3383e1e923959dd5
+                   asks   run python train.py --lr 3e-4                                                                                                Split user …     Plot loss c…     ✗ crashed 2m  │821eecca3266c1c8
+                   last   "I need your go-ahead for the next step."                                                                                    asks 1m 78%      think   78%      Write chang…  │b39dfd1ba55dea14
+                   spend  ≈$6.89 · 1h25m running                                                                                                       Retry faile…  web-app 8 ●1        read  │c836e51128457fc8
+                   ⏎ details   esc close                                                                                                               think            Write onboa…     Add search …  │4ce9b055c20497c9
+                                                                                                                                                       Rate-limit …     helpers          asks 41s  │aca8e94761ff229d
+                                                                                                                                                       web     93%      Shrink bund…  │be1e7ab639f15cf7
+                                                                                                                                                    demo-lab 10 ●2      read  │ecdede727bd91008
+                                                                                                                                                       Write ablat…     Fix login r…  │b7d94e4291bf6f1d
+        engine 3                                           hot spring 1                                  dorm 2                                        quiet 6m         asks 43s  │61dd23c2817b98f7
+                                                                                                                                                       Sweep learn…     Migrate to …  │c819f9e03f95e8d9
+                        3 41s                                                                                                                          write            work  │c3f3013f18d7c874
+                                                                                                                                                       Profile tra…     Add billing…  │c819f9e03f95e8d9
+                                                                                                                                                       run              write   76%  │60051fd7cfd0eee1
+                                                                                                                                                       Fix flaky s…     Dark mode f…  │c819f9e03f95e8d9
+                                                                                                                                                       write            read    93%  │ef4445def18d4813
+                                                                                                                                                       Add checkpo…     Speed up se…  │c819f9e03f95e8d9
+                                                                                                                                                       write            think  │f405ef14bd326af1
   │70cf138c33a77105
                                                                                                                                                     17.5M tokens $104 today  │e7f595fd85c766ed
-                                                                                                                                                    demo-lab $30.91   web-app $32.41  │82319b12b0078329
-                                                                                                                                                    docs-site $13.67  api-server $27.01  │df73244eeedc9b89
+                                                                                                                                                    api-server $28    demo-lab $30  │59f631a952ab9129
+                                                                                                                                                    web-app $32       docs-site $14  │975acac57c359ba5
   │70cf138c33a77105
  swap 1.2/4G           cpu 47% · load 5.2 · 612 procs  8P 4E  │c1b86efd9e7290ad
-art 800x416 at 0,1 200x52 cells: c59b2e2bc0b45a1a
+art 800x416 at 0,1 200x52 cells: e24c5579e76d2021

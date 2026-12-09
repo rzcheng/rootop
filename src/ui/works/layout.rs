@@ -64,6 +64,21 @@ pub fn geo(w: u16, h: u16, mode: Mode) -> Geo {
     Geo { mode, w, h, bar_y, rail_y, rail_rows, cab_y, cab_bot: h, cols, cw, dh, name_w, proj_w }
 }
 
+/// The board in the Rootworks' vault, as the design draws it: at full size a four-ticket rail
+/// over columns of two-row drawers (three in the design's 54 cells), at the smaller size a
+/// three-ticket rail over columns of one-line drawers (two in 44). `w`×`h` is the vault (to the window's right edge).
+pub fn geo_scene(w: u16, h: u16, full: bool) -> Geo {
+    // drawers about as wide as the design's (17 cells two-row, 21 one-line), at least two columns
+    let (mode, rail_rows, dw, dh, name_w) = if full { (Mode::Full, 4u16, 17u16, 2u16, 12u16) } else { (Mode::Mid, 3, 22, 1, 10) };
+    let ncols = (w.saturating_sub(1) / dw).clamp(2, 6);
+    let name_w = name_w + w.saturating_sub(54) / 6;
+    let (bar_y, rail_y) = (0, 1);
+    let cab_y = (rail_y + rail_rows + 1).min(h);
+    let cw = (w.saturating_sub(1) / ncols).max(1);
+    let cols = (0..ncols).map(|c| 1 + c * cw).collect();
+    Geo { mode, w, h, bar_y, rail_y, rail_rows, cab_y, cab_bot: h, cols, cw, dh, name_w, proj_w: 0 }
+}
+
 /// Which slot each drawer took.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Place {
@@ -79,8 +94,20 @@ pub struct Place {
 
 /// Lay the cabinet out: projects in order, top to bottom, column by column. Each project starts
 /// a column of its own while there are columns for all the rest; after that they pack, and in
-/// two-row mode a project that won't fit in what is left of a column starts the next one.
+/// two-row mode a project that won't fit in what is left of a column starts the next one. When
+/// that leaves drawers out, the projects pack tight instead.
 pub fn place(g: &Geo, b: &Board) -> Place {
+    let tidy = place_with(g, b, true);
+    if tidy.more.is_none() {
+        return tidy;
+    }
+    // it doesn't all fit with each project starting a column: pack them tight instead (a project
+    // carries on into the next column under its header again) if that shows more
+    let tight = place_with(g, b, false);
+    if tight.drawers.iter().flatten().count() > tidy.drawers.iter().flatten().count() { tight } else { tidy }
+}
+
+fn place_with(g: &Geo, b: &Board, fresh: bool) -> Place {
     let n = b.agents.len();
     let mut out = Place { drawers: vec![None; n], ..Default::default() };
     if g.cab_y + 1 + g.dh > g.cab_bot {
@@ -95,7 +122,7 @@ pub fn place(g: &Geo, b: &Board) -> Place {
         let need = 1 + grp.n as u16 * g.dh;
         // a project to a column while there are columns enough for the rest of them
         let spread = ncol - 1 - c >= b.groups.len() - gi;
-        if y > g.cab_y && (spread || (g.mode == Mode::Full && y + need > g.cab_bot && c + 1 < ncol)) {
+        if fresh && y > g.cab_y && (spread || (g.mode == Mode::Full && y + need > g.cab_bot && c + 1 < ncol)) {
             c += 1;
             y = g.cab_y;
         }
@@ -193,9 +220,10 @@ mod tests {
 
     #[test]
     fn drawers_never_overlap_and_stay_inside() {
-        for (w, h) in [(200u16, 53u16), (120, 38), (150, 45), (300, 88), (121, 38)] {
-            let m = mode(w, h);
-            let g = geo(w, h, m);
+        let mut gs: Vec<Geo> = [(200u16, 53u16), (120, 38), (150, 45), (300, 88), (121, 38)].iter().map(|&(w, h)| geo(w, h, mode(w, h))).collect();
+        gs.extend([geo_scene(54, 32, true), geo_scene(44, 20, false), geo_scene(64, 40, true)]);
+        for g in gs {
+            let (w, h) = (g.w, g.h);
             for groups in [vec![10, 8, 7, 5], vec![30], vec![1, 1, 1, 1, 1, 1, 1, 1, 1, 1], vec![200, 3], vec![]] {
                 let b = board(&groups);
                 let p = place(&g, &b);

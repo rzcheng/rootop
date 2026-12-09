@@ -329,12 +329,12 @@ fn the_text_board_fits_small_windows() {
     }
 }
 
-/// Frame cost at 200×53 and 120×38, standard and HD (ignored; run with --release).
+/// Frame cost at 200×53 and 120×38, standard and HD, and 240×66 HD (ignored; run with --release).
 #[test]
 #[ignore]
 fn works_bench() {
     let c = crowd(T0 + 30.0);
-    for (size, hd) in [((200u16, 53u16), false), ((200, 53), true), ((120, 38), false), ((120, 38), true)] {
+    for (size, hd) in [((200u16, 53u16), false), ((200, 53), true), ((120, 38), false), ((120, 38), true), ((240, 66), true)] {
         let mut v = View::default();
         frame(&c, &mut v, size, (true, hd), 30.0);
         let n = 200;
@@ -344,5 +344,52 @@ fn works_bench() {
         }
         let ms = t0.elapsed().as_secs_f64() * 1000.0 / n as f64;
         println!("BENCH works {}x{} {}: {ms:.2} ms/frame", size.0, size.1, if hd { "HD" } else { "std" });
+    }
+}
+
+/// With graphics, the scene fills the window at any size from 120×38 up (extra rows go to the
+/// sky, extra columns to the board), and from the full design's size up every agent on the
+/// board has a drawer (the smaller layout shows at least two in three).
+#[test]
+fn the_scene_fills_any_window_and_shows_everyone() {
+    let c = crowd(T0 + 30.0);
+    for (w, h, all) in [(200u16, 53u16, true), (240, 66, true), (200, 60, true), (130, 42, false), (160, 50, true), (120, 38, false), (199, 70, true)] {
+        for hd in [false, true] {
+            let mut v = View::default();
+            frame(&c, &mut v, (w, h), (true, hd), 30.0);
+            let k = if hd { 2 } else { 1 };
+            let r = v.art_at.expect("a scene");
+            assert_eq!((r.width, r.height), (w, h - 1), "{w}x{h}: the picture covers the window under the top line");
+            assert_eq!((v.art.w, v.art.h), (w as i32 * 2 * k, (h as i32 - 1) * 4 * k));
+            // no dark band: under the sky (the tests have no Sky Garden) the right edge is painted
+            let dark = |p: &[f32; 3]| p.iter().all(|c| *c < 12.0);
+            let y0 = super::scene_size(w, h).unwrap().garden_rows() * 4 * k;
+            let right = (y0..v.art.h).filter(|y| dark(&v.art.px[(y * v.art.w + v.art.w - 1) as usize])).count();
+            assert_eq!(right, 0, "{w}x{h} hd={hd}: the right edge is dark in {right} rows under the sky");
+            let ids: std::collections::HashSet<&String> = v.hits.iter().map(|h| &h.1).collect();
+            if all {
+                assert_eq!(ids.len(), v.cabinet.len(), "{w}x{h}: every agent has a drawer");
+            } else {
+                assert!(ids.len() * 3 >= v.cabinet.len() * 2, "{w}x{h}: most agents have a drawer ({} of {})", ids.len(), v.cabinet.len());
+            }
+        }
+    }
+}
+
+/// In the scene, the picked agent's card goes in the rooms (left of the board), not over it.
+#[test]
+fn the_focus_card_sits_in_the_rooms() {
+    let c = crowd(T0 + 30.0);
+    for (w, h) in [(200u16, 53u16), (120, 38), (240, 66)] {
+        let mut v = View::default();
+        frame(&c, &mut v, (w, h), (true, true), 30.0);
+        let first = v.cabinet[0].clone();
+        v.sel = Some(first);
+        let buf = frame(&c, &mut v, (w, h), (true, true), 30.0);
+        let z = super::scene_size(w, h).unwrap();
+        let (vx0, _, _, _) = z.vault();
+        let row = (0..h).find(|&y| (0..w).map(|x| buf[(x, y)].symbol().to_string()).collect::<String>().contains("branch")).expect("the card shows");
+        let x = (0..w).map(|x| buf[(x, row)].symbol().to_string()).collect::<String>().find("branch").unwrap();
+        assert!((x as i32) < vx0, "{w}x{h}: the card is in the rooms (x {x}, board from {vx0})");
     }
 }
