@@ -32,6 +32,11 @@ pub fn fits(w: u16, h: u16) -> bool {
     w >= 180 && h >= 50
 }
 
+/// The Sky Garden's rows over the rooms (from the view's row 1) in a body `h` rows tall.
+pub fn garden_rows(h: u16) -> u16 {
+    (h / 5).clamp(8, 12)
+}
+
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
 pub enum Room {
     Porch,
@@ -684,17 +689,19 @@ pub struct Scene<'a> {
     /// the scene's size in cells (it starts at the view's row 1)
     pub cols: u16,
     pub rows: u16,
+    /// the view row the picture (`cv`) starts at: its words go there and below
+    pub row0: u16,
     pub k: i32,
     pub t: f64,
     pub now: f64,
     pub calm: bool,
 }
 
-/// Draws the rooms into `cv` (the view's canvas) from cell row 1, and their words into `p`.
+/// Draws the rooms into the top of `cv` (the view's picture), and their words into `p`.
 pub fn draw(p: &mut Pen, cv: &mut Canvas, s: &Scene, r: &mut Rooms) {
     let k = s.k;
     let (w, h) = (s.cols as i32 * 2 * k, s.rows as i32 * 4 * k);
-    let y0 = 4 * k; // row 1
+    let y0 = 0; // the picture's top
     if r.key != (w, h, k) || r.lay.is_none() {
         let ly = lay(w / k, h / k);
         r.base = vec![[0.0; 3]; (w * h) as usize];
@@ -804,7 +811,7 @@ pub fn draw(p: &mut Pen, cv: &mut Canvas, s: &Scene, r: &mut Rooms) {
             // its ticket number and wait over its head
             let n = s.b.tickets.iter().position(|&t| t == pk.agent).map_or(0, |j| j + 1);
             let label = format!("{n} {}", super::board::age(a.wait_age(s.now)));
-            let ty = ((y + y0 + head) / (4 * k) - 1).max(1) as u16;
+            let ty = s.row0 + ((y + head) / (4 * k) - 1).max(0) as u16;
             let tx = ((x / (2 * k)) as u16).saturating_sub(label.chars().count() as u16 / 2);
             p.put_bg(tx, ty, &label, age_c(a.wait_age(s.now)), hx(0x1a140e), true);
         }
@@ -816,7 +823,7 @@ pub fn draw(p: &mut Pen, cv: &mut Canvas, s: &Scene, r: &mut Rooms) {
         if over[qi] > 0 {
             label.push_str(&format!(" (+{} more)", over[qi]));
         }
-        let (tx, ty) = ((q.x0 / 2 + 1) as u16, (1 + q.ceil / 4 + 1) as u16);
+        let (tx, ty) = ((q.x0 / 2 + 1) as u16, s.row0 + (q.ceil / 4 + 1) as u16);
         let c = if n > 0 { hx(0xa89c8c) } else { hx(0x6a6258) };
         p.put_bg(tx, ty, &label, c, hx(0x1a140e), false);
     }

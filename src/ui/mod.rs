@@ -393,7 +393,7 @@ impl App {
     }
 
     pub fn garden_visible(&self) -> bool {
-        self.view == 1 || self.view == 2 || self.view == BOTH
+        self.view == 1 || self.view == 2 || self.view == BOTH || (self.view == WORKS && self.works.garden_on)
     }
 
     /// The Tokens page is on screen: its own view, or the lower half of "both".

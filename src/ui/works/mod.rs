@@ -23,6 +23,7 @@ pub mod board;
 pub mod demo;
 mod draw;
 pub mod layout;
+pub mod machine;
 pub mod rooms;
 mod text;
 
@@ -60,6 +61,8 @@ pub struct View {
     pub rooms: rooms::Rooms,
     /// the board's own picture when it shares the window with the rooms
     board_art: Canvas,
+    /// the Sky Garden shows over the rooms (last frame)
+    pub garden_on: bool,
 }
 
 impl Default for View {
@@ -79,6 +82,7 @@ impl Default for View {
             moves: false,
             rooms: rooms::Rooms::default(),
             board_art: Canvas::new(1, 1),
+            garden_on: false,
         }
     }
 }
@@ -100,6 +104,10 @@ pub struct Inputs<'a> {
     pub show_cost: bool,
     /// one line about the machine, for the text board
     pub machine: String,
+    /// the machine, for the kilns under the rooms
+    pub mach: machine::Mach,
+    /// the Sky Garden shows under the top line when the rooms do (`rooms::garden_rows`)
+    pub garden: bool,
 }
 
 /// A drawer's lamp: the state it shows, since when (frame clock), the colour it fades from, and
@@ -159,28 +167,36 @@ pub fn draw(p: &mut Pen, inp: &Inputs, v: &mut View) {
     let mode = layout::mode(w, h);
     let scene = inp.graphics && rooms::fits(w, h);
     let hits = if scene {
-        // the rooms on the left, the board in a column on the right, one top line across
+        // one top line across; the Sky Garden under it (drawn by `draw_view` into its own
+        // picture); then the rooms over the kilns on the left, the board over the flask on the
+        // right, in this view's picture
         let k = if inp.hd { 2 } else { 1 };
+        let top = 1 + if inp.garden { rooms::garden_rows(h) } else { 0 };
+        let ih = h - top;
+        let pic = Rect { y: p.area.y + top, height: ih, ..p.area };
         v.art.pxc = 2 * k;
         v.art.pyr = 4 * k;
-        v.art.resize(w as i32 * 2 * k, h as i32 * 4 * k);
-        v.art_at = Some(p.area);
+        v.art.resize(w as i32 * 2 * k, ih as i32 * 4 * k);
+        v.art_at = Some(pic);
         let sw = w - rooms::BOARD_W;
-        let g = layout::geo(rooms::BOARD_W, h, Mode::Full);
+        let bh = ih - machine::FLASK_ROWS;
+        let g = layout::geo(rooms::BOARD_W, bh, Mode::Full);
         let pl = layout::place(&g, &b);
         let fr = draw::Frame { b: &b, g: &g, pl: &pl, now, t: inp.t, calm: inp.calm, sel, lamps: &lamp_cols, show_cost: inp.show_cost, top: false };
-        v.board_art.resize(rooms::BOARD_W as i32 * 2 * k, h as i32 * 4 * k);
-        let mut sub = Pen { buf: &mut *p.buf, area: Rect { x: p.area.x + sw, width: rooms::BOARD_W, ..p.area }, pal: p.pal, fade: p.fade };
+        v.board_art.resize(rooms::BOARD_W as i32 * 2 * k, bh as i32 * 4 * k);
+        let mut sub = Pen { buf: &mut *p.buf, area: Rect { x: p.area.x + sw, y: pic.y, width: rooms::BOARD_W, height: bh }, pal: p.pal, fade: p.fade };
         let hits = draw::board(&mut sub, Some(&mut draw::Px { cv: &mut v.board_art, k }), &fr);
-        // the board's picture into the right column (below the top line)
+        // the board's picture into the right column
         let (bw, ox) = (v.board_art.w as usize, (sw as i32 * 2 * k) as usize);
-        for y in (4 * k)..v.art.h.min(v.board_art.h) {
+        for y in 0..v.art.h.min(v.board_art.h) {
             let (d, s) = (y as usize * v.art.w as usize + ox, y as usize * bw);
             v.art.px[d..d + bw].copy_from_slice(&v.board_art.px[s..s + bw]);
         }
-        let sc = rooms::Scene { b: &b, cols: sw, rows: h - 1, k, t: inp.t, now, calm: inp.calm };
+        let sc = rooms::Scene { b: &b, cols: sw, rows: ih - machine::KILN_ROWS, row0: top, k, t: inp.t, now, calm: inp.calm };
         rooms::draw(p, &mut v.art, &sc, &mut v.rooms);
-        draw::Px { cv: &mut v.art, k }.cells(0, 0, w, 1, draw::TOPBAND);
+        let band = machine::Band { k, t: inp.t, calm: inp.calm, cols: sw, row0: top, rows: ih, board_x: sw, board_w: rooms::BOARD_W };
+        machine::draw(p, &mut v.art, &band, &inp.mach, &b, &inp.feed);
+        p.put_bg(0, 0, &" ".repeat(w as usize), draw::TXT, draw::TOPBAND, false);
         draw::top_line(p, &b.top, inp.show_cost, 0, w);
         hits
     } else if mode == Mode::Text {
@@ -233,6 +249,12 @@ fn machine_line(app: &App) -> String {
 
 /// The page, in the body area of view 8.
 pub fn draw_view(buf: &mut Buffer, area: Rect, app: &mut App, fade: f32) {
+    // with the rooms, the Sky Garden sits under the top line, in its own picture
+    let garden = if app.graphics() && rooms::fits(area.width, area.height) { rooms::garden_rows(area.height) } else { 0 };
+    app.works.garden_on = garden > 0;
+    if garden > 0 {
+        crate::ui::views::garden_strip(buf, Rect { y: area.y + 1, height: garden, ..area }, app, garden);
+    }
     let now = app.m.snap.when;
     // --demo: a made-up crowd of 30 (the summary's own two sessions are too few to show the board)
     let crowd = app.script.as_ref().map(|_| demo::crowd(now));
@@ -241,7 +263,17 @@ pub fn draw_view(buf: &mut Buffer, area: Rect, app: &mut App, fade: f32) {
         Some((s, p, m, t)) => Feed { sessions: s, page: p, projects: m, total: t, now },
         None => Feed { sessions: &tok.sessions, page: &tok.page, projects: &tok.projects, total: &tok.total, now },
     };
-    let inp = Inputs { feed, t: app.t, calm: app.calm, graphics: app.graphics(), hd: app.hd(), show_cost: app.tok_value, machine: machine_line(app) };
+    let inp = Inputs {
+        feed,
+        t: app.t,
+        calm: app.calm,
+        graphics: app.graphics(),
+        hd: app.hd(),
+        show_cost: app.tok_value,
+        machine: machine_line(app),
+        mach: if crowd.is_some() && app.m.snap.cores.is_empty() { machine::Mach::demo(app.t) } else { machine::Mach::of(&app.m.snap) },
+        garden: garden > 0,
+    };
     let pal: &Palette = &app.pal;
     let mut p = Pen { buf, area, pal, fade };
     draw(&mut p, &inp, &mut app.works);
