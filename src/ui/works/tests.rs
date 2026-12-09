@@ -28,6 +28,9 @@ fn inputs<'a>(c: &'a Crowd, now: f64, (graphics, hd): (bool, bool), t: f64) -> I
         hd,
         show_cost: true,
         machine: "cpu 47% · mem 24.1/36G · swap 1.2G · load 5.2".into(),
+        mach: super::machine::Mach::demo(t),
+        // with the rooms, the garden's rows stay blank here (its picture is the garden's own)
+        garden: graphics,
     }
 }
 

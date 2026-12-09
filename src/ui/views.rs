@@ -377,7 +377,7 @@ fn footer(buf: &mut Buffer, area: Rect, app: &App) {
 }
 
 // ------------------------------------------------------------------ garden strip
-fn garden_strip(buf: &mut Buffer, area: Rect, app: &mut App, rows: u16) {
+pub(crate) fn garden_strip(buf: &mut Buffer, area: Rect, app: &mut App, rows: u16) {
     // half blocks: 1×2 scene pixels per cell; kitty graphics: 2×4 (sent as a crisp image)
     let (pxc, pyr) = app.px_per_cell();
     let h = rows as i32 * pyr;
