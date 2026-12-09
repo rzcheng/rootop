@@ -138,6 +138,88 @@ fn works_sheet() {
     }
 }
 
+/// Frames of the rooms in motion (the picture only), for a GIF:
+/// `WORKS_OUT=dir [WORKS_AT=s WORKS_FOR=s WORKS_HD=1] cargo test --release works_motion -- --ignored`
+#[test]
+#[ignore]
+fn works_motion() {
+    let Ok(dir) = std::env::var("WORKS_OUT") else { return };
+    std::fs::create_dir_all(&dir).unwrap();
+    let num = |k: &str, d: f64| std::env::var(k).ok().and_then(|v| v.parse().ok()).unwrap_or(d);
+    let (at, dur) = (num("WORKS_AT", 30.0), num("WORKS_FOR", 20.0));
+    let hd = std::env::var("WORKS_HD").is_ok();
+    let mut v = View::default();
+    let mut i = 0;
+    let mut t = at;
+    while t < at + dur {
+        let c = crowd(T0 + t);
+        frame(&c, &mut v, (200, 53), (true, hd), t);
+        let rgb: Vec<u8> = v.art.px.iter().flat_map(|p| p.map(|x| x.clamp(0.0, 255.0) as u8)).collect();
+        crate::render::write_png(&format!("{dir}/f{i:04}.png"), v.art.w as usize, v.art.h as usize, &rgb).unwrap();
+        i += 1;
+        t += 0.125;
+    }
+}
+
+/// Motion: someone who changes room walks there (and up or down a ladder), with no jump from
+/// one frame to the next, even when sent somewhere else on the way; someone new comes down
+/// through the hatch.
+#[test]
+fn walkers_move_without_jumps() {
+    use super::rooms::{Walk, lay, route_for_tests as route, shafts};
+    let ly = lay(280, 160);
+    let (a, b) = (&ly.rooms[1], &ly.rooms[8]); // the periscope, top; the dorm, bottom
+    let from = ((a.seats[0] as f32, (a.fy - 5) as f32), Some(a.fy as f32));
+    let to = ((b.seats[1] as f32, b.fy as f32), Some(b.fy as f32));
+    let wk = Walk::for_tests(route(280, from, to), 10.0);
+    // a long way is walked faster (it never takes over 5 s), but never more than 12 px a frame
+    let step_max = 12.0;
+    let mut last = wk.at(10.0).0;
+    assert_eq!(last, from.0);
+    let mut t = 10.0;
+    let mut climbed = false;
+    while t < wk.end() + 0.5 {
+        let (p, climbing, _) = wk.at(t);
+        climbed |= climbing;
+        assert!((p.0 - last.0).abs() + (p.1 - last.1).abs() <= step_max, "jump {last:?} → {p:?} at {t}");
+        last = p;
+        t += 0.125;
+    }
+    assert_eq!(last, to.0, "it sits down where it was going");
+    assert!(climbed, "two floors down: by a ladder");
+    assert!(wk.end() - 10.0 <= super::rooms::MOVE_MAX as f64 + 1e-6, "a move takes at most 5 s");
+    // sent elsewhere halfway (on the ladder): it carries on from where it is, up that shaft
+    let (here, _, _) = wk.at(10.0 + (wk.end() - 10.0) * 0.5);
+    let c = &ly.rooms[3];
+    let r2 = route(280, (here, None), ((c.seats[0] as f32, c.fy as f32), Some(c.fy as f32)));
+    assert_eq!(r2[0], here);
+    assert_eq!(r2[1].0, here.0, "up the shaft it is on");
+    assert!(r2.windows(2).all(|w| w[0].0 == w[1].0 || w[0].1 == w[1].1), "along floors and up ladders only: {r2:?}");
+    // from the hatch: from above the picture, straight down the left shaft
+    let h = route(280, ((shafts(280)[0] as f32, -16.0), None), to);
+    assert!(h[0].1 < 0.0 && h[1].0 == h[0].0, "{h:?}");
+}
+
+/// The bead vein: the beads keep their spacing and speed, and each keeps its size all the way
+/// down (a new rate comes down the vein from the start).
+#[test]
+fn beads_keep_their_size_on_the_way() {
+    use super::machine::{Band, bead_list};
+    let rates = [(0.0, 2_000.0), (20.0, 30_000.0)];
+    let band = |t: f64| Band { rates: &rates, k: 1, t, calm: false, cols: 140, row0: 13, rows: 39, board_x: 140, board_w: 60 };
+    let len = 300.0;
+    let (a, b) = (bead_list(&band(25.0), len), bead_list(&band(25.125), len));
+    for (d, r) in &a {
+        // the same bead an eighth of a second later
+        if let Some((_, r2)) = b.iter().find(|(d2, _)| (d2 - d - 12.0 * 0.125).abs() < 1e-3) {
+            assert_eq!(r, r2, "bead at {d} changed size");
+        }
+    }
+    assert!(a.windows(2).all(|w| (w[1].0 - w[0].0 - 8.0).abs() < 1e-3), "one spacing");
+    // near the start the new (higher) rate; further down the old one
+    assert!(a[0].1 > a[a.len() - 1].1);
+}
+
 fn ticket_ids(v: &View) -> Vec<String> {
     v.tickets.clone()
 }

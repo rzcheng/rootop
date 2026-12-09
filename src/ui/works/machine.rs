@@ -102,7 +102,9 @@ const GOLD: [Rgb; 3] = [hx(0x8a7440), hx(0xc8a860), hx(0xe8d498)];
 const GLASS: Rgb = hx(0x8a9aa8);
 
 /// Where the machine goes, in cells of the view.
-pub struct Band {
+pub struct Band<'a> {
+    /// the token rate's recent history (frame clock, tokens a minute), oldest first
+    pub rates: &'a [(f64, f32)],
     pub k: i32,
     pub t: f64,
     pub calm: bool,
@@ -121,6 +123,101 @@ pub fn draw(p: &mut Pen, cv: &mut Canvas, bd: &Band, m: &Mach, b: &Board, f: &Fe
     vein(p, cv, bd, m);
     kilns(p, cv, bd, m);
     flask(p, cv, bd, b, f);
+    beads(cv, bd);
+}
+
+/// The bead vein: tokens on their way from the rooms to the flask. The beads keep one spacing
+/// and one speed; a bead's size is the token rate when it set off, so a change in rate travels
+/// down the vein instead of every bead changing at once.
+const BEAD_GAP: f32 = 8.0;
+const BEAD_V: f32 = 12.0;
+
+/// The vein's way (std px): under the rooms, down beside the board, along under it to the
+/// flask's neck.
+pub fn bead_path(bd: &Band) -> Vec<(f32, f32)> {
+    let yk = ((bd.rows - KILN_ROWS) * 4 + 2) as f32;
+    let yf = ((bd.rows - FLASK_ROWS) * 4 + 2) as f32;
+    let xr = (bd.cols * 2) as f32 - 3.0;
+    let (cx, _, _) = flask_geo(bd);
+    vec![(0.0, yk), (xr, yk), (xr, yf), (cx, yf), (cx, yf + 3.0)]
+}
+
+/// A bead's radius (std px) for a rate (tokens a minute): none when nothing flows.
+pub fn bead_r(rate: f32) -> f32 {
+    if rate < 50.0 { 0.0 } else { (0.6 + 0.35 * (1.0 + rate / 1500.0).ln()).min(1.6) }
+}
+
+/// The rate at frame time `t` (what the history said then).
+fn rate_at(h: &[(f64, f32)], t: f64) -> f32 {
+    match h.iter().rposition(|s| s.0 <= t) {
+        Some(i) => h[i].1,
+        None => h.first().map_or(0.0, |s| s.1),
+    }
+}
+
+/// The beads now: (distance along the vein, radius).
+pub fn bead_list(bd: &Band, len: f32) -> Vec<(f32, f32)> {
+    // calm: still, evenly spaced
+    let off = if bd.calm { 0.0 } else { ((bd.t as f32 * BEAD_V) % BEAD_GAP + BEAD_GAP) % BEAD_GAP };
+    let mut v = vec![];
+    let mut d = off;
+    while d < len {
+        let set_off = bd.t - (d / BEAD_V) as f64;
+        v.push((d, bead_r(rate_at(bd.rates, if bd.calm { bd.t } else { set_off }))));
+        d += BEAD_GAP;
+    }
+    v
+}
+
+fn beads(cv: &mut Canvas, bd: &Band) {
+    let k = bd.k;
+    let kf = k as f32;
+    let path = bead_path(bd);
+    // the vein: a dark tube two px across, a wall either side (walls first, so corners join)
+    for pass in 0..2 {
+        for w in path.windows(2) {
+            let ((x0, y0), (x1, y1)) = (w[0], w[1]);
+            let (xa, xb, ya, yb) = (x0.min(x1) as i32, x0.max(x1) as i32, y0.min(y1) as i32, y0.max(y1) as i32);
+            if pass == 0 {
+                r(cv, k, xa - 1, ya - 1, xb + 3, yb + 3, hx(0x4a3a2a));
+            } else {
+                r(cv, k, xa, ya, xb + 2, yb + 2, hx(0x140f0a));
+            }
+        }
+    }
+    let mut segs = vec![];
+    let mut len = 0.0;
+    for w in path.windows(2) {
+        let l = (w[1].0 - w[0].0).abs() + (w[1].1 - w[0].1).abs();
+        segs.push((w[0], w[1], len, l));
+        len += l;
+    }
+    for (d, rad) in bead_list(bd, len) {
+        if rad <= 0.0 {
+            continue;
+        }
+        let Some(&(a, b, l0, l)) = segs.iter().find(|s| d < s.2 + s.3) else { continue };
+        let u = (d - l0) / l.max(0.01);
+        let (x, y) = ((a.0 + (b.0 - a.0) * u + 1.0) * kf, (a.1 + (b.1 - a.1) * u + 1.0) * kf);
+        let rr = rad * kf;
+        for yy in (y - rr).floor() as i32..=(y + rr).ceil() as i32 {
+            for xx in (x - rr).floor() as i32..=(x + rr).ceil() as i32 {
+                let dd = (xx as f32 + 0.5 - x).hypot(yy as f32 + 0.5 - y);
+                if dd <= rr {
+                    let hi = (xx as f32 + 0.5 - x) + (yy as f32 + 0.5 - y) < -rr * 0.3;
+                    dot(cv, xx, yy, if hi { GOLD[2] } else { GOLD[1] }, 1.0);
+                }
+            }
+        }
+    }
+}
+
+/// The flask's centre and radius (std px).
+fn flask_geo(bd: &Band) -> (f32, f32, f32) {
+    let (x0, w) = (bd.board_x as i32 * 2, bd.board_w as i32 * 2);
+    let (y0, y1) = ((bd.rows - FLASK_ROWS) as i32 * 4, bd.rows as i32 * 4);
+    let rad = ((y1 - y0) as f32 * 0.36).min(11.0);
+    ((x0 + w) as f32 - rad - 4.0, y1 as f32 - rad - 3.0, rad)
 }
 
 /// The memory vein through the crust over the rooms (std px rows 3..11 of the picture).
@@ -129,7 +226,8 @@ fn vein(p: &mut Pen, cv: &mut Canvas, bd: &Band, m: &Mach) {
     let w = bd.cols as i32 * 2;
     let label = format!("mem {:.1}/{:.0}G", m.mem.iter().sum::<f32>() - m.mem[3], m.mem_total);
     let lw = label.chars().count() as i32 * 2 + 4;
-    let (x0, x1) = (4, (w - lw - 2).max(10));
+    // (from past the hatch)
+    let (x0, x1) = (16, (w - lw - 2).max(24));
     let total = m.mem_total.max(0.1);
     let free = (total - m.mem.iter().sum::<f32>()).max(0.0);
     let parts = [m.mem[0], m.mem[1], m.mem[2], m.mem[3], free];
@@ -190,7 +288,7 @@ fn kilns(p: &mut Pen, cv: &mut Canvas, bd: &Band, m: &Mach) {
         }
     }
     // the cistern: swap
-    let (cx0, cx1, ct, cb) = (3, 27, y0 + 5, y1 - 1);
+    let (cx0, cx1, ct, cb) = (3, 27, y0 + 6, y1 - 1);
     r(cv, k, cx0, ct, cx1, cb, STONE[1]);
     r(cv, k, cx0 + 2, ct + 2, cx1 - 2, cb - 2, hx(0x101418));
     let lvl = (m.swap / (m.mem_total * 0.25).max(1.0)).clamp(0.0, 1.0);
@@ -211,7 +309,7 @@ fn kilns(p: &mut Pen, cv: &mut Canvas, bd: &Band, m: &Mach) {
     let mut x = kx0 as f32;
     for &i in &order {
         let kw = (unit * weight(i)).floor() as i32;
-        kiln(cv, k, x.round() as i32, y0 + 2, kw.min(30), y1 - (y0 + 2), m.cores.get(i).copied().unwrap_or(0.0), bd, i);
+        kiln(cv, k, x.round() as i32, y0 + 5, kw.min(30), y1 - (y0 + 5), m.cores.get(i).copied().unwrap_or(0.0), bd, i);
         x += unit * weight(i) + gap as f32;
     }
     let ne = m.n_e.min(n);
@@ -336,22 +434,20 @@ fn flask(p: &mut Pen, cv: &mut Canvas, bd: &Band, b: &Board, f: &Feed) {
     let y1 = bd.rows as i32 * 4;
     let bg = hx(0x16110c);
     r(cv, k, x0, y0, x0 + w, y1, bg);
-    r(cv, k, x0 + 2, y0 + 1, x0 + w - 2, y0 + 2, hx(0x5a4630));
     // the glass: a round flask at the right, its fill today against the busiest recent day
     let daily = &f.page.daily;
     let today = daily.last().copied().unwrap_or(b.top.tokens);
     let most = daily.iter().copied().max().unwrap_or(0).max(today).max(1);
     // (a square root: a light day next to a heavy one still reads as some gold)
     let fill = (today as f32 / most as f32).clamp(0.0, 1.0).sqrt();
-    let rad = ((y1 - y0) as f32 * 0.36).min(11.0);
-    let (cx, cy) = ((x0 + w) as f32 - rad - 4.0, y1 as f32 - rad - 3.0);
+    let (cx, cy, rad) = flask_geo(bd);
     let kf = k as f32;
     let level = cy + rad - fill * 2.0 * rad;
     for y in ((cy - rad - 6.0) * kf) as i32..((cy + rad + 1.0) * kf) as i32 {
         for x in ((cx - rad - 1.0) * kf) as i32..((cx + rad + 1.0) * kf) as i32 {
             let (xs, ys) = ((x as f32 + 0.5) / kf, (y as f32 + 0.5) / kf);
             let d = (xs - cx).hypot(ys - cy);
-            let neck = (xs - cx).abs() < rad * 0.3 && ys < cy - rad * 0.7 && ys > cy - rad - 5.0;
+            let neck = (xs - cx).abs() < rad * 0.3 && ys < cy - rad * 0.7 && ys > (y0 + 4) as f32;
             if d > rad && !neck {
                 continue;
             }

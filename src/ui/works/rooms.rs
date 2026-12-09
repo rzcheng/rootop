@@ -143,6 +143,24 @@ const TIERS: [[(Room, f32); 3]; 3] = [
 const SEAT: i32 = 17;
 /// the posts between rooms (std px)
 const POST: i32 = 4;
+/// the ladder shafts at both ends of every tier (std px wide); the left one goes on up through
+/// the hatch to the garden
+const SHAFT: i32 = 10;
+/// walking and climbing speeds (std px a second), and the longest a move may take (seconds)
+const WALK: f32 = 40.0;
+const CLIMB: f32 = 28.0;
+pub const MOVE_MAX: f32 = 5.0;
+/// where a figure starts and ends above the hatch (std px, above the picture)
+const SKY: f32 = -16.0;
+/// the lamps' crossfade (seconds)
+const LIGHT_S: f64 = 0.6;
+/// the most bees in the hive
+const BEES: usize = 12;
+
+/// The ladder shafts' centres (std px) in a scene `w` std px wide: left (under the hatch), right.
+pub fn shafts(w: i32) -> [i32; 2] {
+    [POST + SHAFT / 2, w - POST - SHAFT / 2]
+}
 
 /// The cutaway for a scene of `w` × `h` std px.
 /// the soil over the top tier (std px)
@@ -162,9 +180,11 @@ pub fn lay(w: i32, h: i32) -> Lay {
             let (x0, x1) = (x, x + rw);
             // the porch packs its waiters closer (they queue)
             let seat = if room == Room::Porch { SEAT - 3 } else { SEAT };
-            let n = ((rw - 6) / seat).clamp(1, 8);
-            let sp = rw as f32 / n as f32;
-            let seats = (0..n).map(|s| x0 + (sp * (s as f32 + 0.5)).round() as i32).collect();
+            // the end rooms leave their outer edge to the ladder
+            let (sx0, sx1) = (x0 + if j == 0 { SHAFT } else { 0 }, x1 - if j == 2 { SHAFT } else { 0 });
+            let n = ((sx1 - sx0 - 6) / seat).clamp(1, 8);
+            let sp = (sx1 - sx0) as f32 / n as f32;
+            let seats = (0..n).map(|s| sx0 + (sp * (s as f32 + 0.5)).round() as i32).collect();
             rooms.push(Rm { room, x0, x1, ceil, fy, seats });
             x = x1 + POST;
         }
@@ -192,15 +212,92 @@ type FigKey = (Kind, Figure, i32, u8);
 /// The sprite, the top of its head and its right hand.
 type Fig = (Spr, i32, (i32, i32));
 
-/// An agent fading out of the seat it left.
+/// A figure on the move (std px, feet): along the floors, up and down the ladders, in and out
+/// of the hatch. Where it is comes from the wall clock alone.
 #[derive(Clone, Debug)]
-struct Ghost {
+pub struct Walk {
     kind: Kind,
-    fig: Figure,
     desat: u8,
-    x: i32,
-    y: i32,
+    pts: Vec<(f32, f32)>,
+    /// seconds from `t0` at each point
+    ts: Vec<f32>,
     t0: f64,
+    /// leaving through the hatch: gone when it gets there
+    leaving: bool,
+}
+
+impl Walk {
+    fn new(kind: Kind, desat: u8, pts: Vec<(f32, f32)>, t0: f64, leaving: bool) -> Walk {
+        let mut ts = vec![0.0];
+        for w in pts.windows(2) {
+            let (dx, dy) = ((w[1].0 - w[0].0).abs(), (w[1].1 - w[0].1).abs());
+            ts.push(ts.last().unwrap() + dx / WALK + dy / CLIMB);
+        }
+        let end = *ts.last().unwrap();
+        if end > MOVE_MAX {
+            ts.iter_mut().for_each(|t| *t *= MOVE_MAX / end);
+        }
+        Walk { kind, desat, pts, ts, t0, leaving }
+    }
+    pub fn end(&self) -> f64 {
+        self.t0 + *self.ts.last().unwrap() as f64
+    }
+    /// Where it is at `t`, and how it moves there: (x, y), climbing, heading left.
+    pub fn at(&self, t: f64) -> ((f32, f32), bool, bool) {
+        let u = (t - self.t0).max(0.0) as f32;
+        for (i, w) in self.pts.windows(2).enumerate() {
+            let (ta, tb) = (self.ts[i], self.ts[i + 1]);
+            if u < tb || i + 2 == self.pts.len() {
+                let f = if tb > ta { ((u - ta) / (tb - ta)).clamp(0.0, 1.0) } else { 1.0 };
+                let p = (w[0].0 + (w[1].0 - w[0].0) * f, w[0].1 + (w[1].1 - w[0].1) * f);
+                return (p, w[0].0 == w[1].0 && w[0].1 != w[1].1, w[1].0 < w[0].0);
+            }
+        }
+        (self.pts[0], false, false)
+    }
+}
+
+/// A place a walk starts or ends: a point, and the floor under it (none: on a ladder or above
+/// the hatch).
+#[derive(Clone, Copy, Debug)]
+struct End {
+    x: f32,
+    y: f32,
+    floor: Option<f32>,
+}
+
+/// The way from `a` to `b`: off the stool, along the floor, up or down a ladder, along the
+/// other floor, onto the stool. On a ladder (or at the hatch) it keeps to that shaft.
+fn route(w: i32, a: End, b: End) -> Vec<(f32, f32)> {
+    let [sl, sr] = shafts(w).map(|x| x as f32);
+    let mut v = vec![(a.x, a.y)];
+    let push = |v: &mut Vec<(f32, f32)>, p: (f32, f32)| {
+        if v.last() != Some(&p) {
+            v.push(p);
+        }
+    };
+    if let Some(fa) = a.floor {
+        push(&mut v, (a.x, fa));
+    }
+    // on another floor (or the ladder, or the hatch): by a shaft
+    if a.floor.is_none() || a.floor != b.floor {
+        // the shaft: the one it is on, the hatch's, or the shorter way round
+        let s = match (a.floor, b.floor) {
+            (None, _) => a.x,
+            (_, None) => sl,
+            _ if (a.x - sl).abs() + (b.x - sl).abs() <= (a.x - sr).abs() + (b.x - sr).abs() => sl,
+            _ => sr,
+        };
+        if let Some(fa) = a.floor {
+            push(&mut v, (s, fa));
+        }
+        push(&mut v, (s, b.floor.unwrap_or(b.y)));
+    }
+    if let Some(fb) = b.floor {
+        push(&mut v, (b.x, fb));
+    }
+    push(&mut v, (b.x, b.y));
+    v
 }
 
 /// What the rooms keep between frames.
@@ -212,9 +309,16 @@ pub struct Rooms {
     lit: Vec<Rgb>,
     lit_sig: u64,
     spots: HashMap<String, Spot>,
-    ghosts: Vec<Ghost>,
+    walks: HashMap<String, Walk>,
+    /// the lit layer before the last change (it fades into the new one)
+    lit_prev: Vec<Rgb>,
+    lit_t0: f64,
+    /// the hatch's opening 0..1, and the bees' presence (eased), at `last_t`
+    hatch: f32,
+    bees: [f32; BEES],
+    last_t: f64,
     figs: HashMap<FigKey, Fig>,
-    /// a crossfade is running (the view needs frames)
+    /// something moves or fades (the view needs frames)
     pub fading: bool,
     /// lit-layer rebuilds so far (tests)
     pub rebuilds: u32,
@@ -446,6 +550,33 @@ fn paint_base(px: &mut [Rgb], w: i32, h: i32, k: i32, ly: &Lay) {
                 let n = n2(x + dx, y, 7);
                 p.s(x + dx + wob.min(0), y, if n < 0.12 { mix(c, BARK_D, 0.5) } else { c });
             }
+        }
+    }
+    shafts_paint(&mut p, ly);
+}
+
+/// The ladder shafts: both ends of every tier, through the floors between; the left one up
+/// through the crust to the hatch.
+fn shafts_paint(p: &mut Pt, ly: &Lay) {
+    let w = p.w / p.k;
+    let tiers: Vec<&Rm> = ly.rooms.iter().step_by(3).collect();
+    let (top, bottom) = (tiers[0].ceil, tiers[tiers.len() - 1].fy);
+    for (si, x) in shafts(w).into_iter().enumerate() {
+        let y0 = if si == 0 { 0 } else { top };
+        // the holes through the floors and the crust: dark earth
+        for (ti, q) in tiers.iter().enumerate() {
+            if ti + 1 < tiers.len() {
+                p.r(x - 4, q.fy, x + 5, tiers[ti + 1].ceil, SOIL_D);
+            }
+        }
+        if si == 0 {
+            p.r(x - 4, 0, x + 5, top, SOIL_D);
+        }
+        // the ladder: two rails, a rung every 4 px
+        p.r(x - 3, y0, x - 2, bottom, WOOD);
+        p.r(x + 3, y0, x + 4, bottom, WOOD);
+        for y in (y0 + 2..bottom).step_by(4) {
+            p.r(x - 2, y, x + 3, y + 1, WOOD_L);
         }
     }
 }
@@ -712,42 +843,81 @@ pub fn draw(p: &mut Pen, cv: &mut Canvas, s: &Scene, r: &mut Rooms) {
         r.figs.clear();
     }
     let ly = r.lay.take().unwrap();
-    // who sits where (a seat change leaves a ghost to fade)
+    // who sits where (someone who changes seat walks there; someone new comes down through
+    // the hatch; someone gone climbs out)
     let before = r.spots.clone();
     let (parked, over) = park(s.b, &ly, &mut r.spots, s.t);
-    let seat_xy = |q: &Rm, seat: usize, fig: Figure| {
-        let x = q.seats[seat] * k;
-        let y = if matches!(fig, Figure::Work | Figure::Ask) && q.room.stools() { (q.fy - 5) * k } else { q.fy * k };
-        (x, y)
+    let seat_end = |q: &Rm, seat: usize, fig: Figure| {
+        let x = q.seats[seat] as f32;
+        let up = matches!(fig, Figure::Work | Figure::Ask) && q.room.stools();
+        End { x, y: if up { (q.fy - 5) as f32 } else { q.fy as f32 }, floor: Some(q.fy as f32) }
     };
-    for (id, old) in &before {
-        let moved = r.spots.get(id).is_none_or(|n| n.room != old.room || n.seat != old.seat);
-        if !moved || s.calm {
-            continue;
+    let seat_xy = |q: &Rm, seat: usize, fig: Figure| {
+        let e = seat_end(q, seat, fig);
+        (e.x as i32 * k, e.y as i32 * k)
+    };
+    let floors: Vec<f32> = ly.rooms.iter().map(|q| q.fy as f32).collect();
+    // where someone is now: on the move, or in the seat they had
+    let now_at = |walks: &HashMap<String, Walk>, id: &str, old: Option<End>| -> Option<End> {
+        match walks.get(id) {
+            Some(wk) if s.t < wk.end() => {
+                let ((x, y), _, _) = wk.at(s.t);
+                let on = floors.iter().copied().find(|f| (y - f).abs() < 0.01);
+                Some(End { x, y, floor: on })
+            }
+            _ => old,
         }
-        let Some(q) = ly.rooms.iter().find(|q| q.room == old.room) else { continue };
-        if old.seat >= q.seats.len() {
-            continue;
+    };
+    let sw = w / k;
+    let hatch = End { x: shafts(sw)[0] as f32, y: SKY, floor: None };
+    let fig_of_room = |room: Room| match room {
+        Room::Porch => (Figure::Ask, 0),
+        Room::Spring => (Figure::Idle, 2),
+        Room::Dorm => (Figure::Nap, 3),
+        _ => (Figure::Work, 1),
+    };
+    if s.calm {
+        r.walks.clear();
+    } else if !before.is_empty() {
+        let end_of = |sp: &Spot| {
+            let q = ly.rooms.iter().find(|q| q.room == sp.room)?;
+            (sp.seat < q.seats.len()).then(|| seat_end(q, sp.seat, fig_of_room(sp.room).0))
+        };
+        for pk in &parked {
+            let a = &s.b.agents[pk.agent];
+            let q = &ly.rooms[pk.room];
+            let old = before.get(&a.id);
+            if old.is_some_and(|o| o.room == q.room && o.seat == pk.seat) {
+                continue;
+            }
+            let from = match old {
+                Some(o) => now_at(&r.walks, &a.id, end_of(o)),
+                None => Some(hatch),
+            };
+            let Some(from) = from else { continue };
+            let (fg, ds) = figure_of(a);
+            let to = seat_end(q, pk.seat, fg);
+            let wk = Walk::new(lab::kind_of(&a.provider), ds, route(sw, from, to), s.t, false);
+            r.walks.insert(a.id.clone(), wk);
+            // it arrives on foot, not by fading in
+            if let Some(sp) = r.spots.get_mut(&a.id) {
+                sp.since = s.t - FADE_S;
+            }
         }
-        let a = s.b.find(id).map(|i| &s.b.agents[i]);
-        let kind = a.map_or(Kind::Marigold, |a| lab::kind_of(&a.provider));
-        // it was doing what that room is for
-        let fig = match old.room {
-            Room::Porch => Figure::Ask,
-            Room::Spring => Figure::Idle,
-            Room::Dorm => Figure::Nap,
-            _ => Figure::Work,
-        };
-        let desat = match old.room {
-            Room::Porch => 0,
-            Room::Spring => 2,
-            Room::Dorm => 3,
-            _ => 1,
-        };
-        let (x, y) = seat_xy(q, old.seat, fig);
-        r.ghosts.push(Ghost { kind, fig, desat, x, y, t0: s.t });
+        for (id, o) in &before {
+            if r.spots.contains_key(id) || r.walks.get(id).is_some_and(|w| w.leaving) {
+                continue;
+            }
+            let Some(from) = now_at(&r.walks, id, end_of(o)) else { continue };
+            let kind = s.b.find(id).map_or(Kind::Marigold, |i| lab::kind_of(&s.b.agents[i].provider));
+            let wk = Walk::new(kind, fig_of_room(o.room).1.max(1), route(sw, from, hatch), s.t, true);
+            r.walks.insert(id.clone(), wk);
+        }
     }
-    r.ghosts.retain(|g| s.t - g.t0 < FADE_S && !s.calm);
+    // someone who sits again, or left, is done walking (a leaver stays while it climbs)
+    r.walks.retain(|id, wk| s.t < wk.end() && (wk.leaving || r.spots.contains_key(id)));
+    let dt = if r.last_t > 0.0 { (s.t - r.last_t).clamp(0.0, 0.5) as f32 } else { 1.0 };
+    r.last_t = s.t;
     // the light: rebuilt only when the seats taken (or the porch's waiting) change
     let mut taken: Vec<Vec<bool>> = ly.rooms.iter().map(|q| vec![false; q.seats.len()]).collect();
     for pk in &parked {
@@ -761,32 +931,91 @@ pub fn draw(p: &mut Pen, cv: &mut Canvas, s: &Scene, r: &mut Rooms) {
         }
         sig = sig.wrapping_mul(0x100_0000_01b3) ^ 0x55;
     }
+    let lit_u = ((s.t - r.lit_t0) / LIGHT_S).clamp(0.0, 1.0) as f32;
     if sig != r.lit_sig {
+        // the lamps fade between the two lights (from what is on screen now)
+        if r.lit_sig != 0 && !s.calm && r.lit.len() == (w * h) as usize {
+            if lit_u >= 1.0 || r.lit_prev.len() != r.lit.len() {
+                std::mem::swap(&mut r.lit_prev, &mut r.lit);
+            } else {
+                for (p, l) in r.lit_prev.iter_mut().zip(&r.lit) {
+                    *p = mix(*p, *l, lit_u);
+                }
+            }
+            r.lit_t0 = s.t;
+        } else {
+            r.lit_t0 = s.t - LIGHT_S;
+        }
         light(&r.base, &mut r.lit, w, h, k, &ly, &taken, waiting);
         r.lit_sig = sig;
         r.rebuilds += 1;
     }
-    // copy the lit layer under row 1
+    let lit_u = ((s.t - r.lit_t0) / LIGHT_S).clamp(0.0, 1.0) as f32;
+    // copy the lit layer in (mid-fade: a mix of the two)
     for y in 0..h.min(cv.h - y0) {
         let dst = ((y + y0) * cv.w) as usize;
         let src = (y * w) as usize;
         let n = w.min(cv.w) as usize;
-        cv.px[dst..dst + n].copy_from_slice(&r.lit[src..src + n]);
+        if lit_u < 1.0 {
+            for i in 0..n {
+                cv.px[dst + i] = mix(r.lit_prev[src + i], r.lit[src + i], lit_u);
+            }
+        } else {
+            cv.px[dst..dst + n].copy_from_slice(&r.lit[src..src + n]);
+        }
     }
-    // the ghosts, then the parked
-    for g in &r.ghosts {
-        let a = (1.0 - (s.t - g.t0) / FADE_S).clamp(0.0, 1.0) as f32;
-        let f = fig(&mut r.figs, g.kind, g.fig, k, g.desat);
-        f.0.blit_at(cv, g.x, g.y + y0, None, a);
+    // the hatch: open while someone is in the shaft over the top floor
+    let ceil0 = ly.rooms[0].ceil as f32;
+    let want = r.walks.values().any(|wk| {
+        let ((x, y), _, _) = wk.at(s.t + 0.3);
+        let ((x0, y0p), _, _) = wk.at(s.t - 0.3);
+        (x == hatch.x && y < ceil0) || (x0 == hatch.x && y0p < ceil0)
+    });
+    r.hatch = if s.calm { 0.0 } else { r.hatch + ((want as u8 as f32) - r.hatch) * (dt * 5.0).min(1.0) };
+    hatch_lid(cv, k, shafts(sw)[0], r.hatch);
+    // the bees: out of the comb while anyone works with helpers, back in after
+    if let Some(q) = ly.rooms.iter().find(|q| q.room == Room::Hive) {
+        let n = parked.iter().filter(|pk| ly.rooms[pk.room].room == Room::Hive).count();
+        let out = (n * 4).min(BEES);
+        for (i, b) in r.bees.iter_mut().enumerate() {
+            let want = (i < out) as u8 as f32;
+            *b = if s.calm { want } else { *b + (want - *b) * (dt * 1.5).min(1.0) };
+            if *b > 0.01 {
+                bee(cv, k, q, i, *b, if s.calm { 0.0 } else { s.t });
+            }
+        }
     }
-    let mut fading = !r.ghosts.is_empty();
+    // the walkers (standing, carrying their work), then the seated
+    for wk in r.walks.values() {
+        let ((x, y), climbing, left) = wk.at(s.t);
+        let f = fig(&mut r.figs, wk.kind, Figure::Idle, k, wk.desat);
+        // a step every quarter second: a bob on the floor, a sway on the ladder
+        let step = crate::ui::hd::px::flip(s.t, 0.25);
+        let (bx, by) = if climbing { (if step { k / 2 } else { -(k / 2) }, 0) } else { (0, if step { -1 } else { 0 }) };
+        let (dx, dy) = ((x * k as f32).round() as i32 + bx, (y * k as f32).round() as i32 + by + y0);
+        // the top of the picture is the hatch's mouth: nothing shows above it
+        if left {
+            for (&(px, py), &c) in f.0.px.iter().chain(f.0.top.iter()) {
+                if cv_ok(cv, dx - px, dy + py) {
+                    cv.px[((dy + py) * cv.w + dx - px) as usize] = c;
+                }
+            }
+        } else {
+            f.0.blit_at(cv, dx, dy, None, 1.0);
+        }
+    }
+    let mut fading = !r.walks.is_empty() || lit_u < 1.0 || r.hatch > 0.01 || r.bees.iter().any(|b| *b > 0.01 && *b < 0.99);
     for pk in &parked {
         let a = &s.b.agents[pk.agent];
+        if r.walks.contains_key(&a.id) {
+            continue;
+        }
         let q = &ly.rooms[pk.room];
         let (fg, ds) = figure_of(a);
         let kind = lab::kind_of(&a.provider);
         let (x, y) = seat_xy(q, pk.seat, fg);
         let since = r.spots.get(&a.id).map_or(0.0, |s| s.since);
+        // (the first frame seats everyone at once; after that they walk in)
         let alpha = if s.calm { 1.0 } else { ((s.t - since) / FADE_S).clamp(0.0, 1.0) as f32 };
         fading |= alpha < 1.0;
         let f = fig(&mut r.figs, kind, fg, k, ds);
@@ -831,6 +1060,51 @@ pub fn draw(p: &mut Pen, cv: &mut Canvas, s: &Scene, r: &mut Rooms) {
     r.lay = Some(ly);
 }
 
+/// The hatch's lid at the top of the left shaft: shut across it, or swung down against its side.
+fn hatch_lid(cv: &mut Canvas, k: i32, x: i32, open: f32) {
+    let th = open.clamp(0.0, 1.0) * std::f32::consts::FRAC_PI_2;
+    let kf = k as f32;
+    let (hx0, hy0) = ((x + SHAFT / 2 - 1) as f32 * kf, kf);
+    let len = (SHAFT - 1) as f32 * kf;
+    let n = (len * 2.0) as i32;
+    for i in 0..=n {
+        let u = i as f32 / n as f32 * len;
+        for j in 0..2 * k {
+            // along the lid, and across its thickness
+            let (px, py) = (hx0 - u * th.cos() - j as f32 * th.sin(), hy0 + u * th.sin() - j as f32 * th.cos() + kf);
+            if cv_ok(cv, px as i32, py as i32) {
+                cv.px[(py as i32 * cv.w + px as i32) as usize] = if j == 0 { WOOD_L } else { WOOD };
+            }
+        }
+    }
+}
+
+/// Bee `i` round the hive's comb, `out` of the way from the comb's middle (0 in, 1 out).
+fn bee(cv: &mut Canvas, k: i32, q: &Rm, i: usize, out: f32, t: f64) {
+    let (c, f) = (q.ceil, q.fy);
+    let (cx, cy) = ((q.x0 + q.x1) as f32 * 0.5, (c + 5) as f32 + ((f - c) / 3).min(f - 12 - c - 5) as f32 * 0.5);
+    let (ax, ay) = (((q.x1 - q.x0) as f32 * 0.5 - 8.0).max(4.0), ((f - c) as f32 * 0.42).max(3.0));
+    let fi = i as f64;
+    let x = cx + ax * out * (t * (0.55 + 0.07 * fi) + fi * 2.1).sin() as f32;
+    let y = cy + ay * out * (t * (0.9 + 0.05 * fi) + fi * 1.3).sin() as f32 * 0.8 + ay * 0.2 * out;
+    let (dx, dy) = ((x * k as f32) as i32, (y * k as f32) as i32);
+    let body = [(0, 0, hx(0xd8c060)), (k, 0, hx(0x2a2418))];
+    for (ox, oy, col) in body {
+        for yy in 0..k {
+            for xx in 0..k {
+                if cv_ok(cv, dx + ox + xx, dy + oy + yy) {
+                    cv.px[((dy + oy + yy) * cv.w + dx + ox + xx) as usize] = col;
+                }
+            }
+        }
+    }
+    // the wings flicker
+    if crate::ui::hd::px::flip(t + fi * 0.03, 0.05) && cv_ok(cv, dx, dy - 1) {
+        let i = ((dy - 1) * cv.w + dx) as usize;
+        cv.px[i] = mix(cv.px[i], hx(0xdce4ec), 0.7);
+    }
+}
+
 fn cv_ok(cv: &Canvas, x: i32, y: i32) -> bool {
     x >= 0 && y >= 0 && x < cv.w && y < cv.h
 }
@@ -840,6 +1114,20 @@ fn fig(cache: &mut HashMap<FigKey, Fig>, kind: Kind, f: Figure, k: i32, d: u8) -
         let (s, head, hand) = lab::figure(kind, f, k);
         (desat(s, DESAT[d as usize % 4]), head, hand)
     })
+}
+
+/// `route` for the tests: ((x, y), the floor under it, if any) to the same.
+#[cfg(test)]
+pub fn route_for_tests(w: i32, a: ((f32, f32), Option<f32>), b: ((f32, f32), Option<f32>)) -> Vec<(f32, f32)> {
+    let e = |p: ((f32, f32), Option<f32>)| End { x: p.0.0, y: p.0.1, floor: p.1 };
+    route(w, e(a), e(b))
+}
+
+#[cfg(test)]
+impl Walk {
+    pub fn for_tests(pts: Vec<(f32, f32)>, t0: f64) -> Walk {
+        Walk::new(Kind::Marigold, 1, pts, t0, false)
+    }
 }
 
 #[cfg(test)]

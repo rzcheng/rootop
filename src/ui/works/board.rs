@@ -131,6 +131,8 @@ pub struct Top {
     pub per_hour: Option<f64>,
     /// work tokens today
     pub tokens: u64,
+    /// work tokens a minute (the last 5 minutes)
+    pub rate: f32,
 }
 
 #[derive(Clone, Debug, Default)]
@@ -286,6 +288,7 @@ pub fn build(f: &Feed, order: &mut Order) -> Board {
         cost_today,
         per_hour,
         tokens: work,
+        rate: f.total.rate,
     };
     Board { agents: present, groups, tickets, top }
 }

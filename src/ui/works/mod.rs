@@ -63,6 +63,8 @@ pub struct View {
     board_art: Canvas,
     /// the Sky Garden shows over the rooms (last frame)
     pub garden_on: bool,
+    /// the token rate's recent history (frame clock, tokens a minute), for the bead vein
+    rates: Vec<(f64, f32)>,
 }
 
 impl Default for View {
@@ -83,6 +85,7 @@ impl Default for View {
             rooms: rooms::Rooms::default(),
             board_art: Canvas::new(1, 1),
             garden_on: false,
+            rates: vec![],
         }
     }
 }
@@ -194,7 +197,17 @@ pub fn draw(p: &mut Pen, inp: &Inputs, v: &mut View) {
         }
         let sc = rooms::Scene { b: &b, cols: sw, rows: ih - machine::KILN_ROWS, row0: top, k, t: inp.t, now, calm: inp.calm };
         rooms::draw(p, &mut v.art, &sc, &mut v.rooms);
-        let band = machine::Band { k, t: inp.t, calm: inp.calm, cols: sw, row0: top, rows: ih, board_x: sw, board_w: rooms::BOARD_W };
+        // the rate's history, as long as a bead takes down the vein (and the value before)
+        if v.rates.last().is_none_or(|r| r.1 != b.top.rate) || v.rates.last().is_some_and(|r| inp.t < r.0) {
+            if v.rates.last().is_some_and(|r| inp.t < r.0) {
+                v.rates.clear(); // the clock went back (tests)
+            }
+            v.rates.push((inp.t, b.top.rate));
+        }
+        while v.rates.len() > 1 && v.rates[1].0 < inp.t - 90.0 {
+            v.rates.remove(0);
+        }
+        let band = machine::Band { rates: &v.rates, k, t: inp.t, calm: inp.calm, cols: sw, row0: top, rows: ih, board_x: sw, board_w: rooms::BOARD_W };
         machine::draw(p, &mut v.art, &band, &inp.mach, &b, &inp.feed);
         p.put_bg(0, 0, &" ".repeat(w as usize), draw::TXT, draw::TOPBAND, false);
         draw::top_line(p, &b.top, inp.show_cost, 0, w);
@@ -222,7 +235,8 @@ pub fn draw(p: &mut Pen, inp: &Inputs, v: &mut View) {
     };
     let asking = b.agents.iter().any(|a| matches!(a.doing, Doing::Wait(_)));
     let bubbles = inp.graphics && mode != Mode::Text && b.agents.iter().any(|a| matches!(a.doing, Doing::Work(_)) && a.ctx.is_some());
-    v.moves = !inp.calm && (asking || bubbles || fading || (scene && v.rooms.fading));
+    // (with the rooms, the beads and the kilns' flames always move)
+    v.moves = !inp.calm && (asking || bubbles || fading || scene);
     v.hits = hits.into_iter().map(|(r, i)| (r, b.agents[i].id.clone())).collect();
     v.tickets = b.tickets.iter().map(|&i| b.agents[i].id.clone()).collect();
     v.cabinet = b.agents.iter().map(|a| a.id.clone()).collect();

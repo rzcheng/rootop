@@ -13,9 +13,9 @@
                                                                                                                               mem 20.7/36G  │6314678065686fed
                                                                                                                                                1 ? Split the user serv… fetch docs.example.com      1m  │baccb9e493bf9651
                                                                                                                                                2 ? Fix the login redir… run python train.py --lr … 43s  │4b85afc207531ee4
-   bell porch 6 (+1 more)                   periscope 1                    study 3                                                             3 ? Add a search index   write migrations/0042.sql  41s  │018981fc2dbdab70
+   bell porch 6 (+2 more)                   periscope 1                    study 3                                                             3 ? Add a search index   write migrations/0042.sql  41s  │018981fc2dbdab70
                                                                                                                                                  +3 more · oldest 1m  │3bef08d63c74a2b7
-    1 1m    2 43s   3 41s  4 35s   5 6s  │848294ab73488459
+         1 1m     2 43s   3 41s    4 35s  │7bfc6315684082f1
                                                                                                                                               demo-lab 10 ●2      $30.24   web-app 8 ●1        $31.70  │2009f6df4a6dddd5
                                                                                                                                                  Write the ablation tab…      Write the onboarding t…  │36eba10219689c03
                                                                                                                                                  quiet 6m                     helpers  │67dd93e929fc0d88
@@ -23,7 +23,7 @@
                                                                                                                                                  write                        read  │2808740b51fb72ed
                                                                                                                                                  Profile the training s…      Fix the login redirect  │fae39bbaf24f35d3
                                                                                                                                                  run                          asks 43s  │ad87e1cd4ab13bac
-   press 5 (+1 more)                        workshop 9 (+4 more)                                   hive 1                                        Fix the flaky seed test      Migrate to the new rou…  │3765f367eb753c24
+   press 5 (+2 more)                        workshop 9 (+4 more)                                   hive 1                                        Fix the flaky seed test      Migrate to the new rou…  │3765f367eb753c24
                                                                                                                                                  write                        work  │2808740b51fb72ed
                                                                                                                                                  Add checkpoint resume        Add a billing page  │36eba10219689c03
                                                                                                                                                  write                        write               76%  │a668267bc22d555d
@@ -51,4 +51,4 @@
   │70cf138c33a77105
   │70cf138c33a77105
  swap 1.2G    cpu 36% · load 5.2 · 612 procs   8P 4E  │94b2f0f067d24d31
-art 400x168 at 0,11 200x42 cells: 866fc4d40d13ada3
+art 400x168 at 0,11 200x42 cells: ade2b2afe8651204
