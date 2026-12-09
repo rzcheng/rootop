@@ -193,6 +193,35 @@ pub fn loadavg() -> f64 {
     l[0]
 }
 
+// ---------------------------------------------------------------- network
+/// Bytes received and sent so far on the physical interfaces (Ethernet, Wi-Fi, cellular), from
+/// `getifaddrs` (one call). The counters are 32-bit and wrap; the caller drops a step that goes
+/// backwards.
+pub fn net_bytes() -> (u64, u64) {
+    let (mut rx, mut tx) = (0u64, 0u64);
+    unsafe {
+        let mut head: *mut libc::ifaddrs = std::ptr::null_mut();
+        if libc::getifaddrs(&mut head) != 0 {
+            return (0, 0);
+        }
+        let mut p = head;
+        while !p.is_null() {
+            let a = &*p;
+            if !a.ifa_addr.is_null() && (*a.ifa_addr).sa_family as c_int == libc::AF_LINK && !a.ifa_data.is_null() && a.ifa_flags & libc::IFF_LOOPBACK as u32 == 0 {
+                let name = CStr::from_ptr(a.ifa_name).to_bytes();
+                if name.starts_with(b"en") || name.starts_with(b"pdp_ip") {
+                    let d = &*(a.ifa_data as *const libc::if_data);
+                    rx += d.ifi_ibytes as u64;
+                    tx += d.ifi_obytes as u64;
+                }
+            }
+            p = a.ifa_next;
+        }
+        libc::freeifaddrs(head);
+    }
+    (rx, tx)
+}
+
 // ---------------------------------------------------------------- memory
 pub fn memory(total: u64, page: u64) -> Mem {
     let mut m = Mem { total, ..Default::default() };

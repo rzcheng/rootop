@@ -103,6 +103,8 @@ pub struct Snapshot {
     pub machine: f32, // 0..1 of all cores
     pub mem: sys::Mem,
     pub gpu: Option<f32>,
+    /// network bytes per second (in, out) on the physical interfaces
+    pub net: (f32, f32),
     pub thermal: u8,
     pub load: f64,
     pub nprocs: usize,
@@ -137,6 +139,9 @@ pub struct Collector {
     pub want_threads: bool,
     /// the last full scan (its per-process part feeds the light samples) and when it ran
     full: Option<(Instant, Snapshot)>,
+    /// the network counters at the last sample, and the rate they gave
+    net_prev: Option<(Instant, u64, u64)>,
+    net_rate: (f32, f32),
 }
 
 fn now_unix() -> f64 {
@@ -167,6 +172,8 @@ impl Collector {
             me: std::process::id() as i32,
             want_threads: false,
             full: None,
+            net_prev: None,
+            net_rate: (0.0, 0.0),
         }
     }
 
@@ -234,6 +241,7 @@ impl Collector {
         }
         let t0 = Instant::now();
         let (cores, machine) = self.core_load();
+        let net = self.net();
         let base = &self.full.as_ref().expect("a full scan ran first").1;
         Snapshot {
             when: now_unix(),
@@ -241,6 +249,7 @@ impl Collector {
             machine,
             mem: sys::memory(self.memtotal, self.page),
             gpu: self.gpu.util(),
+            net,
             thermal: self.thermal.level(),
             load: sys::loadavg(),
             exited: vec![],
@@ -248,6 +257,26 @@ impl Collector {
             cost_ms: t0.elapsed().as_secs_f64() * 1000.0,
             ..base.clone()
         }
+    }
+
+    /// Network bytes per second since the last call (at least 0.25 s apart, else the last rate).
+    fn net(&mut self) -> (f32, f32) {
+        let now = Instant::now();
+        match self.net_prev {
+            Some((t, _, _)) if now.duration_since(t).as_secs_f64() < 0.25 => {}
+            prev => {
+                let (rx, tx) = sys::net_bytes();
+                if let Some((t, prx, ptx)) = prev {
+                    let dt = now.duration_since(t).as_secs_f64() as f32;
+                    // a counter that went backwards wrapped (or an interface went away): skip the step
+                    if rx >= prx && tx >= ptx {
+                        self.net_rate = ((rx - prx) as f32 / dt, (tx - ptx) as f32 / dt);
+                    }
+                }
+                self.net_prev = Some((now, rx, tx));
+            }
+        }
+        self.net_rate
     }
 
     /// Per-core load since the last call, and the whole machine's.
@@ -484,6 +513,7 @@ impl Collector {
             machine,
             mem: sys::memory(self.memtotal, self.page),
             gpu: self.gpu.util(),
+            net: self.net(),
             thermal: self.thermal.level(),
             load: sys::loadavg(),
             nprocs: self.pidbuf.len(),

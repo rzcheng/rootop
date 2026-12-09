@@ -57,6 +57,7 @@ fn demo_snapshot(when: f64) -> Snapshot {
             compressions: 495_000_000,
         },
         gpu: Some(14.0),
+        net: (3.8e6, 1.4e6),
         thermal: 0,
         load: 3.5,
         nprocs: 620,

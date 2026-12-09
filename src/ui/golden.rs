@@ -38,6 +38,7 @@ pub(super) fn snapshot(when: f64) -> Snapshot {
             compressions: 495_000_000,
         },
         gpu: Some(14.0),
+        net: (3.8e6, 1.4e6),
         thermal: 1,
         load: 9.5,
         nprocs: 620,

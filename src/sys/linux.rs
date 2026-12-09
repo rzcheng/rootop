@@ -182,6 +182,24 @@ pub fn loadavg() -> f64 {
     read_str("/proc/loadavg").and_then(|s| s.split_ascii_whitespace().next().and_then(|x| x.parse().ok())).unwrap_or(0.0)
 }
 
+// ---------------------------------------------------------------- network
+/// Bytes received and sent so far on every interface but loopback (`/proc/net/dev`).
+pub fn net_bytes() -> (u64, u64) {
+    let (mut rx, mut tx) = (0u64, 0u64);
+    for l in read_str("/proc/net/dev").unwrap_or_default().lines().skip(2) {
+        let Some((name, rest)) = l.split_once(':') else { continue };
+        if name.trim() == "lo" {
+            continue;
+        }
+        let f: Vec<u64> = rest.split_ascii_whitespace().filter_map(|x| x.parse().ok()).collect();
+        if f.len() >= 9 {
+            rx += f[0];
+            tx += f[8];
+        }
+    }
+    (rx, tx)
+}
+
 // ---------------------------------------------------------------- memory
 pub fn memory(total: u64, _page: u64) -> Mem {
     let m = meminfo();

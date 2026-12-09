@@ -63,7 +63,7 @@ pub const FAINT: Rgb = hex(0x5F5E5A);
 pub const WORK_T: Rgb = hex(0x7aa070);
 pub const IDLE_T: Rgb = hex(0x7a90b0);
 pub const CLEAR_T: Rgb = hex(0x7ab070);
-const LINE: Rgb = hex(0xe8e4d0);
+pub const LINE: Rgb = hex(0xe8e4d0);
 /// the waiting amber (the only saturated warm colour on the board)
 pub const AMBER: Rgb = hex(0xF5A83A);
 
@@ -103,6 +103,12 @@ pub fn lamp_on(a: &Agent, t: f64, calm: bool) -> f32 {
 }
 
 /// `s` cut or padded to exactly `n` characters (an ellipsis marks a cut).
+/// A task name for a narrow place: without "the", "a" and "an", which a few letters can't spare.
+pub fn terse(s: &str) -> String {
+    let w: Vec<&str> = s.split(' ').filter(|w| !matches!(w.to_ascii_lowercase().as_str(), "the" | "a" | "an")).collect();
+    if w.is_empty() { s.to_string() } else { w.join(" ") }
+}
+
 pub fn pad(s: &str, n: usize) -> String {
     let c = s.chars().count();
     if n == 0 {
@@ -172,6 +178,8 @@ pub struct Frame<'a> {
     pub show_cost: bool,
     /// draw the top line (off when the rooms share the window: the view draws it across)
     pub top: bool,
+    /// draw the picked agent's card on the board (off in the scene: the view puts it in the rooms)
+    pub card: bool,
 }
 
 /// The board in `p`'s area; `px`: its picture (graphics terminals). Returns the hit boxes
@@ -191,7 +199,9 @@ pub fn board(p: &mut Pen, mut px: Option<&mut Px>, f: &Frame) -> Vec<(Rect, usiz
     }
     rail(p, px.as_deref_mut(), f, &mut hits);
     cabinet(p, px.as_deref_mut(), f, &mut hits);
-    if let Some(i) = f.sel {
+    if let Some(i) = f.sel
+        && f.card
+    {
         card(p, px, f, i);
     }
     hits
@@ -316,7 +326,7 @@ fn rail(p: &mut Pen, mut px: Option<&mut Px>, f: &Frame, hits: &mut Vec<(Rect, u
             true,
         );
         let mut x = x0 + 6;
-        x = p.put_bg(x, y, &pad(&a.name, g.name_w as usize), TXT, bg, ask) + 1;
+        x = p.put_bg(x, y, &pad(&terse(&a.name), g.name_w as usize), TXT, bg, ask) + 1;
         if g.proj_w > 0 {
             x = p.put_bg(x, y, &pad(&a.project, g.proj_w as usize), DIM, bg, false) + 1;
         }
@@ -376,11 +386,14 @@ fn cabinet(p: &mut Pen, mut px: Option<&mut Px>, f: &Frame, hits: &mut Vec<(Rect
             px.r(sx, sy + 3, sx + dw as i32 * 2, sy + 4, BRASS[1]);
         }
         p.put_bg(x, y, &" ".repeat(dw as usize), TXT, HEAD, false);
-        let s = format!("{} {}", grp.name, grp.n);
-        let room = dw.saturating_sub(1) as usize;
-        let mut xx = p.put_bg(x + 1, y, &pad(&s, s.chars().count().min(room)), SEC, HEAD, true);
-        if grp.waiting > 0 && xx + 3 < x + dw {
-            xx = p.put_bg(xx + 1, y, &format!("●{}", grp.waiting), AMBER, HEAD, true);
+        // the name gives way (shortened with "…") so the count and the waiting dot always show
+        let n = format!(" {}", grp.n);
+        let wt = if grp.waiting > 0 { format!(" ●{}", grp.waiting) } else { String::new() };
+        let room = (dw.saturating_sub(1) as usize).saturating_sub(n.chars().count() + wt.chars().count()).max(3);
+        let mut xx = p.put_bg(x + 1, y, &pad(&grp.name, grp.name.chars().count().min(room)), SEC, HEAD, true);
+        xx = p.put_bg(xx, y, &n, SEC, HEAD, true);
+        if !wt.is_empty() {
+            xx = p.put_bg(xx, y, &wt, AMBER, HEAD, true);
         }
         if f.show_cost
             && let Some(c) = grp.cost
@@ -477,7 +490,8 @@ fn drawer(p: &mut Pen, px: Option<&mut Px>, f: &Frame, i: usize, a: &Agent, (x, 
         }
     }
     let tx = x + 4;
-    let tw = dw.saturating_sub(5) as usize;
+    let tw = dw.saturating_sub(4) as usize;
+    let name = terse(&a.name);
     let nc = if gone {
         FAINT
     } else if wait || picked {
@@ -489,7 +503,7 @@ fn drawer(p: &mut Pen, px: Option<&mut Px>, f: &Frame, i: usize, a: &Agent, (x, 
     };
     let ((s2, c2), (tag, tc)) = status(a, f.now);
     if g.mode == Mode::Full {
-        p.put_bg(tx, y, &pad(&a.name, tw), nc, face, wait);
+        p.put_bg(tx, y, &pad(&name, tw), nc, face, wait);
         p.put_bg(tx, y + 1, &pad(&s2, tw), c2, face, false);
         if let Some(c) = a.ctx {
             let pc = format!("{:.0}%", c * 100.0);
@@ -501,8 +515,8 @@ fn drawer(p: &mut Pen, px: Option<&mut Px>, f: &Frame, i: usize, a: &Agent, (x, 
         }
     } else {
         let n = tag.chars().count();
-        let nw = tw.saturating_sub(n + 1);
-        p.put_bg(tx, y, &pad(&a.name, nw), if wait { c2 } else { nc }, face, wait);
+        let nw = tw.saturating_sub(n + 2);
+        p.put_bg(tx, y, &pad(&name, nw), if wait { c2 } else { nc }, face, wait);
         if n > 0 {
             p.put_bg(x + dw - 1 - n as u16, y, &tag, tc, face, false);
         }
@@ -664,8 +678,13 @@ pub fn card_rect(g: &Geo, at: Option<(u16, u16)>) -> Rect {
 /// The focus card: name, project, provider and model; branch and context; the ask or what it
 /// does; its last message; spend and running time; the keys.
 fn card(p: &mut Pen, px: Option<&mut Px>, f: &Frame, i: usize) {
-    let a = &f.b.agents[i];
     let r = card_rect(f.g, f.pl.drawers.get(i).copied().flatten());
+    card_in(p, px, f, i, r);
+}
+
+/// The focus card in `r` (cells of `p`'s area; `px` the picture under them).
+pub fn card_in(p: &mut Pen, px: Option<&mut Px>, f: &Frame, i: usize, r: Rect) {
+    let a = &f.b.agents[i];
     if r.width < 20 || r.height < 6 {
         return;
     }

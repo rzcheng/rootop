@@ -123,9 +123,10 @@ fn h01(seed: u64) -> f64 {
     (h % 10_000) as f64 / 10_000.0
 }
 
-/// A made-up session id ("a3f9c1d2"-like hex).
+/// A made-up session id ("a3f9c1d2"-like hex), unique per agent: the hash is an f32, so its
+/// low 7 bits are zero and two agents can share it; the index goes in those bits.
 pub fn id(i: usize) -> String {
-    format!("{:08x}", (h01(i as u64 * 7 + 3) * 4.0e9) as u64 ^ 0x5a17_0000)
+    format!("{:08x}", ((h01(i as u64 * 7 + 3) * 4.0e9) as u64 ^ 0x5a17_0000) ^ (i as u64 & 0x7f))
 }
 
 /// Agent `i`'s state at `t`: each works in cycles of its own length and, near the end of a
@@ -268,4 +269,11 @@ mod tests {
             }
         }
     }
+}
+
+#[cfg(test)]
+#[test]
+fn ids_are_unique() {
+    let v: std::collections::HashSet<String> = (0..120).map(id).collect();
+    assert_eq!(v.len(), 120);
 }

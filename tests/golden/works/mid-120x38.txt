@@ -12,28 +12,28 @@
   │30df71d32d437145
                                                             mem 24.1/36G  │a8595909a93579e5
   │77e53412dda315dd
-  │77e53412dda315dd
-          3 need you           study 6                                         1 ? Split the user serv… fetch docs… 1m  │85759df18cb14ba2
-          oldest 1m                                                            2 ? Fix the login redir… run pytho… 43s  │73c8b4899e6769b6
-            2       3                                  1                       3 ? Add a search index   write mig… 41s  │5d5acd469aae81ae
-                                                                                 +3 more · oldest 1m  │3994812c7d07f157
-  │77e53412dda315dd
-                                                                              demo-lab 10 ●2                    $30.24  │1a55165d34700da4
-                                                                                 Write the ablation table  │f5481c0ca5aafade
-                                                                                 quiet 6m  │651552d50661ca9a
-                                                                                 Sweep the learning-rate grid  │f5481c0ca5aafade
-                                                                                 write  │2a3328187d667095
-   workshop 6                                      hot spring 3                  Profile the training step  │73f9376d49dda134
-                                                                                 run  │2a3328187d667095
-                                                                                 Fix the flaky seed test  │f5481c0ca5aafade
-                                                                                 write  │2a3328187d667095
-                                                                                 Add checkpoint resume  │f5481c0ca5aafade
-                                                                                 write  │2a3328187d667095
-                                                                                 +25 more  │c64edfaeb94f8d65
-  │7a96d476b872d4bd
+                                                                               1 ? Split use… fetch docs.example.c… 1m  │a70e007fd4d0d553
+          3 need you           study 6                                         2 ? Fix login… run python train.py… 43s  │808bf55e1dd31c9b
+          oldest 1m                                                              +4 more · oldest 1m  │4bb9e8ff8a7a951a
+            2       1                                         3  │9481510f111ac14a
+                                                                              api-server 7 ●2      demo-lab 10 ●2  │59104eb3dc072150
+                                                                                 Paginate o… 75%      Tidy data … 28%  │5dc3682db630c18a
+                                                                                 Fix N+1 in… 35s      Port eval … 42%  │6201cf5cd47e2616
+                                                                                 Add health… 59%      ◆b22958      1m  │529d4853584347ef
+                                                                                 Add reques… 74%      Plot loss … 78%  │fb4504b48bdc1f52
+                                                                                 Split user … 1m   web-app 8 ●1  │f30f2f4a28e29a44
+                                                                                 Retry fail… 19%      Write onbo… 30%  │fa7b75a31b246a49
+   workshop 6                                      hot spring 3                  Rate-limit… 93%      Shrink bun… 61%  │87dd40feb012ded6
+                                                                              demo-lab 10 ●2          Fix login … 43s  │a67d9c6439f40733
+                                                                                 Write abla… 6m…      Migrate to… 56%  │26998246a2c80833
+                                                                                 Sweep lear… 67%      Add billin… 76%  │fb4504b48bdc1f52
+                                                                                 Profile tr… 34%      Dark mode … 93%  │401d8f7c52c0f91e
+                                                                                 Fix flaky … 47%      Speed up s… 19%  │fa7b75a31b246a49
+                                                                                 Add checkp… 37%      +6 more  │fb9e26a54fd65d87
+                                                                                 Cache token… 6s  │248a4377d0104229
+  │30df71d32d437145
                                                                               17.5M tokens $104 today  │d596d0e081b5663d
   │30df71d32d437145
   │30df71d32d437145
-  │30df71d32d437145
  swap 1.2/4G     cpu 47% · load 5.2 · 612 procs  8P 4E  │cfd06979fd62d2f5
-art 240x148 at 0,1 120x37 cells: 6191b7ee65c55e51
+art 240x148 at 0,1 120x37 cells: ee1069c03ac7999e
