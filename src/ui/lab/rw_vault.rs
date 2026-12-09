@@ -90,7 +90,9 @@ impl Sc {
         let cols = [hx(0x7ab84a), hx(0xc89a48), hx(0x9a84c8), hx(0x5a6a72)]; let mut xe = x1 as f32;
         for (j, gb) in m.parts.iter().enumerate() { let w = gb / m.mem_tot * len; let xs = xe - w; for x in xs.round() as i32..xe.round() as i32 { let o = yo(x); let lit = ((x as f64 * 0.21 - self.t * 1.1 + j as f64).sin() > 0.96) as i32 as f32; self.r(x, y + 1 + o, x + 1, y + 3 + o, mix(cols[j], WHITE, 0.3 * lit)); self.p1(x, y + o, mix(cols[j], WHITE, 0.3)); } xe = xs; }
         // root threads that hold it in the soil
-        let mut bx = x0 + 10; while bx < x1 - 4 { let o = yo(bx); self.ln((bx as f32, (y - 4 + o) as f32), (bx as f32 + 1.5, (y + 5 + o) as f32), ROOT[1], 0.8); bx += 23 + (hsh(bx, 5) * 9.0) as i32; }
+        let mut bx = x0 + 10; while bx < x1 - 4 { let o = yo(bx) as f32; let (b, yf) = (bx as f32, y as f32 + o); let s = if hsh(bx, 6) > 0.5 { 1.0 } else { -1.0 };
+            self.root_tw(&[(b - 2.5 * s, yf - 5.0), (b - 0.8 * s, yf - 2.2), (b + 1.2 * s, yf - 1.6), (b + 2.6 * s, yf + 1.5), (b + 3.2 * s, yf + 5.0)], 1.6, 0.7, 0.0);
+            bx += 23 + (hsh(bx, 5) * 9.0) as i32; }
         // pressure: a valve at the cage end, which hisses when it climbs
         let vx = x1 - 10; self.r(vx, y - 3, vx + 3, y - 1, if m.press == 0 { BRASS[2] } else if m.press == 1 { AMBER } else { hx(0xF2503A) });
         if m.press > 0 { self.puffa(vx + 1, y - 4, 0.0, 0.5 * m.press as f32); self.puffa(vx + 1, y - 4, 0.5, 0.5 * m.press as f32); }

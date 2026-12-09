@@ -114,6 +114,7 @@ pub struct Inputs<'a> {
 
 /// Where the Sky Garden puts its ground line (standard px) in a strip `h` px tall, as the garden
 /// itself does: HD keeps about a quarter for the island's underside, standard 15% for the soil.
+/// The scene's turf starts there (HD: a px lower, under the grass's own edge).
 pub fn garden_ground(h: i32, hd: bool, density: i32) -> i32 {
     if hd { h - ((h as f32 * 0.24).round() as i32).max(8) } else { crate::ui::land::layout(1, h, false, density).gy }
 }
@@ -258,7 +259,7 @@ pub fn draw(p: &mut Pen, inp: &Inputs, v: &mut View) {
     let fading = !inp.calm && v.lamps.values().any(|l| inp.t - l.t0 < LAMP_FADE);
     let (w, h) = (p.area.width, p.area.height);
     let mode = layout::mode(w, h);
-    let scene = if inp.graphics { scene_size(w, h).map(|z| z.with_crust(inp.ground.map(|(hd, d)| z.crust_under(|h| garden_ground(h, hd, d))))) } else { None };
+    let scene = if inp.graphics { scene_size(w, h).map(|z| z.with_crust(inp.ground.map(|(hd, d)| z.crust_under(|h| garden_ground(h, hd, d) + hd as i32)))) } else { None };
     let hits = if let Some(z) = scene {
         // one top line across; under it the Rootworks: the Sky Garden, the rooms over the kilns,
         // and the board in the scene's vault on the right

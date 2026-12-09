@@ -98,11 +98,9 @@ impl LiveSize {
         }
     }
     /// The crust for a Sky Garden whose ground line is `ground(h)` (standard px) in a strip `h`
-    /// px tall: as far under the garden's ground as in the design's own size.
+    /// px tall: where the turf's side starts, so it carries on from the garden's grass.
     pub fn crust_under(self, ground: impl Fn(i32) -> i32) -> i32 {
-        let b = self.base();
-        let base = rw_of(b);
-        ground(self.garden_rows() * 4) + base.crust - ground(b.garden_rows() * 4)
+        ground(self.garden_rows() * 4)
     }
     pub fn with_crust(self, crust: Option<i32>) -> LiveSize {
         LiveSize { crust, ..self }
@@ -154,7 +152,7 @@ fn rw_of(z: LiveSize) -> Rw {
     rw.trunk += dx;
     // the crust up under the garden's ground: deeper soil over the rooms, the board taller
     if let Some(c) = z.crust {
-        let c = c.clamp(rw.crust - dy, rw.crust);
+        let c = c.clamp(rw.crust - dy - 12, rw.crust);
         let up = rw.crust - c;
         rw.crust = c;
         rw.gy -= up;
@@ -444,6 +442,7 @@ pub(crate) fn live_frame(l: &mut Live, z: LiveSize, k: i32, agents: &[LiveAg], m
         s.cv.px.iter_mut().for_each(|p| *p = [-1.0; 3]);
         s.rw_soil(l.rw.as_ref().unwrap());
         s.rw_cage(l.rw.as_ref().unwrap());
+        s.rw_rootlets(l.rw.as_ref().unwrap());
         if k == 2 {
             let rw = l.rw.as_ref().unwrap();
             hd_finish(&mut s.cv, (0, rw.crust, rw.w, rw.h), None);
@@ -547,7 +546,6 @@ pub(crate) fn live_frame(l: &mut Live, z: LiveSize, k: i32, agents: &[LiveAg], m
         }
     }
     s.cv.px[crust * w..].copy_from_slice(&l.soil[crust * w..]);
-    s.rw_rootlets(rw);
     let ats: Vec<At> = (0..ags.len()).map(|i| sim.at(i, t)).collect();
     let (mut ask, mut turn, mut subs) = (0, 0, 0u16);
     for (i, a) in ats.iter().enumerate() {

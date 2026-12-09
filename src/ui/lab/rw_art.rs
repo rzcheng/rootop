@@ -55,41 +55,161 @@ impl Sc {
                         let gr = hsh(((x * 3.0) as i32) / 2, (side * 3.0) as i32) > 0.86; self.cv.set(xx, yy, if gr { ROOT[1] } else { c }); } } } } } }
     }
     // ------------------------------------------------------------ the earth
+    /// The ground under the garden, in layers as a cutaway shows them: the turf's side, hanging in
+    /// soft drips over the soil; dark humus full of fine roots; a warmer loam with a line of
+    /// gravel; then cooler, stonier subsoil. Boundaries wave and dither, pixel-art fashion.
     fn rw_soil(&mut self, rw: &Rw) {
-        let k = self.k; let (w, h) = (rw.w * k, rw.h * k);
-        for y in rw.crust * k..h { let d = (y / k - rw.crust) as f32 / (rw.h - rw.crust) as f32; for x in 0..w {
-            let band = ((y / k) as f32 + 3.0 * ((x / k) as f32 * 0.05).sin()) as i32 / 9;
-            let i = ((d * 3.2) as usize + (band % 2) as usize * 0).min(3);
-            let mut c = mix(SOIL[i.min(3)], SOIL[(i + 1).min(3)], (d * 3.2).fract() * 0.5);
-            let n = hsh(x / k / 2 + band * 7, y / k / 2); if n > 0.9 { c = mix(c, hx(0x55402c), 0.5); } else if n < 0.08 { c = mix(c, INK, 0.25); }
-            self.cv.set(x, y, c);
+        let k = self.k; let kf = k as f32; let (w, h) = (rw.w * k, rw.h * k); let c = rw.crust as f32;
+        // the layers (std px under the crust), each a pair of tones
+        const HUM: [Rgb; 2] = [hx(0x2c1f16), hx(0x34251a)];
+        const LOAM: [Rgb; 2] = [hx(0x4a3424), hx(0x3f2c1f)];
+        const SUB: [Rgb; 2] = [hx(0x33261c), hx(0x261d16)];
+        let bayer = |x: i32, y: i32| [0.0, 0.5, 0.75, 0.25][((x & 1) + 2 * (y & 1)) as usize];
+        for y in rw.crust * k..h { let ys = (y as f32 + 0.5) / kf; for x in 0..w { let xs = (x as f32 + 0.5) / kf;
+            let wave = 1.4 * (xs * 0.045 + 0.3).sin() + 0.8 * (xs * 0.16 + 1.1).sin();
+            let d = ys - c + wave * 0.6; let dd = d + (bayer(x, y) - 0.5) * 1.6;
+            let deep = (rw.h as f32 - c - 30.0).max(1.0);
+            let mut col = if dd < 9.0 { mix(HUM[0], HUM[1], (d / 9.0).clamp(0.0, 1.0) * 0.9) }
+                else if dd < 26.0 { mix(LOAM[0], LOAM[1], ((d - 9.0) / 17.0).clamp(0.0, 1.0)) }
+                else { mix(SUB[0], SUB[1], ((d - 26.0) / deep).clamp(0.0, 1.0)) };
+            // flecks, a std px each: lighter grit and darker crumbs
+            let n = hsh(x + 3, y * 7 + 1);
+            if n > 0.95 { col = mix(col, hx(0x6a5038), 0.4); } else if n < 0.04 { col = mix(col, INK, 0.28); }
+            self.cv.set(x, y, col);
         } }
-        // pebbles and the odd fossil shell
-        for i in 0..rw.w * (rw.h - rw.crust) / 260 { let (x, y) = ((hsh(i, 31) * rw.w as f32) as i32, rw.crust + 2 + (hsh(i, 32) * (rw.h - rw.crust - 2) as f32) as i32); let r = 0.8 + hsh(i, 33) * 1.6;
-            let base = [hx(0x5a4a3c), hx(0x4a4038), hx(0x6a5a48)][(hsh(i, 34) * 3.0) as usize % 3];
-            self.ell(x as f32, y as f32, r * 1.3, r, &|nx, ny, d, _, _| Some(if nx + ny < -0.5 && d < 0.8 { mix(base, WHITE, 0.18) } else if d > 0.8 { mix(base, INK, 0.35) } else { base })); }
-        // the grass edge: a ragged dark lip under the garden
-        for x in 0..rw.w { let j = (hsh(x / 2, 77) * 2.0) as i32; self.r(x, rw.crust - 1, x + 1, rw.crust + j, hx(0x2a3a1a)); if hsh(x, 78) > 0.7 { self.r(x, rw.crust + j, x + 1, rw.crust + j + 1 + (hsh(x, 79) * 3.0) as i32, hx(0x4a6a2a)); } }
+        // a line of gravel along the top of the loam
+        let mut gx = 2.0; let mut i = 0;
+        while gx < rw.w as f32 { let wave = 1.4 * (gx * 0.045 + 0.3).sin() + 0.8 * (gx * 0.16 + 1.1).sin();
+            let gy = c + 9.5 - wave * 0.6 + (hsh(i, 21) - 0.5) * 2.0; let r = 0.6 + hsh(i, 22) * 0.7;
+            self.stone(gx, gy, r * 1.3, r, i); gx += 2.5 + hsh(i, 23) * 5.0; i += 1; }
+        // stones, bigger deeper down
+        for i in 0..rw.w * (rw.h - rw.crust) / 230 { let y = c + 12.0 + hsh(i, 32) * (rw.h as f32 - c - 12.0); let x = hsh(i, 31) * rw.w as f32;
+            let r = 0.9 + hsh(i, 33) * (1.0 + ((y - c) / 40.0).min(1.2)); self.stone(x, y, r * (1.15 + hsh(i, 35) * 0.5), r, i + 500); }
+        // the turf's side: a green band hanging in soft scallops, a dark line under it, its shadow on the soil
+        const TURF: [Rgb; 4] = [hx(0x1c2a14), hx(0x2f4a20), hx(0x41652a), hx(0x557e33)];
+        for x in 0..w { let xs = (x as f32 + 0.5) / kf;
+            let seg = (xs / 5.0).floor(); let u = xs / 5.0 - seg; let amp = 0.4 + hsh(seg as i32, 71) * 1.8;
+            let drip = amp * (1.0 - (2.0 * u - 1.0).powi(2)).max(0.0).sqrt();
+            let bot = c + 1.4 + drip + 0.4 * (xs * 1.7).sin().abs();
+            let (yt, yb) = ((c * kf) as i32, (bot * kf).round() as i32);
+            for y in yt..yb { let t = (y - yt) as f32 / (yb - yt).max(1) as f32;
+                let col = if y == yt { TURF[3] } else if t < 0.45 { TURF[2] } else { TURF[1] };
+                // a few blades of lighter grass in the side
+                let col = if hsh(x / k, y / k + 50) > 0.9 && t < 0.7 { mix(col, TURF[3], 0.6) } else { col };
+                self.cv.set(x, y, col); }
+            self.cv.set(x, yb, TURF[0]);
+            for y in yb + 1..yb + 1 + k { self.cv.blend(x, y, INK, 0.35); }
+            for y in yb + 1 + k..yb + 1 + 2 * k { self.cv.blend(x, y, INK, 0.15); }
+        }
     }
-    /// the garden plants' roots, hanging into the crust (a sprout above = a root below)
+    /// a stone set in the soil: a contact shadow, a dark rim, light on its upper left
+    fn stone(&mut self, x: f32, y: f32, rx: f32, ry: f32, i: i32) {
+        const STONE: [Rgb; 5] = [hx(0x6a5e52), hx(0x5a524c), hx(0x7a6450), hx(0x56606a), hx(0x665848)];
+        let base = STONE[(hsh(i, 34) * 5.0) as usize % 5];
+        let k = self.k as f32; let (sx, sy) = (x * k + 0.6 * k, y * k + 0.8 * k);
+        for yy in (sy - ry * k) as i32..=(sy + ry * k) as i32 + 1 { for xx in (sx - rx * k) as i32..=(sx + rx * k) as i32 + 1 {
+            let (nx, ny) = ((xx as f32 + 0.5 - sx) / (rx * k), (yy as f32 + 0.5 - sy) / (ry * k)); if nx * nx + ny * ny <= 1.0 { self.cv.blend(xx, yy, INK, 0.3); } } }
+        self.ell(x, y, rx, ry, &|nx, ny, d, _, _| Some(
+            if d > 0.86 { mix(base, INK, 0.5) }
+            else if nx + ny < -0.75 && d > 0.3 { mix(base, WHITE, 0.3) }
+            else if nx + ny < -0.2 { mix(base, WHITE, 0.1) }
+            else if nx + ny > 0.8 { mix(base, INK, 0.22) } else { base }));
+    }
+    /// a hair root: a thin curve (a quadratic through `m`), faint, at the finest pixel
+    fn hair(&mut self, a: (f32, f32), m: (f32, f32), b: (f32, f32), col: Rgb, al: f32) {
+        let k = self.k as f32; let n = (((b.0 - a.0).abs() + (b.1 - a.1).abs() + 2.0) * k * 1.5) as i32;
+        let mut last = (i32::MIN, i32::MIN);
+        for j in 0..=n { let t = j as f32 / n as f32; let (u, v) = ((1.0 - t) * (1.0 - t), 2.0 * t * (1.0 - t));
+            let (x, y) = (u * a.0 + v * m.0 + t * t * b.0, u * a.1 + v * m.1 + t * t * b.1); let p = ((x * k) as i32, (y * k) as i32);
+            if p != last { self.cv.blend(p.0, p.1, col, al * (1.0 - 0.6 * t)); last = p; } }
+    }
+    /// the garden's roots under the turf: grass fibres everywhere, and longer forked roots under
+    /// the plants, pale and fine
     fn rw_rootlets(&mut self, rw: &Rw) {
-        for i in 0..rw.w / 7 { let x = (i * 7) as f32 + hsh(i, 40) * 5.0; if x > rw.vault.0 as f32 - 6.0 { break; } let len = 4.0 + hsh(i, 41) * 7.0; let bend = (hsh(i, 42) - 0.5) * 5.0;
-            let c = if hsh(i, 43) > 0.5 { hx(0x8a7a5a) } else { hx(0x6a5a40) };
-            self.lna((x, rw.crust as f32), (x + bend * 0.5, rw.crust as f32 + len * 0.6), c, 0.6, 0.8); self.lna((x + bend * 0.5, rw.crust as f32 + len * 0.6), (x + bend, rw.crust as f32 + len), c, 0.5, 0.6); }
+        let c = rw.crust as f32; let lim = rw.vault.0 as f32 - 4.0;
+        let col = hx(0xc0a67e);
+        let mut x = 1.0; let mut i = 0;
+        while x < lim { let len = 1.5 + hsh(i, 44) * 3.0; let b = (hsh(i, 45) - 0.5) * 2.0;
+            self.hair((x, c + 2.5), (x + b * 0.3, c + 2.5 + len * 0.6), (x + b, c + 2.5 + len), col, 0.22); x += 2.5 + hsh(i, 46) * 4.0; i += 1; }
+        for i in 0..rw.w / 9 { let x = (i * 9) as f32 + hsh(i, 40) * 6.0; if x > lim - 4.0 { break; }
+            let len = 5.0 + hsh(i, 41) * 7.0; let bend = (hsh(i, 42) - 0.5) * 6.0; let top = (x, c + 2.5);
+            let mid = (x + bend * 0.2, c + 2.5 + len * 0.55); let end = (x + bend, c + 2.5 + len);
+            self.hair(top, mid, end, col, 0.6);
+            // a fork or two off the main root, and the tip's lighter end
+            for f in 0..1 + (hsh(i, 47) * 2.0) as i32 { let t = 0.35 + 0.3 * f as f32; let s = if (i + f) % 2 == 0 { 1.0 } else { -1.0 };
+                let p = (x + bend * t * t, c + 2.5 + len * t); let fl = 2.0 + hsh(i + f, 48) * 3.0;
+                self.hair(p, (p.0 + s * fl * 0.6, p.1 + fl * 0.2), (p.0 + s * fl, p.1 + fl * 0.8), col, 0.45); }
+            self.fine(((end.0) * self.k as f32) as i32, ((end.1) * self.k as f32) as i32, mix(col, WHITE, 0.3)); }
     }
-    /// the Cloud Pine's roots: down from the trunk, round the vault, a cage of shelves
+    /// a root: a smooth tapering curve through `pts`, of two strands twisted round each other
+    /// where it is thick enough, a dark rim, bark streaks along it, lit from the upper left
+    fn root_tw(&mut self, pts: &[(f32, f32)], w0: f32, w1: f32, twist: f32) {
+        let k = self.k as f32; let sp = spline(pts, 0.3 / k);
+        let mut len = vec![0.0f32; sp.len()]; for i in 1..sp.len() { len[i] = len[i - 1] + (sp[i].0 - sp[i - 1].0).hypot(sp[i].1 - sp[i - 1].1); }
+        let total = len.last().copied().unwrap_or(1.0).max(0.01);
+        // a depth per pixel inside this root, so the front strand covers the back one
+        let (bx0, by0) = (sp.iter().map(|p| p.0).fold(f32::MAX, f32::min) - w0, sp.iter().map(|p| p.1).fold(f32::MAX, f32::min) - w0);
+        let (bx1, by1) = (sp.iter().map(|p| p.0).fold(f32::MIN, f32::max) + w0, sp.iter().map(|p| p.1).fold(f32::MIN, f32::max) + w0);
+        let (ox, oy) = ((bx0 * k).floor() as i32, (by0 * k).floor() as i32); let (zw, zh) = (((bx1 - bx0) * k) as i32 + 3, ((by1 - by0) * k) as i32 + 3);
+        let mut zb = vec![f32::MIN; (zw * zh).max(1) as usize];
+        for (i, &(x, y)) in sp.iter().enumerate() {
+            let u = len[i] / total; let w = w0 + (w1 - w0) * u.powf(0.7);
+            let (a, b) = (sp[i.saturating_sub(1)], sp[(i + 1).min(sp.len() - 1)]); let (tx, ty) = (b.0 - a.0, b.1 - a.1); let tl = tx.hypot(ty).max(1e-4); let (nx, ny) = (-ty / tl, tx / tl);
+            let two = twist > 0.0 && w * k >= 5.0; let ph = len[i] * twist;
+            for st in 0..if two { 2 } else { 1 } {
+                let (off, rad, z) = if two { let s = if st == 0 { 1.0 } else { -1.0 }; (s * 0.22 * w * ph.sin(), 0.34 * w, s * ph.cos()) } else { (0.0, 0.5 * w, 0.0) };
+                let (cx, cy) = ((x + nx * off) * k, (y + ny * off) * k); let r = (rad * k).max(0.5);
+                for yy in (cy - r - 1.0) as i32..=(cy + r + 1.0) as i32 { for xx in (cx - r - 1.0) as i32..=(cx + r + 1.0) as i32 {
+                    let (zx, zy) = (xx - ox, yy - oy); if zx < 0 || zy < 0 || zx >= zw || zy >= zh { continue; } let zi = (zy * zw + zx) as usize;
+                    let (px, py) = (xx as f32 + 0.5 - cx, yy as f32 + 0.5 - cy); let d = px.hypot(py);
+                    if d <= r + 0.75 && d > r - 0.25 { if z - 0.01 > zb[zi] { zb[zi] = z - 0.01; self.cv.set(xx, yy, hx(0x1a110b)); } }
+                    else if d <= r - 0.25 && z >= zb[zi] { zb[zi] = z;
+                        let lit = (px * -0.55 + py * -0.83) / r; let across = (px * nx + py * ny) / r;
+                        let mut c = if lit > 0.55 { ROOT[3] } else if lit > 0.0 { ROOT[2] } else if lit > -0.55 { ROOT[1] } else { mix(ROOT[0], ROOT[1], 0.4) };
+                        // bark streaks: lengthwise, broken
+                        if hsh(((across + 1.0) * 2.5) as i32 + st * 9, (len[i] / 2.5) as i32) > 0.8 { c = mix(c, ROOT[0], 0.55); }
+                        if two && z < 0.0 { c = mix(c, INK, 0.25 * -z); }
+                        self.cv.set(xx, yy, c); }
+                } } } }
+    }
+    /// a root with side roots off it, each ending in hairs
+    fn root_br(&mut self, pts: &[(f32, f32)], w0: f32, w1: f32, seed: i32) {
+        self.root_tw(pts, w0, w1, 0.0);
+        let sp = spline(pts, 1.0); let n = sp.len();
+        let mut j = n / 4 + (hsh(seed, 1) * 4.0) as usize; let mut side = 1.0;
+        while j + 2 < n { let (p, q) = (sp[j], sp[j + 1]); let (tx, ty) = (q.0 - p.0, q.1 - p.1); let tl = tx.hypot(ty).max(1e-4); let (tx, ty) = (tx / tl, ty / tl);
+            let u = j as f32 / n as f32; let w = (w0 + (w1 - w0) * u) * 0.38; let l = 5.0 + hsh(seed, j as i32) * 8.0;
+            // out to one side and down
+            let (dx, dy) = (tx * 0.5 - ty * side, (ty * 0.5 + tx * side).max(0.35)); let dl = dx.hypot(dy); let (dx, dy) = (dx / dl, dy / dl);
+            let e = (p.0 + dx * l, p.1 + dy * l); let m = (p.0 + dx * l * 0.5 + tx * 1.5, p.1 + dy * l * 0.5 + 1.0);
+            if w >= 1.1 && u > 0.3 { self.root_tw(&[p, m, e], w.min(1.6), 0.5, 0.0); } else { self.hair(p, m, e, ROOT[2], 0.9); }
+            self.hair(e, (e.0 + dx * 2.0, e.1 + 2.0), (e.0 + dx * 2.5 + side, e.1 + 4.0), hx(0xb09070), 0.5);
+            self.hair(e, (e.0 + dx * 1.5, e.1 + 1.0), (e.0 + dx * 3.5 - side, e.1 + 2.5), hx(0xb09070), 0.4);
+            side = -side; j += 5 + (hsh(seed, j as i32 + 7) * 6.0) as usize; }
+        if let (Some(&a), Some(&b)) = (sp.get(n.saturating_sub(2)), sp.last()) { let (dx, dy) = (b.0 - a.0, b.1 - a.1);
+            self.hair(b, (b.0 + dx * 2.0, b.1 + dy * 2.0 + 1.0), (b.0 + dx * 3.0 + 1.0, b.1 + dy * 3.0 + 3.0), hx(0xb09070), 0.5); }
+    }
+    /// the Cloud Pine's roots: out from the trunk under the turf, and down round the vault
     fn rw_cage(&mut self, rw: &Rw) {
-        let (x0, y0, x1, y1) = rw.vault; let tx = rw.trunk as f32; let g = rw.crust as f32 - 2.0;
+        let (x0, y0, x1, y1) = rw.vault; let tx = rw.trunk as f32; let g = rw.crust as f32 - 1.0;
         // the hollow behind the jars, darker than the soil, with a faint glow at the back
+        // (it starts under the board's top rail: above that is the soil the roots run through)
+        let y0 = y0 + 10;
         for y in y0..y1 { for x in x0..x1 { let nx = (x - (x0 + x1) / 2) as f32 / ((x1 - x0) as f32 * 0.5); let ny = (y - (y0 + y1) / 2) as f32 / ((y1 - y0) as f32 * 0.5);
             let d = nx.hypot(ny * 0.9); if d < 1.08 { let c = mix(hx(0x1a1410), hx(0x2a2016), (1.0 - d).clamp(0.0, 1.0) * 0.6); self.p1(x, y, c); } } }
         for i in 0..40 { let (x, y) = (x0 + 4 + (hsh(i, 50) * (x1 - x0 - 8) as f32) as i32, y0 + 4 + (hsh(i, 51) * (y1 - y0 - 8) as f32) as i32); let a = 0.2 + 0.25 * ((self.t * 0.7 + hsh(i, 52) as f64 * 6.0).sin() * 0.5 + 0.5) as f32; self.pa1(x, y, hx(0x7ad0a0), a); }
-        // big roots down the sides
-        let l = x0 as f32; let r = x1 as f32;
-        self.root(&[(tx - 6.0, g), (tx - 18.0, g + 10.0), (l + 6.0, g + 26.0), (l + 1.0, g + 70.0), (l + 4.0, y1 as f32 + 4.0)], 9.0, 5.0);
-        self.root(&[(tx + 4.0, g), (tx + 14.0, g + 12.0), (r - 4.0, g + 34.0), (r - 2.0, g + 90.0), (r - 6.0, y1 as f32 + 6.0)], 8.0, 4.0);
-        self.root(&[(tx - 1.0, g), (tx - 2.0, g + 30.0), (tx + 4.0, g + 72.0), (tx - 6.0, y1 as f32 + 10.0)], 6.0, 3.0);
-        self.root(&[(tx - 10.0, g + 4.0), (tx - 32.0, g + 40.0), (l + 22.0, g + 96.0), (l + 14.0, y1 as f32 + 8.0)], 5.0, 2.5);
+        let l = x0 as f32; let r = (x1 as f32).min(rw.w as f32);
+        // down round the vault (mostly behind the board)
+        self.root_br(&[(tx - 4.0, g + 2.0), (tx - 16.0, g + 12.0), (l + 6.0, g + 28.0), (l + 2.0, g + 70.0), (l + 5.0, y1 as f32 + 4.0)], 7.0, 3.0, 11);
+        self.root_br(&[(tx + 3.0, g + 2.0), (tx + 12.0, g + 14.0), (r - 5.0, g + 36.0), (r - 3.0, g + 90.0), (r - 6.0, y1 as f32 + 6.0)], 6.0, 3.0, 12);
+        self.root_br(&[(tx, g + 2.0), (tx - 1.0, g + 30.0), (tx + 4.0, g + 72.0), (tx - 5.0, y1 as f32 + 10.0)], 6.0, 2.5, 13);
+        // the flare: the trunk splits into roots across its width; the outer ones run off
+        // sideways just under the turf, thinning to hairs
+        let lft = (l - 70.0).max(tx - 150.0);
+        self.root_br(&[(tx - 8.0, g + 0.5), (tx - 17.0, g + 5.0), (tx - 32.0, g + 7.5), (l - 4.0, g + 10.5), ((l + lft) * 0.5, g + 12.0), (lft, g + 12.5)], 4.5, 0.8, 14);
+        self.root_br(&[(tx + 7.0, g + 0.5), (tx + 15.0, g + 5.0), (tx + 26.0, g + 6.5), ((tx + 26.0 + r) * 0.5, g + 7.5), (r + 4.0, g + 8.0)], 4.0, 1.6, 15);
+        self.root_tw(&[(tx - 3.0, g - 0.5), (tx - 7.0, g + 3.5), (tx - 8.5, g + 8.0), (tx - 12.0, g + 14.0)], 5.0, 2.2, 0.0);
+        self.root_tw(&[(tx + 3.0, g - 0.5), (tx + 6.0, g + 4.0), (tx + 6.5, g + 9.0), (tx + 9.0, g + 14.0)], 4.5, 2.2, 0.0);
     }
     // ------------------------------------------------------------ a chamber: back wall, frame, floor
     fn rw_chamber(&mut self, q: &Rm4) {
@@ -320,3 +440,15 @@ impl Sc {
 fn rw_hx(rw: &Rw) -> i32 { rw.hatch }
 /// the porch's number board: x range
 fn porch_board(q: &Rm4) -> (i32, i32) { if q.x1 - q.x0 > 80 { (q.x0 + 62, q.x1 - 6) } else { (q.x0 + 18, q.x1 - 3) } }
+
+/// a Catmull-Rom curve through `pts`, a point every `step` std px or so
+fn spline(pts: &[(f32, f32)], step: f32) -> Vec<(f32, f32)> {
+    let n = pts.len(); if n < 2 { return pts.to_vec(); }
+    let mut out = vec![];
+    for i in 0..n - 1 { let (p0, p1, p2, p3) = (pts[i.saturating_sub(1)], pts[i], pts[i + 1], pts[(i + 2).min(n - 1)]);
+        let m = (((p2.0 - p1.0).hypot(p2.1 - p1.1)) / step).ceil().max(1.0) as i32;
+        for j in 0..m { let t = j as f32 / m as f32; let (t2, t3) = (t * t, t * t * t);
+            let f = |a: f32, b: f32, c: f32, d: f32| 0.5 * (2.0 * b + (c - a) * t + (2.0 * a - 5.0 * b + 4.0 * c - d) * t2 + (3.0 * b - a - 3.0 * c + d) * t3);
+            out.push((f(p0.0, p1.0, p2.0, p3.0), f(p0.1, p1.1, p2.1, p3.1))); } }
+    out.push(pts[n - 1]); out
+}
