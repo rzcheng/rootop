@@ -172,44 +172,16 @@ impl Sc {
                         self.cv.set(xx, yy, c); }
                 } } } }
     }
-    /// a root with side roots off it, each ending in hairs
-    fn root_br(&mut self, pts: &[(f32, f32)], w0: f32, w1: f32, seed: i32) {
-        self.root_tw(pts, w0, w1, 0.0);
-        let sp = spline(pts, 1.0); let n = sp.len();
-        let mut j = n / 4 + (hsh(seed, 1) * 4.0) as usize; let mut side = 1.0;
-        while j + 2 < n { let (p, q) = (sp[j], sp[j + 1]); let (tx, ty) = (q.0 - p.0, q.1 - p.1); let tl = tx.hypot(ty).max(1e-4); let (tx, ty) = (tx / tl, ty / tl);
-            let u = j as f32 / n as f32; let w = (w0 + (w1 - w0) * u) * 0.38; let l = 5.0 + hsh(seed, j as i32) * 8.0;
-            // out to one side and down
-            let (dx, dy) = (tx * 0.5 - ty * side, (ty * 0.5 + tx * side).max(0.35)); let dl = dx.hypot(dy); let (dx, dy) = (dx / dl, dy / dl);
-            let e = (p.0 + dx * l, p.1 + dy * l); let m = (p.0 + dx * l * 0.5 + tx * 1.5, p.1 + dy * l * 0.5 + 1.0);
-            if w >= 1.1 && u > 0.3 { self.root_tw(&[p, m, e], w.min(1.6), 0.5, 0.0); } else { self.hair(p, m, e, ROOT[2], 0.9); }
-            self.hair(e, (e.0 + dx * 2.0, e.1 + 2.0), (e.0 + dx * 2.5 + side, e.1 + 4.0), hx(0xb09070), 0.5);
-            self.hair(e, (e.0 + dx * 1.5, e.1 + 1.0), (e.0 + dx * 3.5 - side, e.1 + 2.5), hx(0xb09070), 0.4);
-            side = -side; j += 5 + (hsh(seed, j as i32 + 7) * 6.0) as usize; }
-        if let (Some(&a), Some(&b)) = (sp.get(n.saturating_sub(2)), sp.last()) { let (dx, dy) = (b.0 - a.0, b.1 - a.1);
-            self.hair(b, (b.0 + dx * 2.0, b.1 + dy * 2.0 + 1.0), (b.0 + dx * 3.0 + 1.0, b.1 + dy * 3.0 + 3.0), hx(0xb09070), 0.5); }
-    }
-    /// the Cloud Pine's roots: out from the trunk under the turf, and down round the vault
+    /// the hollow behind the board, with a faint glow at the back (the Cloud Pine's own roots are
+    /// left to the garden)
     fn rw_cage(&mut self, rw: &Rw) {
-        let (x0, y0, x1, y1) = rw.vault; let tx = rw.trunk as f32; let g = rw.crust as f32 - 1.0;
+        let (x0, y0, x1, y1) = rw.vault;
         // the hollow behind the jars, darker than the soil, with a faint glow at the back
-        // (it starts under the board's top rail: above that is the soil the roots run through)
+        // (it starts under the board's top rail: above that is soil)
         let y0 = y0 + 10;
         for y in y0..y1 { for x in x0..x1 { let nx = (x - (x0 + x1) / 2) as f32 / ((x1 - x0) as f32 * 0.5); let ny = (y - (y0 + y1) / 2) as f32 / ((y1 - y0) as f32 * 0.5);
             let d = nx.hypot(ny * 0.9); if d < 1.08 { let c = mix(hx(0x1a1410), hx(0x2a2016), (1.0 - d).clamp(0.0, 1.0) * 0.6); self.p1(x, y, c); } } }
         for i in 0..40 { let (x, y) = (x0 + 4 + (hsh(i, 50) * (x1 - x0 - 8) as f32) as i32, y0 + 4 + (hsh(i, 51) * (y1 - y0 - 8) as f32) as i32); let a = 0.2 + 0.25 * ((self.t * 0.7 + hsh(i, 52) as f64 * 6.0).sin() * 0.5 + 0.5) as f32; self.pa1(x, y, hx(0x7ad0a0), a); }
-        let l = x0 as f32; let r = (x1 as f32).min(rw.w as f32);
-        // down round the vault (mostly behind the board)
-        self.root_br(&[(tx - 4.0, g + 2.0), (tx - 16.0, g + 12.0), (l + 6.0, g + 28.0), (l + 2.0, g + 70.0), (l + 5.0, y1 as f32 + 4.0)], 7.0, 3.0, 11);
-        self.root_br(&[(tx + 3.0, g + 2.0), (tx + 12.0, g + 14.0), (r - 5.0, g + 36.0), (r - 3.0, g + 90.0), (r - 6.0, y1 as f32 + 6.0)], 6.0, 3.0, 12);
-        self.root_br(&[(tx, g + 2.0), (tx - 1.0, g + 30.0), (tx + 4.0, g + 72.0), (tx - 5.0, y1 as f32 + 10.0)], 6.0, 2.5, 13);
-        // the flare: the trunk splits into roots across its width; the outer ones run off
-        // sideways just under the turf, thinning to hairs
-        let lft = (l - 70.0).max(tx - 150.0);
-        self.root_br(&[(tx - 8.0, g + 0.5), (tx - 17.0, g + 5.0), (tx - 32.0, g + 7.5), (l - 4.0, g + 10.5), ((l + lft) * 0.5, g + 12.0), (lft, g + 12.5)], 4.5, 0.8, 14);
-        self.root_br(&[(tx + 7.0, g + 0.5), (tx + 15.0, g + 5.0), (tx + 26.0, g + 6.5), ((tx + 26.0 + r) * 0.5, g + 7.5), (r + 4.0, g + 8.0)], 4.0, 1.6, 15);
-        self.root_tw(&[(tx - 3.0, g - 0.5), (tx - 7.0, g + 3.5), (tx - 8.5, g + 8.0), (tx - 12.0, g + 14.0)], 5.0, 2.2, 0.0);
-        self.root_tw(&[(tx + 3.0, g - 0.5), (tx + 6.0, g + 4.0), (tx + 6.5, g + 9.0), (tx + 9.0, g + 14.0)], 4.5, 2.2, 0.0);
     }
     // ------------------------------------------------------------ a chamber: back wall, frame, floor
     fn rw_chamber(&mut self, q: &Rm4) {
