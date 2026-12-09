@@ -1,0 +1,108 @@
+// ---------------------------------------------------------------- the scientists at twice the band's size
+#[derive(Clone, Copy, PartialEq, Eq, Hash)]
+struct Pz { la: i16, ra: i16, fl: (i8, i8), fr: (i8, i8), shut: bool, gaze: i8, sit: bool }
+const STAND: Pz = Pz { la: 120, ra: 60, fl: (0, 0), fr: (0, 0), shut: false, gaze: 0, sit: false };
+struct Act2 { spr: Spr, head: i32, hand: (i32, i32), lhand: (i32, i32) }
+thread_local! { static ACTORS: std::cell::RefCell<std::collections::HashMap<(u8, Pz, i32, i32), std::rc::Rc<Act2>>> = Default::default(); }
+
+fn kid(k: Kind) -> u8 { match k { Kind::Marigold => 0, Kind::Flytrap => 1, Kind::Mushroom => 2, Kind::Sundew => 3 } }
+fn actor(kind: Kind, pz: Pz, k: i32) -> std::rc::Rc<Act2> {
+    ACTORS.with(|m| m.borrow_mut().entry((kid(kind), pz, k, 0)).or_insert_with(|| std::rc::Rc::new(actor_draw(kind, pz, k, k as f32))).clone())
+}
+/// half the size: the band's own scale (std 0.5, HD 1.0), for a crowd
+fn actor_s(kind: Kind, pz: Pz, k: i32) -> std::rc::Rc<Act2> {
+    ACTORS.with(|m| m.borrow_mut().entry((kid(kind), pz, k, 1)).or_insert_with(|| std::rc::Rc::new(actor_draw(kind, pz, 1, k as f32 * 0.5))).clone())
+}
+fn actor_draw(kind: Kind, pz: Pz, k: i32, s: f32) -> Act2 {
+    let l = &light();
+    let mut sp = Spr::new();
+    let (base, rx0, ry0, p) = body_of(kind);
+    let (rx, ry) = (rx0 * s, ry0 * s);
+    let bottom = if pz.sit { 0.0 } else { -2.0 * s };
+    let (cx, cy) = (0.0f32, bottom - ry);
+    let g1 = l.tone(hx(0x3f7a22), 0.5, None); let g2 = l.tone(hx(0x8cc85a), 1.0, None);
+    if kind == Kind::Marigold {
+        let (pd, pl) = (l.tone(hx(0xC85E36), 0.55, Some(0.6)), l.tone(hx(0xF09A5E), 1.0, Some(0.6)));
+        let n = if s >= 2.0 { 9 } else { 7 };
+        for i in 0..n { let a = -195.0 + i as f32 * (210.0 / (n - 1) as f32); let r0 = ry * 0.45; let (sa, ca) = a.to_radians().sin_cos();
+            petal(&mut sp, (cx + ca * r0, cy - ry * 0.15 + sa * r0), a, 8.0 * s + 0.5, (if s >= 2.0 { 5.6 } else { 6.5 }) * s + 0.5, pd, pl, true); }
+    }
+    let mut dew = vec![]; let mut crown = cy - ry;
+    if kind == Kind::Sundew {
+        let (st1, st2) = (l.tone(hx(0xA83838), 0.6, None), l.tone(hx(0xE06050), 1.0, None));
+        for i in 0..9 { let (sa, ca) = (-190.0 + i as f32 * 25.0f32).to_radians().sin_cos(); let r0 = ry * 0.75; let ln = (if i % 2 == 1 { 6.5 } else { 5.0 }) * s + 1.0;
+            let (sx, sy) = (cx + ca * r0, cy - 0.5 * s + sa * r0);
+            let st = (ln * 2.0) as i32; for j in 0..st { let u = j as f32 / st as f32; for o in 0..k { sp.p(sx + ca * ln * u + o as f32, sy + sa * ln * u, if u > 0.5 { st2 } else { st1 }); } }
+            let tip = (sx + ca * ln, sy + sa * ln); crown = crown.min(tip.1); dew.push(tip); }
+    }
+    let arm_base = if kind == Kind::Mushroom { hx(0xEFE2C8) } else { base };
+    let [_, amd, alt, _] = l.ramp4(arm_base);
+    let (mut hand, mut lhand) = ((0, 0), (0, 0));
+    for (side, a) in [(-1.0f32, pz.la as f32), (1.0, pz.ra as f32)] {
+        let (sa, ca) = a.to_radians().sin_cos();
+        let (sx0, sy0) = (cx + side * (rx - 1.5 * s), cy + 2.0 * s);
+        let n = (6.0 * s) as i32;
+        for q in 0..n { let (ax, ay) = (sx0 + ca * q as f32 * 0.85, sy0 + sa * q as f32 * 0.85);
+            for oy in 0..2 * k { for ox in 0..2 * k { sp.p(ax + ox as f32 - s * 0.5, ay + oy as f32 - s * 0.5, if oy >= k { amd } else { alt }); } }
+            if q == n - 1 { let tip = (ax.round() as i32, ay.round() as i32); if side > 0.0 { hand = tip } else { lhand = tip } } }
+    }
+    if !pz.sit {
+        let fc = l.tone(mix(base, hx(0x2e2a24), 0.55), 0.4, None); let fcl = l.tone(mix(base, hx(0x2e2a24), 0.4), 0.8, None);
+        for (fx, (dx, up)) in [(-5.0f32, pz.fl), (2.0, pz.fr)] { for x in 0..3 * k { for y in 0..2 * k + 1 + up as i32 * 0 { sp.p(fx * s + (dx as i32 * k + x) as f32, (-y - up as i32 * k) as f32, if y >= k { fcl } else { fc }); } } }
+    }
+    blob(&mut sp, l, (cx, cy, rx, ry), base, p, &[], base);
+    let top = cy - ry;
+    let head = match kind {
+        Kind::Marigold => { for j in 0..2 * k { sp.p(cx, top - j as f32, g1); } petal(&mut sp, (cx, top - s + 1.0), -60.0, 4.5 * s + 1.0, 3.0 * s + 1.0, g1, g2, false); petal(&mut sp, (cx, top - s + 1.0), -130.0, 3.0 * s + 1.0, 2.4 * s + 1.0, g1, g2, false); top - 5.0 * s }
+        Kind::Flytrap => {
+            let (pk1, pk2) = (l.tone(hx(0xC8505A), 0.6, None), l.tone(hx(0xF08A8A), 1.0, None));
+            let (hcx, hcy) = (cx, top - s); let r = 7.5 * s + 0.5;
+            for side in [-1.0f32, 1.0] {
+                let (uy, ux) = (-90.0 + side * 38.0f32).to_radians().sin_cos();
+                for yy in (hcy - r).floor() as i32 - 1..hcy.ceil() as i32 + 2 { for xx in (hcx - r).floor() as i32 - 1..(hcx + r).ceil() as i32 + 2 {
+                    let (dx, dy) = (xx as f32 + 0.5 - hcx, yy as f32 + 0.5 - hcy); let along = dx * ux + dy * uy; let across = -dx * uy + dy * ux;
+                    if along < 0.0 || along > r || across.abs() > r * 0.5 * (std::f32::consts::PI * (along / r).min(1.0)).sin().powf(0.6) + 0.3 { continue; }
+                    sp.p(xx as f32, yy as f32, if across * side < 0.0 { if along < r * 0.75 { pk2 } else { pk1 } } else if side < 0.0 { g2 } else { g1 }); } }
+                for i in 0..4 { let t = (i as f32 + 0.7) / 4.2; let a = (-90.0 + side * 38.0f32).to_radians(); let off = r * 0.42 * (std::f32::consts::PI * t).sin().powf(0.6) + 1.2 * s;
+                    let (bx, by) = (hcx + a.cos() * r * t + (a + side * 1.57).cos() * off, hcy + a.sin() * r * t + (a + side * 1.57).sin() * off);
+                    for o in 0..k { sp.p(bx + o as f32, by, l.tone(hx(0xE8F4C8), 1.0, None)); } }
+            }
+            hcy - r * 0.85
+        }
+        Kind::Mushroom => {
+            let cap = hx(0x6A62D0); let (cr, ch) = (rx * 1.55, ry); let (ccx, ccy) = (cx, cy - ry * 0.25); let (lx, ly, lz) = LDIR;
+            for yy in (ccy - ch).floor() as i32 - 1..ccy.ceil() as i32 + 1 { for xx in (ccx - cr).floor() as i32 - 1..(ccx + cr).ceil() as i32 + 2 {
+                let (dx, dy) = ((xx as f32 + 0.5 - ccx) / cr, (yy as f32 + 0.5 - ccy) / ch); if dx * dx + dy * dy > 1.0 || dy > 0.0 { continue; }
+                let nz = (1.0 - dx * dx - dy * dy).max(0.0).sqrt(); let d = dx * lx + dy * ly + nz * lz;
+                let mut c = l.tone(cap, if d < 0.18 { 0.28 } else if d < 0.6 { 0.62 } else { 1.0 }, Some(0.6));
+                if yy >= ccy.floor() as i32 - k { c = l.tone(hx(0xC8B49A), 0.45, None); }
+                sp.p(xx as f32, yy as f32, c); } }
+            for (ox, oy) in [(-6.0f32, -5.0f32), (3.0, -7.0), (8.0, -3.0), (-10.0, -2.0)] { let (sx, sy) = (ccx + ox * s, ccy + oy * s); let r = k - 1; for a in -r..=r { for b in -r..=r { if a.abs() + b.abs() <= r { sp.over(sx + a as f32, sy + b as f32, hx(0xF4F0FF)); } } }
+                let q = k as f32; for (dx, dy) in [(q, 0.0), (-q, 0.0), (0.0, q), (0.0, -q)] { sp.over(sx + dx, sy + dy, mix(hx(0xF4F0FF), cap, 0.45)); } }
+            ccy - ch
+        }
+        Kind::Sundew => crown - 1.0,
+    };
+    outline(&mut sp);
+    let mut ey = (cy - 4.0 * s).round(); if kind == Kind::Mushroom { ey += (1.5 * s).round(); }
+    let fxo = (pz.gaze as f32 * s).round();
+    if s < 0.75 { face(&mut sp, cx + fxo, ey, pz.shut, false); } else if s < 1.5 { face(&mut sp, cx + fxo, ey, pz.shut, true); } else { face2(&mut sp, cx + fxo, ey, pz.shut); }
+    for (tx, ty) in dew { let r = if s >= 2.0 { 2 } else { 0 }; for a in -r..=r.max(1) { for b in -r..=r.max(1) { if r > 0 && a * a + b * b > 5 { continue; } sp.over((tx + a as f32).round(), (ty + b as f32).round(), if a + b < -1 { hx(0xFFF4F4) } else if a + b < 1 { hx(0xF0A0A8) } else { hx(0xC85060) }); } } }
+    Act2 { spr: sp, head: head.floor() as i32 - 1, hand, lhand }
+}
+/// the face at four times the band's pixels: eyes, glasses, a smile, a blush
+fn face2(sp: &mut Spr, cx: f32, ey: f32, shut: bool) {
+    let (cy, e) = (ey + 5.0, [cx - 8.5, cx + 7.5]);
+    let mut el = |sp: &mut Spr, x: f32, y: f32, rx: f32, ry: f32, lo: f32, c: Rgb| { for yy in (y - ry) as i32 - 1..=(y + ry) as i32 + 1 { for xx in (x - rx) as i32 - 2..=(x + rx) as i32 + 2 { let d = ((xx as f32 - x) / rx).hypot((yy as f32 - y) / ry); if d <= 1.0 && d >= lo { sp.over(xx as f32, yy as f32, c); } } } };
+    for x in e {
+        if shut { for q in -4..=4i32 { let y = cy + 2.0 - (q * q) as f32 / 9.0; sp.over(x + q as f32, y, EYE); sp.over(x + q as f32, y - 1.0, EYE); } }
+        else { el(sp, x, cy, 3.8, 4.9, 0.0, EYE); el(sp, x - 1.0, cy - 2.0, 1.6, 1.9, 0.0, mix(WHITE, hx(0x6a8ab0), 0.15)); el(sp, x + 1.5, cy + 2.5, 1.1, 1.1, 0.0, hx(0x8a98a8)); }
+        el(sp, x, cy - 0.5, 6.3, 6.6, 0.84, FRAME_DK); el(sp, x, cy - 1.2, 6.3, 5.8, 0.86, FRAME);
+        for q in 0..3 { sp.over(x + 3.0 + q as f32 * 0.7, cy - 5.0 + q as f32, mix(WHITE, FRAME, 0.2)); }
+    }
+    for x in (e[0] + 6.0) as i32..(e[1] - 5.0) as i32 { sp.over(x as f32, cy - 2.0, FRAME); sp.over(x as f32, cy - 1.0, FRAME_DK); }
+    for (x, d) in [(e[0] - 7.0, -1.0f32), (e[1] + 7.0, 1.0)] { for q in 0..3 { sp.over(x + d * q as f32, cy - 2.0, FRAME_DK); } }
+    for q in -3..=3i32 { let y = cy + 9.0 - (q * q) as f32 / 4.0; sp.over(cx - 0.5 + q as f32, y, EYE); if q.abs() < 3 { sp.over(cx - 0.5 + q as f32, y - 1.0, EYE); } }
+    for x in [e[0] - 7.5, e[1] + 7.0] { for yy in 0..3 { for xx in 0..5 { let (px, py) = ((x - 2.0) as i32 + xx, (cy + 6.0) as i32 + yy); if let Some(c) = sp.at(px, py) { sp.over(px as f32, py as f32, mix(c, hx(0xF09AB0), 0.5)); } } } }
+}
+

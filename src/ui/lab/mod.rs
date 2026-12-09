@@ -19,6 +19,8 @@ mod cube;
 mod gauge;
 mod lectern;
 mod room;
+/// the Rootworks scene (view 8)
+pub(crate) use room::full_concepts as rw;
 
 use super::canvas::Canvas;
 use super::hd::px::{Light, Rgb, Spr, WHITE, hx, mix};
@@ -275,32 +277,6 @@ fn body_of(kind: Kind) -> (Rgb, f32, f32, f32) {
         Kind::Mushroom => (hx(0xEFE2C8), 8.0, 7.5, 2.3),
         Kind::Sundew => (hx(0xB0C474), 8.5, 8.0, 2.2),
     }
-}
-
-/// What a scientist is doing in the Rootworks' rooms (`works::rooms`).
-#[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
-pub enum Figure {
-    /// on a stool, a little flask held low
-    Work,
-    /// on a stool, a hand up (the room adds the card)
-    Ask,
-    /// standing with a cube: idle
-    Idle,
-    /// sitting on the floor, asleep
-    Nap,
-}
-
-/// A scientist for the Rootworks: its sprite (feet centred on 0, 0), the top of its head and its
-/// right hand (both relative to the feet). `k` = 1 standard, 2 HD.
-pub fn figure(kind: Kind, f: Figure, k: i32) -> (Spr, i32, (i32, i32)) {
-    let pose = match f {
-        Figure::Work => Pose::WorkHold,
-        Figure::Ask => Pose::HandUp,
-        Figure::Idle => Pose::Cube,
-        Figure::Nap => Pose::Nap,
-    };
-    let d = scientist(&light(), kind, pose, k as f32 / 2.0);
-    (d.spr, d.head, d.hand)
 }
 
 /// Paints a scientist in `pose` with its feet centred on (0, 0); `s` = 1 HD, 0.5 normal.

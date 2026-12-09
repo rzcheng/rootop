@@ -1,0 +1,143 @@
+// ================================================================ ROUND 4: the Rootworks — data, layout, the walking world
+#[derive(Clone, Copy, PartialEq, Debug)]
+enum Wk { Ask, Turn }
+/// one agent session, as the Rootworks shows it
+#[derive(Clone)]
+struct Ag { s: Ses, wk: Wk, age0: f64, /** live: waiting since (frame clock), NaN in the mock */ wt: f64, procs: u8, name: &'static str, ask: &'static str, prob: Prob, cost: f32 }
+/// the quiet problems (round 5): none of them is loud; waiting on you stays the only loud thing
+#[derive(Clone, Copy, PartialEq, Debug)]
+enum Prob { No, Stall(f32), Crash(f32), Limit(&'static str), Compact }
+/// the machine
+#[derive(Clone)]
+struct Mach { cores: Vec<(bool, f32)>, cpu: f32, load: f32, mem: f32, mem_tot: f32, parts: [f32; 4], press: u8, swap: f32, swap_tot: f32, swapping: f32, gpu: f32, net: f32, net_in: f32, heat: f32, procs: u32, tok: String, usd: String, tok_f: f32 }
+fn mach_lerp(a: &Mach, b: &Mach, u: f32) -> Mach {
+    let l = |x: f32, y: f32| x + (y - x) * u; let mut m = a.clone();
+    for (c, d) in m.cores.iter_mut().zip(&b.cores) { c.1 = l(c.1, d.1); }
+    m.cpu = l(a.cpu, b.cpu); m.load = l(a.load, b.load); m.mem = l(a.mem, b.mem); for j in 0..4 { m.parts[j] = l(a.parts[j], b.parts[j]); }
+    m.press = if u > 0.85 { b.press } else if u > 0.5 { a.press.max(1).min(b.press.max(a.press)) } else { a.press }; m.swap = l(a.swap, b.swap); m.swapping = l(a.swapping, b.swapping); m.gpu = l(a.gpu, b.gpu); m.net = l(a.net, b.net); m.net_in = l(a.net_in, b.net_in); m.heat = l(a.heat, b.heat); m.procs = l(a.procs as f32, b.procs as f32) as u32;
+    m
+}
+fn mach_calm() -> Mach {
+    Mach { cores: vec![(true, 0.62), (true, 0.48), (true, 0.71), (true, 0.35), (true, 0.55), (true, 0.22), (true, 0.40), (true, 0.30), (false, 0.18), (false, 0.26), (false, 0.12), (false, 0.20)],
+        cpu: 0.47, load: 5.2, mem: 24.1, mem_tot: 36.0, parts: [13.2, 4.1, 3.4, 3.4], press: 0, swap: 1.2, swap_tot: 4.0, swapping: 0.0, gpu: 0.31, net: 1.4, net_in: 3.8, heat: 1.0, procs: 612, tok: "2.2M".into(), usd: "≈$14.75".into(), tok_f: 0.62 }
+}
+fn mach_hot() -> Mach {
+    Mach { cores: vec![(true, 0.99), (true, 0.97), (true, 1.0), (true, 0.98), (true, 0.96), (true, 0.99), (true, 0.95), (true, 0.98), (false, 0.93), (false, 0.97), (false, 0.91), (false, 0.95)],
+        cpu: 0.97, load: 17.8, mem: 33.9, mem_tot: 36.0, parts: [21.0, 5.2, 6.1, 1.6], press: 2, swap: 3.6, swap_tot: 4.0, swapping: 1.0, gpu: 0.88, net: 6.2, net_in: 11.5, heat: 3.0, procs: 811, tok: "3.9M".into(), usd: "≈$26.10".into(), tok_f: 0.9 }
+}
+fn mach_idle() -> Mach {
+    Mach { cores: vec![(true, 0.06), (true, 0.03), (true, 0.08), (true, 0.02), (true, 0.04), (true, 0.02), (true, 0.05), (true, 0.01), (false, 0.10), (false, 0.07), (false, 0.04), (false, 0.06)],
+        cpu: 0.05, load: 0.9, mem: 14.2, mem_tot: 36.0, parts: [6.0, 3.1, 1.2, 3.9], press: 0, swap: 0.3, swap_tot: 4.0, swapping: 0.0, gpu: 0.02, net: 0.05, net_in: 0.1, heat: 0.0, procs: 488, tok: "0".into(), usd: "$0.00".into(), tok_f: 0.0 }
+}
+
+/// the thirty: (id, agent, project, model, ctx, rate, sub, procs)
+const ROSTER: [(&str, &str, &str, &str, f32, f32, u16, u8); 30] = [
+    ("a3f9c1", "claude", "demo-lab", "opus-5.5", 0.62, 16000.0, 0, 1), ("d06a47", "claude", "demo-lab", "opus-5.5", 0.88, 11000.0, 3, 0),
+    ("9e2b55", "gemini", "demo-lab", "gemini-3-pro", 0.22, 0.0, 0, 0), ("3d90ee", "claude", "demo-lab", "sonnet-5.5", 0.41, 7200.0, 0, 2),
+    ("1c7f02", "codex", "demo-lab", "gpt-6.1-sol", 0.33, 5400.0, 0, 1), ("88ab13", "claude", "demo-lab", "haiku-5.5", 0.18, 2100.0, 0, 0),
+    ("f41e6d", "claude", "demo-lab", "opus-5.5", 0.93, 9800.0, 0, 0), ("27c9b0", "gemini", "demo-lab", "gemini-3-pro", 0.47, 3300.0, 0, 0),
+    ("5aa3e1", "claude", "demo-lab", "sonnet-5.5", 0.29, 4100.0, 0, 1), ("c0d3e8", "codex", "demo-lab", "gpt-6.1-sol", 0.56, 6100.0, 0, 0),
+    ("01a211", "codex", "web-app", "gpt-6.1-sol", 0.35, 6400.0, 0, 1), ("7be204", "claude", "web-app", "sonnet-5.5", 0.50, 0.0, 0, 0),
+    ("e2c063", "claude", "web-app", "sonnet-5.5", 0.55, 4800.0, 0, 0), ("6d19fa", "claude", "web-app", "opus-5.5", 0.77, 8800.0, 2, 0),
+    ("b20c77", "gemini", "web-app", "gemini-3-pro", 0.12, 1800.0, 0, 0), ("4e7a90", "chatgpt", "web-app", "gpt-6.1", 0.24, 2600.0, 0, 0),
+    ("91f3c2", "claude", "web-app", "haiku-5.5", 0.31, 3000.0, 0, 1), ("0b5e44", "codex", "web-app", "gpt-6.1-sol", 0.66, 5200.0, 0, 2),
+    ("4c2e19", "gemini", "api-server", "gemini-3-pro", 0.18, 2100.0, 0, 0), ("5f80aa", "claude", "api-server", "opus-5.5", 0.78, 3300.0, 0, 0),
+    ("6fb218", "codex", "api-server", "gpt-6.1-sol", 0.27, 3800.0, 0, 1), ("ad2271", "claude", "api-server", "sonnet-5.5", 0.44, 6900.0, 1, 0),
+    ("3b8f5d", "claude", "api-server", "sonnet-5.5", 0.52, 0.0, 0, 0), ("e7c4a0", "gemini", "api-server", "gemini-3-pro", 0.09, 900.0, 0, 0),
+    ("72d1e9", "claude", "api-server", "opus-5.5", 0.81, 12500.0, 0, 3), ("c41d07", "claude", "docs-site", "haiku-5.5", 0.30, 0.0, 0, 0),
+    ("b7719e", "chatgpt", "docs-site", "gpt-6.1", 0.12, 1200.0, 0, 0), ("19e6b3", "claude", "docs-site", "sonnet-5.5", 0.38, 2700.0, 0, 0),
+    ("8f2d4a", "codex", "docs-site", "gpt-6.1-sol", 0.20, 0.0, 0, 0), ("60aa7c", "claude", "docs-site", "haiku-5.5", 0.15, 1500.0, 0, 0),
+];
+/// what each session is working on (synthetic task names) and what it would say at the porch
+const NAMES: [(&str, &str, f32); 30] = [
+    ("seed-parser", "Bash: cargo test parser", 1.84), ("fix-flaky-ci", "Edit .ci/test.yml", 2.10), ("docs-tables", "done · 2 files", 0.22), ("cache-layer", "Bash: redis-cli flushdb", 0.95), ("lint-sweep", "done · 41 files", 0.61),
+    ("bump-deps", "done · lockfile", 0.18), ("auth-tokens", "Bash: rm -rf .cache/auth", 1.42), ("plot-export", "done · tests ✓", 0.33), ("retry-queue", "done · tests ✓", 0.52), ("perf-bench", "done · 1 file", 0.70),
+    ("login-page", "done · 4 files", 0.66), ("dark-mode", "done · tests ✗ 2 failing", 0.39), ("form-errors", "done · 3 files", 0.48), ("cart-totals", "Edit src/cart/sum.ts", 1.20), ("a11y-pass", "done", 0.12),
+    ("img-lazy", "done", 0.25), ("nav-refactor", "done · 6 files", 0.29), ("i18n-dates", "done · tests ✓", 0.58), ("rate-limits", "done", 0.16), ("db-migrate", "Bash: psql -f 0042.sql", 0.71),
+    ("webhooks", "done · 2 files", 0.44), ("pagination", "Edit api/routes/list.rs", 0.62), ("auth-scopes", "done · tests ✓ · PR ready", 0.81), ("health-chk", "done", 0.07), ("openapi-gen", "done · spec.yml", 1.36),
+    ("search-index", "done", 0.10), ("changelog", "done · 1 file", 0.09), ("sidebar-fix", "done · 2 files", 0.31), ("code-tabs", "done", 0.11), ("broken-links", "done · 12 links", 0.14),
+];
+fn roster(n: usize) -> Vec<Ag> {
+    ROSTER.iter().zip(NAMES.iter()).take(n).map(|(r, nm)| Ag { s: ses(r.0, r.1, r.2, r.3, Act::Work, Ac::None, r.5, r.4, "0", r.4, 0, "$0", r.6, "now"), wk: Wk::Turn, age0: 0.0, wt: f64::NAN, procs: r.7, name: nm.0, ask: nm.1, prob: Prob::No, cost: nm.2 }).collect()
+}
+fn short(id: &str) -> &str { &id[..4] }
+
+// ---------------------------------------------------------------- the cutaway's layout (std px)
+#[derive(Clone)]
+struct Rm4 { r: R, name: &'static str, x0: i32, x1: i32, ceil: i32, fy: i32, spots: Vec<(i32, i32)> }
+#[derive(Clone)]
+struct Shaft { x: i32, top: i32, bot: i32, k: Ek }
+#[derive(Clone)]
+struct Rw { w: i32, h: i32, crust: i32, gy: i32, tiers: Vec<(i32, i32)>, rooms: Vec<Rm4>, vault: (i32, i32, i32, i32), boil: (i32, i32, i32, i32), shafts: Vec<Shaft>, hatch: i32, trunk: i32, vent: i32, scope: i32, z: Sz4 }
+#[derive(Clone, Copy, PartialEq, Debug)]
+enum Sz4 { Full, Mid }
+fn sp(xs: &[i32], fy: i32) -> Vec<(i32, i32)> { xs.iter().map(|&x| (x, fy)).collect() }
+fn rw_full(gy: i32) -> Rw {
+    let (a, b, c) = ((62, 98), (103, 139), (144, 180));
+    let rm = |r, name, x0, x1, t: (i32, i32), xs: &[i32]| Rm4 { r, name, x0, x1, ceil: t.0, fy: t.1, spots: sp(xs, t.1) };
+    Rw { w: 400, h: 208, crust: 50, gy, tiers: vec![a, b, c],
+        rooms: vec![
+            rm(R::Front, "bell porch", 0, 104, a, &[32, 48, 64, 80, 94]),
+            rm(R::Web, "periscope", 104, 172, a, &[122, 146, 160]),
+            rm(R::Study, "study", 172, 288, a, &[186, 202, 226, 248, 266]),
+            rm(R::Press, "press", 0, 92, b, &[20, 36, 52, 68, 82]),
+            rm(R::Shop, "workshop", 92, 204, b, &[110, 124, 138, 152, 166, 180]),
+            rm(R::Meet, "hive", 204, 288, b, &[218, 232, 246, 262]),
+            rm(R::Engine, "engine", 0, 112, c, &[22, 38, 54, 70, 86]),
+            rm(R::Lounge, "hot spring", 112, 204, c, &[124, 135, 146, 157, 168, 179, 190]),
+            rm(R::Dorm, "dorm", 204, 288, c, &[214, 227, 240, 253, 266, 279]),
+        ],
+        vault: (292, 56, 400, 185), boil: (0, 185, 400, 208),
+        shafts: vec![Shaft { x: 100, top: a.1, bot: b.1, k: Ek::Climb }, Shaft { x: 282, top: a.1, bot: b.1, k: Ek::Pole }, Shaft { x: 198, top: b.1, bot: c.1, k: Ek::Climb }, Shaft { x: 8, top: b.1, bot: c.1, k: Ek::Pole }],
+        hatch: 22, trunk: 364, vent: 246, scope: 120, z: Sz4::Full }
+}
+/// 120x40: two tiers, the rooms merged
+fn rw_mid(gy: i32) -> Rw {
+    let (a, b) = ((54, 86), (91, 123));
+    let rm = |r, name, x0, x1, t: (i32, i32), xs: &[i32]| Rm4 { r, name, x0, x1, ceil: t.0, fy: t.1, spots: sp(xs, t.1) };
+    Rw { w: 240, h: 148, crust: 44, gy, tiers: vec![a, b],
+        rooms: vec![
+            rm(R::Front, "bell porch", 0, 56, a, &[26, 42]),
+            rm(R::Study, "study", 56, 148, a, &[70, 84, 98, 112, 126, 138]),
+            rm(R::Shop, "workshop", 0, 96, b, &[14, 27, 40, 53, 66, 79]),
+            rm(R::Lounge, "hot spring", 96, 148, b, &[106, 117, 128, 139]),
+        ],
+        vault: (152, 46, 240, 128), boil: (0, 128, 240, 148),
+        shafts: vec![Shaft { x: 92, top: a.1, bot: b.1, k: Ek::Climb }, Shaft { x: 144, top: a.1, bot: b.1, k: Ek::Pole }],
+        hatch: 12, trunk: 214, vent: 120, scope: 0, z: Sz4::Mid }
+}
+/// where a room's work goes when the layout has merged it
+fn rmap(z: Sz4, r: R) -> R { match z { Sz4::Full => r, Sz4::Mid => match r { R::Press | R::Engine | R::Meet | R::Shop => R::Shop, R::Web | R::Study => R::Study, R::Dorm | R::Lounge => R::Lounge, x => x } } }
+impl Rw {
+    fn room(&self, r: R) -> Option<&Rm4> { self.rooms.iter().find(|q| q.r == r) }
+    fn world(&self) -> World {
+        let mut w = World::small(10.0, 10.0);
+        let mut lanes: Vec<Vec<(i32, usize)>> = vec![];
+        for &(_, fy) in &self.tiers {
+            let mut xs: Vec<i32> = vec![];
+            for q in self.rooms.iter().filter(|q| q.fy == fy) { xs.extend(q.spots.iter().map(|p| p.0)); xs.push(q.x0 + 4); xs.push(q.x1 - 4); }
+            for s in &self.shafts { if s.top == fy || s.bot == fy { xs.push(s.x); } }
+            if fy == self.tiers[0].1 { xs.push(self.hatch); }
+            xs.sort(); xs.dedup();
+            let ln: Vec<(i32, usize)> = xs.iter().map(|&x| (x, w.node(x, fy))).collect();
+            for p in ln.windows(2) { w.link(p[0].1, p[1].1, Ek::Walk); }
+            lanes.push(ln);
+        }
+        let at = |lanes: &Vec<Vec<(i32, usize)>>, fy: i32, x: i32| { let t = self.tiers.iter().position(|q| q.1 == fy).unwrap(); lanes[t].iter().find(|l| l.0 == x).unwrap().1 };
+        for q in &self.rooms {
+            for (i, p) in q.spots.iter().enumerate() { let n = w.node(p.0, p.1); w.nk[n] = Nk::Spot(q.r, i); let l = at(&lanes, q.fy, p.0); w.link(l, n, Ek::Walk); w.spots.insert((q.r, i), n); }
+            w.cap.insert(q.r, q.spots.len());
+        }
+        for s in &self.shafts { let (a, b) = (at(&lanes, s.top, s.x), at(&lanes, s.bot, s.x)); if s.k == Ek::Pole { w.one(a, b, Ek::Pole); } else { w.link(a, b, Ek::Climb); } }
+        // the hatch: up through the crust to the garden
+        let h = at(&lanes, self.tiers[0].1, self.hatch); let g = w.off(self.hatch, self.crust - 2); w.link(g, h, Ek::Climb); w.gate = g;
+        w
+    }
+}
+
+/// what the porch shows: a question for one that asks, a summary for one that has finished
+const ASKS: [&str; 6] = ["Bash: npm test -- --watch=false", "Edit src/config/env.ts", "Bash: git push --force-with-lease", "WebFetch docs.example.com/api", "Bash: docker compose down", "Write migrations/0043.sql"];
+fn line_of(i: usize, ag: &Ag) -> &'static str {
+    let done = ag.ask.starts_with("done");
+    if ag.wk == Wk::Ask { if done { ASKS[i % ASKS.len()] } else { ag.ask } } else if done { ag.ask } else { "done" }
+}

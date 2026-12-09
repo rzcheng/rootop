@@ -113,6 +113,23 @@ impl<'a> Pen<'a> {
         }
         x + s.chars().count() as u16
     }
+    /// Text over a picture: the cells keep no background of their own (the picture shows).
+    pub fn over(&mut self, x: u16, y: u16, s: &str, fg: Rgb, bold: bool) -> u16 {
+        let fg = self.pal.solid(mix(BG, fg, self.fade));
+        for (cx, ch) in (x..).zip(s.chars()) {
+            if cx >= self.area.width || y >= self.area.height {
+                break;
+            }
+            if let Some(c) = self.buf.cell_mut((self.area.x + cx, self.area.y + y)) {
+                let mut tmp = [0u8; 4];
+                c.set_symbol(ch.encode_utf8(&mut tmp));
+                c.set_fg(fg);
+                c.set_bg(ratatui::style::Color::Reset);
+                c.modifier = if bold { Modifier::BOLD } else { Modifier::empty() };
+            }
+        }
+        x + s.chars().count() as u16
+    }
     pub fn right(&mut self, xr: u16, y: u16, s: &str, fg: Rgb) {
         let n = s.chars().count() as u16;
         self.put(xr.saturating_sub(n), y, s, fg);
@@ -527,8 +544,8 @@ pub(crate) fn garden_strip(buf: &mut Buffer, area: Rect, app: &mut App, rows: u1
             o.fg = mix(WHITE, hex(0xF7C1C1), 0.5 + 0.5 * (app.t * 3.0).sin() as f32);
         }
     }
-    if app.closeup.on() {
-        app.cv.overlays.truncate(ov0); // v2 closeup: no HUD pills over the close-up
+    if app.closeup.on() || app.view == super::WORKS {
+        app.cv.overlays.truncate(ov0); // v2 closeup (and the Rootworks): no HUD pills
     }
     let r = Rect { x: area.x, y: area.y, width: area.width, height: rows };
     #[cfg(test)]

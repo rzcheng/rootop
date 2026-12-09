@@ -1,0 +1,622 @@
+// ================================================================ LIVE: the Rootworks on real sessions (view 8)
+// The round-5 scene (its cutaway, rooms, light, kilns and walking world) fed by the token reader
+// and the collector: each change in what an agent does becomes an event in the walking world,
+// paced as in the mock (a move at once when what it does changes room; while working, a move to
+// the room it used most in the last 30 s, at most every 12 s).
+
+/// An agent, as the live scene needs it.
+#[derive(Clone, Debug, Default)]
+pub(crate) struct LiveAg {
+    pub id: String,
+    pub provider: String,
+    pub project: String,
+    pub model: String,
+    /// working, on what (None: not working)
+    pub work: Option<crate::tokens::state::Activity>,
+    /// waiting on you: (asking, rather than finished; since, frame clock)
+    pub wait: Option<(bool, f64)>,
+    pub nap: bool,
+    /// crashed: off the scene
+    pub gone: bool,
+    pub stall_m: Option<f32>,
+    pub crash_m: Option<f32>,
+    pub limited: bool,
+    pub compacting: bool,
+    pub rate: f32,
+    pub ctx: Option<f32>,
+    pub sub: u16,
+    pub procs: u8,
+    /// spent today ($)
+    pub cost: f32,
+}
+
+/// The machine, as the live scene needs it.
+#[derive(Clone, Debug, Default)]
+pub(crate) struct LiveMach {
+    /// (performance core, load 0..1)
+    pub cores: Vec<(bool, f32)>,
+    pub cpu: f32,
+    pub load: f32,
+    pub mem: f32,
+    pub mem_tot: f32,
+    pub parts: [f32; 4],
+    pub press: u8,
+    pub swap: f32,
+    pub swap_tot: f32,
+    pub swapping: f32,
+    pub gpu: f32,
+    pub net: f32,
+    pub net_in: f32,
+    pub heat: f32,
+    pub procs: u32,
+    pub tok: String,
+    pub usd: String,
+    /// today's tokens against the busiest recent day
+    pub tok_f: f32,
+}
+
+/// A word over the scene (cells, from the scene's top left).
+#[derive(Clone, Debug)]
+pub(crate) struct LiveTx {
+    pub x: i32,
+    pub y: i32,
+    pub s: String,
+    pub c: Rgb,
+    pub pill: f32,
+    pub bold: bool,
+}
+
+#[derive(Clone, Copy, PartialEq, Debug)]
+pub(crate) enum LiveSize {
+    /// 200 × 52 scene rows: three tiers of rooms
+    Full,
+    /// 120 × 37: two tiers, rooms merged
+    Mid,
+}
+
+impl LiveSize {
+    /// The scene's size in cells.
+    pub fn cells(self) -> (i32, i32) {
+        match self {
+            LiveSize::Full => (200, 52),
+            LiveSize::Mid => (120, 37),
+        }
+    }
+    /// The Sky Garden's rows at the top of the scene.
+    pub fn garden_rows(self) -> i32 {
+        match self {
+            LiveSize::Full => 14,
+            LiveSize::Mid => 12,
+        }
+    }
+    /// The board's place (cells: x0, y0, x1, y1) in the scene.
+    pub fn vault(self) -> (i32, i32, i32, i32) {
+        let rw = rw_of(self);
+        let (x0, y0, x1, y1) = rw.vault;
+        (x0 / 2, (y0 + 3) / 4, x1 / 2, y1 / 4)
+    }
+}
+
+fn rw_of(z: LiveSize) -> Rw {
+    match z {
+        LiveSize::Full => rw_full(56),
+        LiveSize::Mid => rw_mid(48),
+    }
+}
+
+#[derive(Clone, Debug)]
+struct Pace {
+    act: Act,
+    ac: Ac,
+    room: R,
+    last_move: f64,
+    work_from: f64,
+    /// what it did lately: (since, act, ac)
+    hist: Vec<(f64, Act, Ac)>,
+}
+
+/// What the live scene keeps between frames.
+pub(crate) struct Live {
+    z: Option<LiveSize>,
+    k: i32,
+    rw: Option<Rw>,
+    sim: Option<Sim>,
+    ids: Vec<String>,
+    ags: Vec<Ag>,
+    pace: Vec<Pace>,
+    tidy_t: f64,
+    /// the soil and the board's root cage, painted once per layout (they never change)
+    soil: Vec<Rgb>,
+    /// calm: what the last frame showed (it is drawn again only when that changes)
+    calm_sig: u64,
+    /// the frame: the picture, and the words over it
+    pub cv: Canvas,
+    pub tx: Vec<LiveTx>,
+    /// someone walks (the view needs frames)
+    pub moving: bool,
+}
+
+impl Default for Live {
+    fn default() -> Live {
+        Live { z: None, k: 0, rw: None, sim: None, ids: vec![], ags: vec![], pace: vec![], tidy_t: 0.0, soil: vec![], calm_sig: 0, cv: Canvas::new(1, 1), tx: vec![], moving: false }
+    }
+}
+
+/// Names that last as long as the program (agent ids, providers, projects, models: a few
+/// hundred a day at most).
+fn intern(s: &str) -> &'static str {
+    use std::sync::{Mutex, OnceLock};
+    static SET: OnceLock<Mutex<std::collections::HashSet<&'static str>>> = OnceLock::new();
+    let mut set = SET.get_or_init(Default::default).lock().unwrap();
+    if let Some(&x) = set.get(s) {
+        return x;
+    }
+    let x: &'static str = Box::leak(s.to_string().into_boxed_str());
+    set.insert(x);
+    x
+}
+
+fn ac_of(a: crate::tokens::state::Activity) -> Ac {
+    use crate::tokens::state::Activity as A;
+    match a {
+        A::Thinking => Ac::Think,
+        A::Reading => Ac::Read,
+        A::Writing => Ac::Write,
+        A::Running => Ac::Run,
+        A::Web => Ac::Web,
+        A::Delegating => Ac::Deleg,
+        _ => Ac::None,
+    }
+}
+
+fn act_of(a: &LiveAg) -> (Act, Ac) {
+    if a.gone {
+        return (Act::Empty, Ac::None);
+    }
+    if a.wait.is_some() {
+        return (Act::Wait, Ac::None);
+    }
+    if let Some(w) = a.work {
+        return (Act::Work, ac_of(w));
+    }
+    if a.nap {
+        return (Act::Nap, Ac::None);
+    }
+    // resting: each agent has its own pastime
+    let h = a.id.bytes().fold(7u32, |h, b| h.wrapping_mul(31).wrapping_add(b as u32));
+    ([Act::Juggle, Act::Plane, Act::Cube][(h % 3) as usize], Ac::None)
+}
+
+fn ag_of(a: &LiveAg) -> Ag {
+    let (act, ac) = act_of(a);
+    let id = intern(&a.id);
+    let ctx = a.ctx.unwrap_or(0.0);
+    let s = ses(id, intern(&a.provider), intern(&a.project), intern(&a.model), act, ac, a.rate, ctx, "0", ctx, 0, "", a.sub, "");
+    let prob = if let Some(m) = a.crash_m {
+        Prob::Crash(m)
+    } else if a.limited {
+        Prob::Limit("")
+    } else if a.compacting {
+        Prob::Compact
+    } else if let Some(m) = a.stall_m {
+        Prob::Stall(m)
+    } else {
+        Prob::No
+    };
+    let (wk, wt) = match a.wait {
+        Some((ask, since)) => (if ask { Wk::Ask } else { Wk::Turn }, since),
+        None => (Wk::Turn, f64::NAN),
+    };
+    Ag { s, wk, age0: 0.0, wt, procs: a.procs, name: "", ask: "", prob, cost: a.cost }
+}
+
+fn mach_of(m: &LiveMach) -> Mach {
+    Mach {
+        cores: m.cores.clone(),
+        cpu: m.cpu,
+        load: m.load,
+        mem: m.mem,
+        mem_tot: m.mem_tot,
+        parts: m.parts,
+        press: m.press,
+        swap: m.swap,
+        swap_tot: m.swap_tot,
+        swapping: m.swapping,
+        gpu: m.gpu,
+        net: m.net,
+        net_in: m.net_in,
+        heat: m.heat,
+        procs: m.procs,
+        tok: m.tok.clone(),
+        usd: m.usd.clone(),
+        tok_f: m.tok_f,
+    }
+}
+
+impl Live {
+    /// Start the walking world over, everyone in their place (where they already are, if they
+    /// were placed before: nobody jumps).
+    fn rebuild(&mut self, t: f64) {
+        let rw = self.rw.as_ref().unwrap();
+        let z = rw.z;
+        let old = self.sim.take();
+        let mut q = vec![];
+        let mut keep: Vec<Option<(R, usize)>> = vec![];
+        for (i, p) in self.pace.iter().enumerate() {
+            let room = rmap(z, p.room);
+            q.push(Who { id: intern(&self.ids[i]), start: Ev { t: t - 1000.0, room: Some(room), pour: false, act: p.act, ac: p.ac }, evs: vec![] });
+            keep.push(old.as_ref().and_then(|s| {
+                let a = s.at(i, t);
+                (a.st == St::Parked).then_some((a.room, a.spot))
+            }));
+        }
+        let mut sim = Sim::new(rw.world(), q);
+        // the places they had (Sim::new seats in order; put them back where they were)
+        for (i, k) in keep.iter().enumerate() {
+            if let Some((r, s)) = *k {
+                if r != R::Out && sim.w.spots.contains_key(&(r, s)) && !(0..i).any(|j| keep[j] == Some((r, s))) {
+                    sim.asg[i] = vec![(f64::MIN, r, s)];
+                }
+            }
+        }
+        // anyone pushed out of a place someone kept: a free one in the same room
+        for i in 0..sim.q.len() {
+            let mine = (sim.asg[i][0].1, sim.asg[i][0].2);
+            if keep[i] == Some(mine) {
+                continue;
+            }
+            let clash = (0..sim.q.len()).any(|j| j != i && (sim.asg[j][0].1, sim.asg[j][0].2) == mine);
+            if clash {
+                let r = mine.0;
+                let cap = *sim.w.cap.get(&r).unwrap_or(&0);
+                let free = (0..cap).find(|&s| (0..sim.q.len()).all(|j| (sim.asg[j][0].1, sim.asg[j][0].2) != (r, s)));
+                sim.asg[i] = vec![(f64::MIN, if free.is_some() { r } else { R::Out }, free.unwrap_or(0))];
+            }
+        }
+        self.sim = Some(sim);
+    }
+
+    /// One change for agent `i` at `t`: it does `act`/`ac` now, and goes to `room` (None: stays).
+    fn event(&mut self, i: usize, t: f64, room: Option<R>, pour: bool, act: Act, ac: Ac) {
+        let z = self.rw.as_ref().unwrap().z;
+        let e = Ev { t, room: room.map(|r| rmap(z, r)), pour, act, ac };
+        let sim = self.sim.as_mut().unwrap();
+        sim.q[i].evs.push(e);
+        sim.apply(i, t, e);
+    }
+
+    /// The pacing rules, live: what each agent does now, from what it did lately.
+    fn pace(&mut self, i: usize, t: f64, act: Act, ac: Ac) {
+        let p = self.pace[i].clone();
+        if p.hist.last().is_none_or(|h| (h.1, h.2) != (act, ac)) {
+            self.pace[i].hist.push((t, act, ac));
+        }
+        self.pace[i].hist.retain(|h| h.0 >= t - 40.0);
+        if act != p.act {
+            let r = room_of(act, ac);
+            let pour = act.idle() && p.act == Act::Work;
+            let moves = r != p.room;
+            self.event(i, t, moves.then_some(r), pour, act, ac);
+            let q = &mut self.pace[i];
+            if act == Act::Work {
+                q.work_from = t;
+            }
+            if moves {
+                q.room = r;
+                q.last_move = t;
+            }
+            (q.act, q.ac) = (act, ac);
+        } else if act == Act::Work {
+            if ac != p.ac {
+                self.event(i, t, None, false, act, ac);
+                self.pace[i].ac = ac;
+            }
+            if t - p.last_move >= 12.0 {
+                // the room it used most in the last 30 s
+                let a = (t - 30.0).max(p.work_from);
+                let mut tot: std::collections::BTreeMap<R, f64> = Default::default();
+                let h = &self.pace[i].hist;
+                for (n, q) in h.iter().enumerate() {
+                    let b = h.get(n + 1).map_or(t, |z| z.0).min(t);
+                    let s = q.0.max(a);
+                    if b > s && q.1 == Act::Work {
+                        *tot.entry(room_of(q.1, q.2)).or_default() += b - s;
+                    }
+                }
+                let room = self.pace[i].room;
+                if let Some((&r, &v)) = tot.iter().max_by(|x, y| x.1.total_cmp(y.1)) {
+                    if r != room && v > tot.get(&room).copied().unwrap_or(0.0) + 2.0 {
+                        self.event(i, t, Some(r), false, act, ac);
+                        self.pace[i].room = r;
+                        self.pace[i].last_move = t;
+                    }
+                }
+            }
+        }
+    }
+}
+
+/// Draws the live scene into `l.cv` (and its words into `l.tx`): the garden canvas `garden` is
+/// pasted at the top (its own pixels: the Sky Garden as drawn for this frame).
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn live_frame(l: &mut Live, z: LiveSize, k: i32, agents: &[LiveAg], m: &LiveMach, garden: &Canvas, t: f64, hour: f64, calm: bool) {
+    // calm: still between changes (the same picture until what it shows changes)
+    if calm {
+        use std::hash::{Hash, Hasher};
+        let mut h = std::collections::hash_map::DefaultHasher::new();
+        (z as u8, k, (hour * 4.0) as i32).hash(&mut h);
+        for a in agents {
+            let (act, ac) = act_of(a);
+            (&a.id, act as u8, ac as u8, a.wait.map(|w| w.0), a.gone, a.limited, a.compacting, a.stall_m.is_some()).hash(&mut h);
+        }
+        for c in &m.cores {
+            ((c.1 * 20.0) as i32).hash(&mut h);
+        }
+        ((m.mem * 10.0) as i32, (m.swap * 10.0) as i32, &m.tok, &m.usd, (m.heat * 4.0) as i32).hash(&mut h);
+        let sig = h.finish() | 1;
+        if sig == l.calm_sig && l.z == Some(z) && l.k == k {
+            return;
+        }
+        l.calm_sig = sig;
+    } else {
+        l.calm_sig = 0;
+    }
+    // the layout (and the walking world) for this size
+    if l.z != Some(z) || l.k != k {
+        l.z = Some(z);
+        l.k = k;
+        l.rw = Some(rw_of(z));
+        l.sim = None;
+        let (cols, rows) = z.cells();
+        let mut s = Sc::new(cols, rows, k, false, 0.0);
+        s.top = 0;
+        s.cv.px.iter_mut().for_each(|p| *p = [-1.0; 3]);
+        s.rw_soil(l.rw.as_ref().unwrap());
+        s.rw_cage(l.rw.as_ref().unwrap());
+        l.soil = std::mem::take(&mut s.cv.px);
+    }
+    // who is here: new agents come in by the hatch, gone ones leave by it
+    let fresh = l.sim.is_none();
+    let mut seen = vec![false; l.ids.len()];
+    for a in agents {
+        let (act, ac) = act_of(a);
+        let i = match l.ids.iter().position(|x| *x == a.id) {
+            Some(i) => i,
+            None => {
+                l.ids.push(a.id.clone());
+                l.ags.push(ag_of(a));
+                seen.push(false);
+                let (act0, room0) = if fresh { (act, room_of(act, ac)) } else { (Act::Empty, R::Out) };
+                l.pace.push(Pace { act: act0, ac: if fresh { ac } else { Ac::None }, room: room0, last_move: f64::MIN, work_from: t, hist: vec![] });
+                if let Some(sim) = l.sim.as_mut() {
+                    let w = Who { id: intern(&a.id), start: Ev { t: t - 1000.0, room: Some(R::Out), pour: false, act: Act::Empty, ac: Ac::None }, evs: vec![] };
+                    sim.q.push(w);
+                    sim.legs.push(vec![]);
+                    sim.asg.push(vec![(f64::MIN, R::Out, 0)]);
+                }
+                l.ids.len() - 1
+            }
+        };
+        seen[i] = true;
+        l.ags[i] = ag_of(a);
+    }
+    if l.sim.is_none() || calm {
+        // calm: everyone where they belong, no walking
+        if calm {
+            for (i, a) in agents.iter().enumerate() {
+                let _ = i;
+                if let Some(j) = l.ids.iter().position(|x| *x == a.id) {
+                    let (act, ac) = act_of(a);
+                    l.pace[j] = Pace { act, ac, room: room_of(act, ac), last_move: f64::MIN, work_from: t, hist: vec![] };
+                }
+            }
+            for (j, s) in seen.iter().enumerate() {
+                if !s {
+                    l.pace[j].act = Act::Empty;
+                    l.pace[j].room = R::Out;
+                }
+            }
+        }
+        l.rebuild(t);
+    } else {
+        for a in agents {
+            let i = l.ids.iter().position(|x| *x == a.id).unwrap();
+            let (act, ac) = act_of(a);
+            l.pace(i, t, act, ac);
+        }
+        for i in 0..l.ids.len() {
+            if !seen[i] && l.pace[i].act != Act::Empty {
+                l.pace(i, t, Act::Empty, Ac::None);
+                l.ags[i].s.act = Act::Empty;
+            }
+        }
+    }
+    // now and then: forget the gone, start the world over from where everyone sits
+    let sim = l.sim.as_ref().unwrap();
+    let still = (0..sim.q.len()).all(|i| sim.legs[i].last().is_none_or(|g| g.t1 < t - 1.0));
+    if still && t - l.tidy_t > 30.0 {
+        l.tidy_t = t;
+        let keep: Vec<bool> = (0..l.ids.len()).map(|i| l.pace[i].act != Act::Empty || l.ags[i].s.act != Act::Empty).collect();
+        if keep.iter().any(|k| !k) {
+            let mut j = 0;
+            l.ids.retain(|_| (keep[j], j += 1).0);
+            j = 0;
+            l.ags.retain(|_| (keep[j], j += 1).0);
+            j = 0;
+            l.pace.retain(|_| (keep[j], j += 1).0);
+        }
+        if l.ids.len() != l.sim.as_ref().unwrap().q.len() || l.sim.as_ref().unwrap().legs.iter().any(|g| !g.is_empty()) {
+            l.rebuild(t);
+        }
+    }
+    // the frame (as the mock's rw_frame, but the garden is the real one and the board is drawn
+    // by the view)
+    let rw = l.rw.as_ref().unwrap();
+    let sim = l.sim.as_ref().unwrap();
+    let ags = &l.ags;
+    let (cols, rows) = z.cells();
+    let mut s = Sc::new(cols, rows, k, !(6.0..=20.0).contains(&hour), t);
+    s.top = 0;
+    s.strip = 0;
+    RWZ.with(|zz| zz.set(rw.z == Sz4::Mid));
+    paste(&mut s, garden, 0);
+    // the soil (whole rows from the crust down) and the cage's roots poking up into the garden
+    let w = s.cv.w as usize;
+    let crust = (rw.crust * k) as usize;
+    for y in (rw.crust - 10).max(0) as usize * k as usize..crust {
+        for x in 0..w {
+            let c = l.soil[y * w + x];
+            if c[0] >= 0.0 {
+                s.cv.px[y * w + x] = c;
+            }
+        }
+    }
+    s.cv.px[crust * w..].copy_from_slice(&l.soil[crust * w..]);
+    s.rw_rootlets(rw);
+    let ats: Vec<At> = (0..ags.len()).map(|i| sim.at(i, t)).collect();
+    let (mut ask, mut turn, mut subs) = (0, 0, 0u16);
+    for (i, a) in ats.iter().enumerate() {
+        if a.act == Act::Wait && a.st != St::Out {
+            if ags[i].wk == Wk::Ask {
+                ask += 1
+            } else {
+                turn += 1
+            }
+        }
+        if a.st == St::Parked && a.room == rmap(rw.z, R::Meet) && a.act == Act::Work {
+            subs += ags[i].s.sub;
+        }
+    }
+    let mach = mach_of(m);
+    let mut cx = Cx { t0: t, rw, sim, ags, ats: &ats, m: &mach, t, ask, turn, oldest: 0.0, subs };
+    cx.oldest = (0..ags.len()).filter(|&i| ats[i].act == Act::Wait && ats[i].st != St::Out).map(|i| cx.wait_age(i)).fold(0.0, f64::max);
+    for q in &rw.rooms {
+        s.rw_room_back(q, &cx);
+        s.rw_room_lamps(q);
+    }
+    s.rw_shafts(rw);
+    for q in &rw.rooms {
+        s.rw_light_room(q, &cx, None);
+    }
+    s.rw_artery(&cx);
+    s.rw_net(&cx);
+    let mut ord: Vec<usize> = (0..ags.len()).collect();
+    ord.sort_by_key(|&i| (ats[i].st != St::Parked, (ats[i].y * 4.0) as i32, (ats[i].x * 4.0) as i32));
+    for &i in &ord {
+        s.rw_agent_toned(&cx, i);
+    }
+    let snap = s.cv.px.clone();
+    for q in &rw.rooms {
+        s.rw_room_front(q, &cx);
+    }
+    for q in &rw.rooms {
+        s.rw_light_room(q, &cx, Some(&snap));
+        s.rw_bulbs(q, &cx);
+    }
+    s.rw_boiler(&cx);
+    s.rw_flask(&cx);
+    s.rw_vein(&cx);
+    s.rw_surface(&cx);
+    let open = ats.iter().any(|a| a.st == St::Walk && (a.x - rw.hatch as f32).abs() < 2.0 && a.y < rw.tiers[0].0 as f32 + 4.0);
+    s.rw_hatch(rw, if open { 1.0 } else { 0.0 }, sim.wait_lit(t));
+    // room names, small, on each room's top beam
+    for q in &rw.rooms {
+        if q.r == R::Front {
+            continue;
+        }
+        let ly = ((q.ceil + 2 + 3) / 4) * 4;
+        let n = ats.iter().filter(|a| a.st == St::Parked && a.room == q.r).count();
+        let mut lx = q.x0 + 6 + (q.x0 + 6) % 2;
+        for sh in &rw.shafts {
+            if sh.bot >= q.fy && sh.top < q.fy && sh.x + 5 >= lx && sh.x - 5 <= lx + 2 * q.name.chars().count() as i32 + 4 {
+                lx = (sh.x + 7 + 1) / 2 * 2;
+            }
+        }
+        if s.clash_n(lx, ly, q.name.chars().count() as i32 + 3) {
+            continue;
+        }
+        s.tp(lx, ly, q.name, mix(DIM_T, wall_rw(q.r)[0], 0.15), 0.5);
+        if n > 0 {
+            s.tp(lx + 2 * q.name.chars().count() as i32 + 2, ly, &n.to_string(), SEC, 0.5);
+        }
+    }
+    // the porch's board
+    if let Some(q) = rw.room(R::Front) {
+        let (bx, by) = (porch_board(q).0 + 2, q.ceil + 4);
+        let n = ask + turn;
+        if n > 0 {
+            s.tb(bx, by - 2, &format!("{n} need you"), AMBER, 0.0);
+            s.tp(bx, by + 2, &format!("oldest {}", age_s(cx.oldest)), age_c(cx.oldest), 0.0);
+        } else {
+            s.tp(bx, by - 2, "all clear", hx(0x8acb6a), 0.0);
+            s.tp(bx, by + 2, "no one waits", DIM_T, 0.0);
+        }
+    }
+    l.moving = ats.iter().any(|a| a.st != St::Parked && a.st != St::Out);
+    l.tx = s.tx.drain(..).map(|x| LiveTx { x: x.x, y: x.y, s: x.s, c: x.c, pill: x.pill, bold: x.bold }).collect();
+    l.cv = s.cv;
+}
+
+#[cfg(test)]
+mod live_tests {
+    use super::*;
+    use crate::tokens::state::Activity as A;
+
+    fn ag(id: &str, work: Option<A>, wait: Option<f64>) -> LiveAg {
+        LiveAg { id: id.into(), provider: "claude".into(), project: "demo-lab".into(), model: "opus-5.5".into(), work, wait: wait.map(|s| (true, s)), ..Default::default() }
+    }
+
+    /// A minute of a made-up afternoon at 8 fps: agents change what they do, one arrives, one
+    /// leaves, one starts waiting. Nobody moves further in a frame than the fastest way of
+    /// getting about allows; the newcomer comes down the hatch; the leaver goes up it.
+    #[test]
+    fn live_agents_walk_without_jumps() {
+        let mut l = Live::default();
+        let garden = Canvas::new(1, 1);
+        let m = LiveMach::default();
+        let ids = ["a1", "b2", "c3", "d4", "e5", "f6"];
+        let mut last: std::collections::HashMap<String, (f32, f32)> = Default::default();
+        let mut arrived = false;
+        let mut left_by_hatch = false;
+        for f in 0..480 {
+            let t = 100.0 + f as f64 / 8.0;
+            let s = f as f64 / 8.0;
+            let mut ags: Vec<LiveAg> = vec![
+                ag(ids[0], Some(if s < 20.0 { A::Writing } else { A::Running }), None),
+                ag(ids[1], Some(A::Reading), if s > 10.0 { Some(100.0 + 10.0) } else { None }),
+                ag(ids[2], if s < 30.0 { Some(A::Web) } else { None }, None),
+                ag(ids[3], Some(if (s as i32 / 5) % 2 == 0 { A::Thinking } else { A::Delegating }), None),
+            ];
+            if s < 25.0 {
+                ags.push(ag(ids[4], Some(A::Writing), None));
+            }
+            if s > 15.0 {
+                ags.push(ag(ids[5], Some(A::Running), None));
+            }
+            live_frame(&mut l, LiveSize::Full, 1, &ags, &m, &garden, t, 13.0, false);
+            let sim = l.sim.as_ref().unwrap();
+            let rw = l.rw.as_ref().unwrap();
+            for (i, id) in l.ids.iter().enumerate() {
+                let a = sim.at(i, t);
+                if a.st == St::Out {
+                    last.remove(id);
+                    continue;
+                }
+                if let Some(&(x, y)) = last.get(id) {
+                    let d = (a.x - x).abs() + (a.y - y).abs();
+                    assert!(d <= 12.0, "{id} jumped {d:.1} px at {s:.2}s: ({x},{y}) → ({},{})", a.x, a.y);
+                } else if s > 1.0 {
+                    // (re)appearing: only at the hatch, up in the crust
+                    assert!((a.x - rw.hatch as f32).abs() < 1.0 && a.y < rw.tiers[0].1 as f32, "{id} appeared at ({},{}) at {s:.2}s", a.x, a.y);
+                    arrived |= *id == ids[5];
+                }
+                if *id == ids[4] && s > 25.0 && a.st == St::Walk && (a.x - rw.hatch as f32).abs() < 1.0 {
+                    left_by_hatch = true;
+                }
+                last.insert(id.clone(), (a.x, a.y));
+            }
+        }
+        assert!(arrived, "the newcomer came in by the hatch");
+        assert!(left_by_hatch, "the one who left went by the hatch");
+    }
+}
