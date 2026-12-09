@@ -67,30 +67,45 @@ pub(crate) struct LiveTx {
 }
 
 /// The scene's size: one of the design's two layouts, stretched to the window. Extra rows go to
-/// the sky (the Sky Garden grows; every room keeps its height) and extra columns to the vault, so
-/// the board gets wider; the rooms keep the design's widths.
+/// the Sky Garden, whose island keeps a quarter of its height for its underside, so the crust
+/// follows the garden's ground (`crust`) and the rest becomes deeper soil over the rooms and a
+/// taller board; every room keeps its height. Extra columns go to the board; the rooms keep the
+/// design's widths.
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
 pub(crate) struct LiveSize {
     /// three tiers of nine rooms (else two tiers, rooms merged)
     pub full: bool,
     pub cols: i32,
     pub rows: i32,
+    /// where the crust starts (standard px), under the ground the Sky Garden drew; None: as far
+    /// down as the extra rows go (no garden: the tests)
+    pub crust: Option<i32>,
 }
 
 impl LiveSize {
     /// the design's sizes: 200 × 52 and 120 × 37
-    pub const FULL: LiveSize = LiveSize { full: true, cols: 200, rows: 52 };
-    pub const MID: LiveSize = LiveSize { full: false, cols: 120, rows: 37 };
+    pub const FULL: LiveSize = LiveSize { full: true, cols: 200, rows: 52, crust: None };
+    pub const MID: LiveSize = LiveSize { full: false, cols: 120, rows: 37, crust: None };
     /// The layout for `cols` × `rows` cells of scene, if one fits: the full one from 200 columns
     /// (its rooms take 146, the board's three columns 54), the smaller one from 120.
     pub fn fit(cols: i32, rows: i32) -> Option<LiveSize> {
         if cols >= Self::FULL.cols && rows >= Self::FULL.rows {
-            Some(LiveSize { full: true, cols, rows })
+            Some(LiveSize { full: true, cols, rows, crust: None })
         } else if cols >= Self::MID.cols && rows >= Self::MID.rows {
-            Some(LiveSize { full: false, cols, rows })
+            Some(LiveSize { full: false, cols, rows, crust: None })
         } else {
             None
         }
+    }
+    /// The crust for a Sky Garden whose ground line is `ground(h)` (standard px) in a strip `h`
+    /// px tall: as far under the garden's ground as in the design's own size.
+    pub fn crust_under(self, ground: impl Fn(i32) -> i32) -> i32 {
+        let b = self.base();
+        let base = rw_of(b);
+        ground(self.garden_rows() * 4) + base.crust - ground(b.garden_rows() * 4)
+    }
+    pub fn with_crust(self, crust: Option<i32>) -> LiveSize {
+        LiveSize { crust, ..self }
     }
     fn base(self) -> LiveSize {
         if self.full { Self::FULL } else { Self::MID }
@@ -137,6 +152,14 @@ fn rw_of(z: LiveSize) -> Rw {
     rw.vault = (rw.vault.0, rw.vault.1 + dy, rw.vault.2 + dx, rw.vault.3 + dy);
     rw.boil = (rw.boil.0, rw.boil.1 + dy, rw.boil.2 + dx, rw.boil.3 + dy);
     rw.trunk += dx;
+    // the crust up under the garden's ground: deeper soil over the rooms, the board taller
+    if let Some(c) = z.crust {
+        let c = c.clamp(rw.crust - dy, rw.crust);
+        let up = rw.crust - c;
+        rw.crust = c;
+        rw.gy -= up;
+        rw.vault.1 -= up;
+    }
     rw
 }
 
@@ -421,6 +444,10 @@ pub(crate) fn live_frame(l: &mut Live, z: LiveSize, k: i32, agents: &[LiveAg], m
         s.cv.px.iter_mut().for_each(|p| *p = [-1.0; 3]);
         s.rw_soil(l.rw.as_ref().unwrap());
         s.rw_cage(l.rw.as_ref().unwrap());
+        if k == 2 {
+            let rw = l.rw.as_ref().unwrap();
+            hd_finish(&mut s.cv, (0, rw.crust, rw.w, rw.h), None);
+        }
         l.soil = std::mem::take(&mut s.cv.px);
     }
     // who is here: new agents come in by the hatch, gone ones leave by it
@@ -543,6 +570,10 @@ pub(crate) fn live_frame(l: &mut Live, z: LiveSize, k: i32, agents: &[LiveAg], m
         s.rw_room_lamps(q);
     }
     s.rw_shafts(rw);
+    if k == 2 {
+        let top = rw.tiers[0].0;
+        hd_finish(&mut s.cv, (0, top, rw.vault.0, rw.boil.1), None);
+    }
     for q in &rw.rooms {
         s.rw_light_room(q, &cx, None);
     }
@@ -557,11 +588,17 @@ pub(crate) fn live_frame(l: &mut Live, z: LiveSize, k: i32, agents: &[LiveAg], m
     for q in &rw.rooms {
         s.rw_room_front(q, &cx);
     }
+    if k == 2 {
+        hd_finish(&mut s.cv, (0, rw.tiers[0].0, rw.vault.0, rw.boil.1), Some(&snap));
+    }
     for q in &rw.rooms {
         s.rw_light_room(q, &cx, Some(&snap));
         s.rw_bulbs(q, &cx);
     }
     s.rw_boiler(&cx);
+    if k == 2 {
+        hd_finish(&mut s.cv, (0, rw.boil.1, rw.vault.0, rw.boil.3), None);
+    }
     s.rw_flask(&cx);
     s.rw_vein(&cx);
     s.rw_surface(&cx);
@@ -603,6 +640,56 @@ pub(crate) fn live_frame(l: &mut Live, z: LiveSize, k: i32, agents: &[LiveAg], m
     l.moving = ats.iter().any(|a| a.st != St::Parked && a.st != St::Out);
     l.tx = s.tx.drain(..).map(|x| LiveTx { x: x.x, y: x.y, s: x.s, c: x.c, pill: x.pill, bold: x.bold }).collect();
     l.cv = s.cv;
+}
+
+/// HD finish for art drawn on the standard grid (each standard px a flat 2×2 block): a rim one
+/// device px wide where a shape meets what is behind it (light on its top and left edges, a
+/// contact shadow on what lies under it) and a fine grain on flat surfaces, so the rooms read at
+/// the garden's resolution. Blocks that are not flat (drawn at device px already: glows, agents,
+/// light pools) are left alone. `x0..x1`, `y0..y1`: standard px; `only`: blocks to touch (those
+/// a layer changed), else all.
+fn hd_finish(cv: &mut Canvas, (x0, y0, x1, y1): (i32, i32, i32, i32), only: Option<&[Rgb]>) {
+    let w = cv.w as usize;
+    let lum = |c: Rgb| c[0] * 0.299 + c[1] * 0.587 + c[2] * 0.114;
+    let (x0, y0) = (x0.max(1), y0.max(1));
+    let (x1, y1) = (x1.min(cv.w / 2 - 1), y1.min(cv.h / 2 - 1));
+    let px = &mut cv.px;
+    const HI: Rgb = [255.0, 244.0, 220.0];
+    const E: f32 = 10.0;
+    // bottom-up, right to left: the block above and the one to the left are still as drawn when
+    // a block looks at them (only a block's own four px change)
+    for by in (y0..y1).rev() {
+        for bx in (x0..x1).rev() {
+            let (i, j) = ((by * 2) as usize * w + (bx * 2) as usize, (by * 2 + 1) as usize * w + (bx * 2) as usize);
+            let c = px[i];
+            if px[i + 1] != c || px[j] != c || px[j + 1] != c || only.is_some_and(|m| m[i] == c) {
+                continue;
+            }
+            let (l, up, left) = (lum(c), lum(px[i - w]), lum(px[i - 1]));
+            // grain: a faint per-device-px texture on flat colour
+            let h = (bx as u32).wrapping_mul(0x9E37_79B1) ^ (by as u32).wrapping_mul(0x85EB_CA77);
+            let h = h ^ (h >> 15);
+            let g = |s: u32| 1.0 + 0.11 * (((h >> s) & 0xff) as f32 / 255.0 - 0.5);
+            let sc = |c: Rgb, v: f32| [c[0] * v, c[1] * v, c[2] * v];
+            let (mut a, mut b, mut cc, d) = (sc(c, g(0)), sc(c, g(8)), sc(c, g(16)), sc(c, g(24)));
+            if l > up + E {
+                // a lit top edge
+                a = mix(c, HI, 0.30);
+                b = a;
+            } else if up > l + E {
+                // in the shadow of what is above
+                a = mix(c, [0.0; 3], 0.35);
+                b = a;
+            }
+            if l > left + E {
+                cc = mix(c, HI, 0.15);
+                if l <= up + E {
+                    a = cc;
+                }
+            }
+            (px[i], px[i + 1], px[j], px[j + 1]) = (a, b, cc, d);
+        }
+    }
 }
 
 #[cfg(test)]
