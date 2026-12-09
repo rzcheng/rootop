@@ -51,4 +51,4 @@
                                                                                                                                                     web-app $32       docs-site $14  │975acac57c359ba5
   │70cf138c33a77105
  swap 1.2/4G           cpu 47% · load 5.2 · 612 procs  8P 4E  │c1b86efd9e7290ad
-art 800x416 at 0,1 200x52 cells: 9cdf972cb978cc65
+art 800x416 at 0,1 200x52 cells: 025458b7410bb6fa
