@@ -44,6 +44,18 @@ pub const CRASH_T: Rgb = hex(0xb08a88);
 pub const LIMIT_T: Rgb = hex(0x8aa0c0);
 pub const COMP_T: Rgb = hex(0xb0a0d8);
 pub const TXT: Rgb = hex(0xefede2);
+/// the page behind the scene where it is narrower than the window
+pub const PAGE_BG: Rgb = hex(0x151a12);
+
+/// "2.2M", "519k"
+pub fn short_tokens(n: u64) -> String {
+    match n {
+        n if n >= 1_000_000_000 => format!("{:.1}B", n as f64 / 1e9),
+        n if n >= 1_000_000 => format!("{:.1}M", n as f64 / 1e6),
+        n if n >= 1_000 => format!("{:.0}k", n as f64 / 1e3),
+        n => n.to_string(),
+    }
+}
 pub const CHALK: Rgb = hex(0xe4e8dc);
 pub const SEC: Rgb = hex(0xB4B2A9);
 pub const DIM: Rgb = hex(0x888780);

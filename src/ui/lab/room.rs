@@ -946,3 +946,7 @@ pub(super) fn drops(cv: &mut Canvas, k: i32, (fcx, ftop, level, hw): (i32, i32, 
         }
     }
 }
+
+#[path = "full_concepts.rs"]
+#[allow(dead_code, unused, clippy::all)]
+pub(crate) mod full_concepts;

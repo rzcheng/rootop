@@ -28,9 +28,10 @@ fn inputs<'a>(c: &'a Crowd, now: f64, (graphics, hd): (bool, bool), t: f64) -> I
         hd,
         show_cost: true,
         machine: "cpu 47% · mem 24.1/36G · swap 1.2G · load 5.2".into(),
-        mach: super::machine::Mach::demo(t),
-        // with the rooms, the garden's rows stay blank here (its picture is the garden's own)
-        garden: graphics,
+        mach: super::demo_mach(t),
+        // (no Sky Garden in the tests: the soil starts under an empty sky)
+        garden: None,
+        hour: 13.6,
     }
 }
 
@@ -161,65 +162,6 @@ fn works_motion() {
     }
 }
 
-/// Motion: someone who changes room walks there (and up or down a ladder), with no jump from
-/// one frame to the next, even when sent somewhere else on the way; someone new comes down
-/// through the hatch.
-#[test]
-fn walkers_move_without_jumps() {
-    use super::rooms::{Walk, lay, route_for_tests as route, shafts};
-    let ly = lay(280, 160);
-    let (a, b) = (&ly.rooms[1], &ly.rooms[8]); // the periscope, top; the dorm, bottom
-    let from = ((a.seats[0] as f32, (a.fy - 5) as f32), Some(a.fy as f32));
-    let to = ((b.seats[1] as f32, b.fy as f32), Some(b.fy as f32));
-    let wk = Walk::for_tests(route(280, from, to), 10.0);
-    // a long way is walked faster (it never takes over 5 s), but never more than 12 px a frame
-    let step_max = 12.0;
-    let mut last = wk.at(10.0).0;
-    assert_eq!(last, from.0);
-    let mut t = 10.0;
-    let mut climbed = false;
-    while t < wk.end() + 0.5 {
-        let (p, climbing, _) = wk.at(t);
-        climbed |= climbing;
-        assert!((p.0 - last.0).abs() + (p.1 - last.1).abs() <= step_max, "jump {last:?} → {p:?} at {t}");
-        last = p;
-        t += 0.125;
-    }
-    assert_eq!(last, to.0, "it sits down where it was going");
-    assert!(climbed, "two floors down: by a ladder");
-    assert!(wk.end() - 10.0 <= super::rooms::MOVE_MAX as f64 + 1e-6, "a move takes at most 5 s");
-    // sent elsewhere halfway (on the ladder): it carries on from where it is, up that shaft
-    let (here, _, _) = wk.at(10.0 + (wk.end() - 10.0) * 0.5);
-    let c = &ly.rooms[3];
-    let r2 = route(280, (here, None), ((c.seats[0] as f32, c.fy as f32), Some(c.fy as f32)));
-    assert_eq!(r2[0], here);
-    assert_eq!(r2[1].0, here.0, "up the shaft it is on");
-    assert!(r2.windows(2).all(|w| w[0].0 == w[1].0 || w[0].1 == w[1].1), "along floors and up ladders only: {r2:?}");
-    // from the hatch: from above the picture, straight down the left shaft
-    let h = route(280, ((shafts(280)[0] as f32, -16.0), None), to);
-    assert!(h[0].1 < 0.0 && h[1].0 == h[0].0, "{h:?}");
-}
-
-/// The bead vein: the beads keep their spacing and speed, and each keeps its size all the way
-/// down (a new rate comes down the vein from the start).
-#[test]
-fn beads_keep_their_size_on_the_way() {
-    use super::machine::{Band, bead_list};
-    let rates = [(0.0, 2_000.0), (20.0, 30_000.0)];
-    let band = |t: f64| Band { rates: &rates, k: 1, t, calm: false, cols: 140, row0: 13, rows: 39, board_x: 140, board_w: 60 };
-    let len = 300.0;
-    let (a, b) = (bead_list(&band(25.0), len), bead_list(&band(25.125), len));
-    for (d, r) in &a {
-        // the same bead an eighth of a second later
-        if let Some((_, r2)) = b.iter().find(|(d2, _)| (d2 - d - 12.0 * 0.125).abs() < 1e-3) {
-            assert_eq!(r, r2, "bead at {d} changed size");
-        }
-    }
-    assert!(a.windows(2).all(|w| (w[1].0 - w[0].0 - 8.0).abs() < 1e-3), "one spacing");
-    // near the start the new (higher) rate; further down the old one
-    assert!(a[0].1 > a[a.len() - 1].1);
-}
-
 fn ticket_ids(v: &View) -> Vec<String> {
     v.tickets.clone()
 }
@@ -294,7 +236,7 @@ fn calm_mode_is_still_and_waiting_alone_moves_fast() {
 }
 
 /// Saturated warm colour (amber, orange, red) belongs to waiting: with no one waiting, neither
-/// the picture nor the words use it.
+/// the board's picture nor the words use it.
 #[test]
 fn warm_colour_is_reserved_for_waiting() {
     let warm = |c: Rgb| {
@@ -314,12 +256,24 @@ fn warm_colour_is_reserved_for_waiting() {
     for (size, hd) in [((200u16, 53u16), false), ((200, 53), true), ((120, 38), false)] {
         let mut v = View::default();
         let buf = frame(&c, &mut v, size, (true, hd), 30.0);
-        let hot = v.art.px.iter().filter(|p| warm(**p)).count();
+        // with the scene, the board (in the vault); the scene's props, kilns and petals follow
+        // the design's light pass (its porch glows only while someone waits)
+        let (bx0, by0, by1) = match super::scene_size(size.0, size.1) {
+            Some(z) => {
+                let (x0, y0, _, y1) = z.vault();
+                (x0 * v.art.pxc, y0 * v.art.pyr, y1 * v.art.pyr)
+            }
+            None => (0, 0, v.art.h),
+        };
+        let hot = v.art.px.iter().enumerate().filter(|(i, p)| (*i as i32 % v.art.w) >= bx0 && (by0..by1).contains(&(*i as i32 / v.art.w)) && warm(**p)).count();
         assert_eq!(hot, 0, "{size:?} hd={hd}: {hot} warm px with no one waiting");
         for y in 0..buf.area.height {
             for x in 0..buf.area.width {
+                // (the top line, and the board in the vault: the scene's own words follow the design)
+                let on_board = y == 0 || (x as i32 * v.art.pxc >= bx0 && ((y as i32 - 1) * v.art.pyr) >= by0 && ((y as i32 - 1) * v.art.pyr) < by1);
                 if let ratatui::style::Color::Rgb(r, g, b) = buf[(x, y)].fg
                     && buf[(x, y)].symbol() != " "
+                    && on_board
                 {
                     assert!(!warm([r as f32, g as f32, b as f32]), "warm text at {x},{y}: {:?}", buf[(x, y)].symbol());
                 }

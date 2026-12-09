@@ -23,8 +23,6 @@ pub mod board;
 pub mod demo;
 mod draw;
 pub mod layout;
-pub mod machine;
-pub mod rooms;
 mod text;
 
 use crate::ui::App;
@@ -57,14 +55,12 @@ pub struct View {
     pub art_at: Option<Rect>,
     /// something on the board moves (frames needed)
     pub moves: bool,
-    /// the rooms beside the board (180x50 and up, graphics)
-    pub rooms: rooms::Rooms,
     /// the board's own picture when it shares the window with the rooms
     board_art: Canvas,
     /// the Sky Garden shows over the rooms (last frame)
     pub garden_on: bool,
-    /// the token rate's recent history (frame clock, tokens a minute), for the bead vein
-    rates: Vec<(f64, f32)>,
+    /// the Rootworks scene, between frames
+    live: rw::Live,
 }
 
 impl Default for View {
@@ -82,10 +78,9 @@ impl Default for View {
             art,
             art_at: None,
             moves: false,
-            rooms: rooms::Rooms::default(),
             board_art: Canvas::new(1, 1),
             garden_on: false,
-            rates: vec![],
+            live: rw::Live::default(),
         }
     }
 }
@@ -108,9 +103,99 @@ pub struct Inputs<'a> {
     /// one line about the machine, for the text board
     pub machine: String,
     /// the machine, for the kilns under the rooms
-    pub mach: machine::Mach,
-    /// the Sky Garden shows under the top line when the rooms do (`rooms::garden_rows`)
-    pub garden: bool,
+    pub mach: rw::LiveMach,
+    /// the Sky Garden as drawn this frame (with the rooms): pasted at the top of the scene
+    pub garden: Option<&'a crate::ui::canvas::Canvas>,
+    /// the local hour (the scene's night)
+    pub hour: f64,
+}
+
+use crate::ui::lab::rw;
+
+/// The Rootworks scene's size for a body of `w` × `h` cells (with graphics): None, the board alone.
+pub fn scene_size(w: u16, h: u16) -> Option<rw::LiveSize> {
+    let fits = |z: rw::LiveSize| {
+        let (c, r) = z.cells();
+        w as i32 >= c && h as i32 > r
+    };
+    [rw::LiveSize::Full, rw::LiveSize::Mid].into_iter().find(|z| fits(*z))
+}
+
+/// The agents as the scene needs them.
+fn live_agents(b: &Board, f: &Feed, now: f64, t: f64) -> Vec<rw::LiveAg> {
+    b.agents
+        .iter()
+        .map(|a| {
+            let rate = f.sessions.iter().find(|s| s.id == a.id).map_or(0.0, |s| s.rate);
+            rw::LiveAg {
+                id: a.id.clone(),
+                provider: a.provider.clone(),
+                project: a.project.clone(),
+                model: a.model.clone(),
+                work: match a.doing {
+                    Doing::Work(x) => Some(x),
+                    _ => None,
+                },
+                wait: match a.doing {
+                    Doing::Wait(w) => Some((w == board::Wait::Ask, t - a.wait_age(now))),
+                    _ => None,
+                },
+                nap: matches!(a.doing, Doing::Nap),
+                gone: matches!(a.prob, board::Prob::Crashed(_)),
+                stall_m: match a.prob {
+                    board::Prob::Stalled(q) => Some((q / 60.0) as f32),
+                    _ => None,
+                },
+                crash_m: match a.prob {
+                    board::Prob::Crashed(q) => Some((q / 60.0) as f32),
+                    _ => None,
+                },
+                limited: matches!(a.prob, board::Prob::Limited(_)),
+                compacting: matches!(a.prob, board::Prob::Compacting),
+                rate,
+                ctx: a.ctx,
+                sub: 0,
+                procs: 0,
+                cost: a.cost.unwrap_or(0.0) as f32,
+            }
+        })
+        .collect()
+}
+
+/// The machine as the scene needs it (today's tokens and spend come from the board).
+pub fn live_mach(s: &crate::collect::Snapshot, heat: f32) -> rw::LiveMach {
+    let g = |b: u64| b as f32 / (1u64 << 30) as f32;
+    let m = &s.mem;
+    let ne = s.n_e.min(s.cores.len());
+    let cores = s.cores[ne..].iter().map(|&c| (true, c)).chain(s.cores[..ne].iter().map(|&c| (false, c))).collect();
+    let parts = [g(m.app), g(m.wired), g(m.compressed), g(m.cached)];
+    let swap = g(m.swap_used);
+    rw::LiveMach {
+        cores,
+        cpu: s.machine,
+        load: s.load as f32,
+        mem: parts.iter().sum(),
+        mem_tot: g(m.total),
+        parts,
+        press: m.pressure,
+        swap,
+        swap_tot: ((swap / 2.0).ceil() * 2.0).max(2.0),
+        swapping: 0.0,
+        gpu: s.gpu.unwrap_or(0.0) / 100.0,
+        net: 0.0,
+        net_in: 0.0,
+        heat,
+        procs: s.nprocs as u32,
+        ..Default::default()
+    }
+}
+
+/// A made-up machine (tests, sheets and the demo).
+pub fn demo_mach(t: f64) -> rw::LiveMach {
+    let cores = (0..12)
+        .map(|i| (i < 8, (0.35 + 0.3 * (t * 0.13 + i as f64 * 1.7).sin() as f32).clamp(0.02, 1.0)))
+        .collect();
+    rw::LiveMach { cores, cpu: 0.47, load: 5.2, mem: 24.1, mem_tot: 36.0, parts: [13.2, 4.1, 3.4, 3.4], swap: 1.2, swap_tot: 4.0, gpu: 0.31, heat: 1.0, procs: 612, ..Default::default() }
 }
 
 /// A drawer's lamp: the state it shows, since when (frame clock), the colour it fades from, and
@@ -168,47 +253,72 @@ pub fn draw(p: &mut Pen, inp: &Inputs, v: &mut View) {
     let fading = !inp.calm && v.lamps.values().any(|l| inp.t - l.t0 < LAMP_FADE);
     let (w, h) = (p.area.width, p.area.height);
     let mode = layout::mode(w, h);
-    let scene = inp.graphics && rooms::fits(w, h);
-    let hits = if scene {
-        // one top line across; the Sky Garden under it (drawn by `draw_view` into its own
-        // picture); then the rooms over the kilns on the left, the board over the flask on the
-        // right, in this view's picture
+    let scene = if inp.graphics { scene_size(w, h) } else { None };
+    let hits = if let Some(z) = scene {
+        // one top line across; under it the Rootworks: the Sky Garden, the rooms over the kilns,
+        // and the board in the scene's vault on the right
         let k = if inp.hd { 2 } else { 1 };
-        let top = 1 + if inp.garden { rooms::garden_rows(h) } else { 0 };
-        let ih = h - top;
-        let pic = Rect { y: p.area.y + top, height: ih, ..p.area };
+        let ih = h - 1;
+        let pic = Rect { y: p.area.y + 1, height: ih, ..p.area };
         v.art.pxc = 2 * k;
         v.art.pyr = 4 * k;
         v.art.resize(w as i32 * 2 * k, ih as i32 * 4 * k);
         v.art_at = Some(pic);
-        let sw = w - rooms::BOARD_W;
-        let bh = ih - machine::FLASK_ROWS;
-        let g = layout::geo(rooms::BOARD_W, bh, Mode::Full);
+        // the scene
+        let mut m = inp.mach.clone();
+        m.tok = draw::short_tokens(b.top.tokens);
+        m.usd = b.top.cost_today.map_or(String::new(), board::money);
+        let most = inp.feed.page.daily.iter().copied().max().unwrap_or(0).max(b.top.tokens).max(1);
+        m.tok_f = (b.top.tokens as f32 / most as f32).clamp(0.0, 1.0);
+        let ags = live_agents(&b, &inp.feed, now, inp.t);
+        let blank;
+        let garden = match inp.garden {
+            Some(g) => g,
+            None => {
+                blank = crate::ui::canvas::Canvas::new(1, 1);
+                &blank
+            }
+        };
+        rw::live_frame(&mut v.live, z, k, &ags, &m, garden, inp.t, inp.hour, inp.calm);
+        v.art.px.iter_mut().for_each(|c| *c = draw::PAGE_BG);
+        let sc = &v.live.cv;
+        for y in 0..sc.h.min(v.art.h) {
+            let (d, s0) = ((y * v.art.w) as usize, (y * sc.w) as usize);
+            let n = sc.w.min(v.art.w) as usize;
+            v.art.px[d..d + n].copy_from_slice(&sc.px[s0..s0 + n]);
+        }
+        // the board, in the vault (and on to the right edge)
+        let (vx0, vy0, _, vy1) = z.vault();
+        let (bx, by, bw, bh) = (vx0 as u16, vy0 as u16, w - vx0 as u16, (vy1 - vy0) as u16);
+        let g = layout::geo(bw, bh, Mode::Full);
         let pl = layout::place(&g, &b);
         let fr = draw::Frame { b: &b, g: &g, pl: &pl, now, t: inp.t, calm: inp.calm, sel, lamps: &lamp_cols, show_cost: inp.show_cost, top: false };
-        v.board_art.resize(rooms::BOARD_W as i32 * 2 * k, bh as i32 * 4 * k);
-        let mut sub = Pen { buf: &mut *p.buf, area: Rect { x: p.area.x + sw, y: pic.y, width: rooms::BOARD_W, height: bh }, pal: p.pal, fade: p.fade };
+        v.board_art.resize(bw as i32 * 2 * k, bh as i32 * 4 * k);
+        let mut sub = Pen { buf: &mut *p.buf, area: Rect { x: p.area.x + bx, y: pic.y + by, width: bw, height: bh }, pal: p.pal, fade: p.fade };
         let hits = draw::board(&mut sub, Some(&mut draw::Px { cv: &mut v.board_art, k }), &fr);
-        // the board's picture into the right column
-        let (bw, ox) = (v.board_art.w as usize, (sw as i32 * 2 * k) as usize);
-        for y in 0..v.art.h.min(v.board_art.h) {
-            let (d, s) = (y as usize * v.art.w as usize + ox, y as usize * bw);
-            v.art.px[d..d + bw].copy_from_slice(&v.board_art.px[s..s + bw]);
+        let (ox, oy, bpw) = ((bx as i32 * 2 * k) as usize, by as i32 * 4 * k, v.board_art.w as usize);
+        for y in 0..v.board_art.h.min(v.art.h - oy) {
+            let (d, s0) = ((y + oy) as usize * v.art.w as usize + ox, y as usize * bpw);
+            v.art.px[d..d + bpw].copy_from_slice(&v.board_art.px[s0..s0 + bpw]);
         }
-        let sc = rooms::Scene { b: &b, cols: sw, rows: ih - machine::KILN_ROWS, row0: top, k, t: inp.t, now, calm: inp.calm };
-        rooms::draw(p, &mut v.art, &sc, &mut v.rooms);
-        // the rate's history, as long as a bead takes down the vein (and the value before)
-        if v.rates.last().is_none_or(|r| r.1 != b.top.rate) || v.rates.last().is_some_and(|r| inp.t < r.0) {
-            if v.rates.last().is_some_and(|r| inp.t < r.0) {
-                v.rates.clear(); // the clock went back (tests)
+        // the scene's words: a dark pill under those that ask for one, the picture showing round
+        // the letters
+        for tx in &v.live.tx {
+            let n = tx.s.chars().count() as i32;
+            if tx.pill > 0.0 {
+                for py in tx.y * 4 * k..(tx.y + 1) * 4 * k {
+                    for px in tx.x * 2 * k - k..(tx.x + n) * 2 * k + k {
+                        if px >= 0 && py >= 0 && px < v.art.w && py < v.art.h {
+                            let i = (py * v.art.w + px) as usize;
+                            v.art.px[i] = mix(v.art.px[i], [10.0, 14.0, 8.0], tx.pill);
+                        }
+                    }
+                }
             }
-            v.rates.push((inp.t, b.top.rate));
+            if tx.y >= 0 && tx.x >= 0 && tx.y < ih as i32 {
+                p.over(tx.x as u16, 1 + tx.y as u16, &tx.s, tx.c, tx.bold);
+            }
         }
-        while v.rates.len() > 1 && v.rates[1].0 < inp.t - 90.0 {
-            v.rates.remove(0);
-        }
-        let band = machine::Band { rates: &v.rates, k, t: inp.t, calm: inp.calm, cols: sw, row0: top, rows: ih, board_x: sw, board_w: rooms::BOARD_W };
-        machine::draw(p, &mut v.art, &band, &inp.mach, &b, &inp.feed);
         p.put_bg(0, 0, &" ".repeat(w as usize), draw::TXT, draw::TOPBAND, false);
         draw::top_line(p, &b.top, inp.show_cost, 0, w);
         hits
@@ -236,7 +346,7 @@ pub fn draw(p: &mut Pen, inp: &Inputs, v: &mut View) {
     let asking = b.agents.iter().any(|a| matches!(a.doing, Doing::Wait(_)));
     let bubbles = inp.graphics && mode != Mode::Text && b.agents.iter().any(|a| matches!(a.doing, Doing::Work(_)) && a.ctx.is_some());
     // (with the rooms, the beads and the kilns' flames always move)
-    v.moves = !inp.calm && (asking || bubbles || fading || scene);
+    v.moves = !inp.calm && (asking || bubbles || fading || scene.is_some());
     v.hits = hits.into_iter().map(|(r, i)| (r, b.agents[i].id.clone())).collect();
     v.tickets = b.tickets.iter().map(|&i| b.agents[i].id.clone()).collect();
     v.cabinet = b.agents.iter().map(|a| a.id.clone()).collect();
@@ -263,11 +373,14 @@ fn machine_line(app: &App) -> String {
 
 /// The page, in the body area of view 8.
 pub fn draw_view(buf: &mut Buffer, area: Rect, app: &mut App, fade: f32) {
-    // with the rooms, the Sky Garden sits under the top line, in its own picture
-    let garden = if app.graphics() && rooms::fits(area.width, area.height) { rooms::garden_rows(area.height) } else { 0 };
-    app.works.garden_on = garden > 0;
-    if garden > 0 {
-        crate::ui::views::garden_strip(buf, Rect { y: area.y + 1, height: garden, ..area }, app, garden);
+    // with the rooms, the Sky Garden is drawn first, as wide as the scene, and pasted into it
+    let z = if app.graphics() { scene_size(area.width, area.height) } else { None };
+    app.works.garden_on = z.is_some();
+    if let Some(z) = z {
+        let (cols, _) = z.cells();
+        let rows = z.garden_rows() as u16;
+        crate::ui::views::garden_strip(buf, Rect { y: area.y + 1, height: rows, width: cols as u16, ..area }, app, rows);
+        app.garden_rect = None;
     }
     let now = app.m.snap.when;
     // --demo: a made-up crowd of 30 (the summary's own two sessions are too few to show the board)
@@ -285,8 +398,9 @@ pub fn draw_view(buf: &mut Buffer, area: Rect, app: &mut App, fade: f32) {
         hd: app.hd(),
         show_cost: app.tok_value,
         machine: machine_line(app),
-        mach: if crowd.is_some() && app.m.snap.cores.is_empty() { machine::Mach::demo(app.t) } else { machine::Mach::of(&app.m.snap) },
-        garden: garden > 0,
+        mach: if crowd.is_some() && app.m.snap.cores.is_empty() { demo_mach(app.t) } else { live_mach(&app.m.snap, app.heat) },
+        garden: z.map(|_| &app.cv),
+        hour: crate::ui::skyclock::hour_at(app.m.snap.when.max(1.0)),
     };
     let pal: &Palette = &app.pal;
     let mut p = Pen { buf, area, pal, fade };
