@@ -36,4 +36,4 @@
   │30df71d32d437145
   │30df71d32d437145
  swap 1.2/4G     cpu 47% · load 5.2 · 612 procs  8P 4E  │cfd06979fd62d2f5
-art 480x296 at 0,1 120x37 cells: f351b36a5049eae8
+art 480x296 at 0,1 120x37 cells: eb39b0d4d2f8b644
