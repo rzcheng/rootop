@@ -37,22 +37,26 @@ impl Sc {
         if hang == 0.0 || q.r == R::Front { return; }
         for &(sx, fy) in &q.spots { self.pendant(sx, q.ceil + 2, fy - 24, shade); }
     }
-    /// light one room: multiply what is drawn by ambient + the lamps' pools
-    fn rw_light_room(&mut self, q: &Rm4, cx: &Cx, mask: Option<&[Rgb]>) {
-        let on = cx.lit(q.r);
+    /// A room's light: its rect (std px), the ambient and the lamps' pools, every strength
+    /// quantised (so a cache can tell when it changed: nothing pops, a step is 1/12 of a lamp).
+    fn room_light(&self, q: &Rm4, cx: &Cx) -> ((i32, i32, i32, i32), Rgb, Vec<Lt>) {
+        let qz = |v: f32| (v * 12.0).round() / 12.0;
+        let on = qz(cx.lit(q.r));
         let (col, _, hang) = Sc::seat_light(q.r);
         let mut ls: Vec<Lt> = vec![];
         for &(sx, fy) in &q.spots {
-            let n = cx.near(sx, fy);
+            let n = qz(cx.near(sx, fy));
             if hang > 0.0 && q.r != R::Front { ls.push(Lt { x: sx as f32 + 0.5, y: (fy - 21) as f32, r: 26.0, c: col, s: 0.2 + 0.85 * n }); ls.push(Lt { x: sx as f32 + 0.5, y: (fy - 1) as f32, r: 9.0, c: col, s: 0.45 * n }); }
             else if q.r == R::Lounge { ls.push(Lt { x: sx as f32 + 0.5, y: (fy - 1) as f32, r: 16.0, c: col, s: 0.35 + 0.5 * n }); }
             else if q.r == R::Dorm { ls.push(Lt { x: sx as f32 + 0.5, y: (fy - 14) as f32, r: 12.0, c: col, s: 0.6 * n }); }
         }
         let (x0, x1, c, f) = (q.x0, q.x1, q.ceil, q.fy);
         match q.r {
-            R::Front => { let w = cx.sim.wait_lit(self.t); ls.push(Lt { x: x0 as f32 + 12.5, y: c as f32 + 11.0, r: 44.0, c: col, s: 0.35 + 0.65 * w });
-                for &(sx, fy) in &q.spots { let n = cx.near(sx, fy); ls.push(Lt { x: sx as f32 + 0.5, y: (fy - 12) as f32, r: 14.0, c: col, s: 0.5 * n * w }); } }
-            R::Engine => { let h = cx.m.cpu.clamp(0.0, 1.0); ls.push(Lt { x: x0 as f32 + 18.0, y: (f - 10) as f32, r: 34.0 + 10.0 * h, c: lc(0xff8040, 1.0), s: 0.45 + 0.55 * h }); }
+            R::Front => { let w = qz(cx.sim.wait_lit(self.t)); ls.push(Lt { x: x0 as f32 + 12.5, y: c as f32 + 11.0, r: 44.0, c: col, s: 0.35 + 0.65 * w });
+                for &(sx, fy) in &q.spots { let n = qz(cx.near(sx, fy)); ls.push(Lt { x: sx as f32 + 0.5, y: (fy - 12) as f32, r: 14.0, c: col, s: 0.5 * n * w }); }
+                // daylight (moonlight) down the hatch
+                let hx0 = cx.rw.hatch as f32 + 2.0; let day = !self.night; ls.push(Lt { x: hx0, y: c as f32, r: (f - c) as f32 * 1.1, c: if day { lc(0xfff2c8, 1.0) } else { lc(0xb8c8ff, 1.0) }, s: if day { 0.16 } else { 0.10 } }); }
+            R::Engine => { let h = qz(cx.m.cpu.clamp(0.0, 1.0)); ls.push(Lt { x: x0 as f32 + 18.0, y: (f - 10) as f32, r: 34.0 + 10.0 * h, c: lc(0xff8040, 1.0), s: 0.45 + 0.55 * h }); }
             R::Lounge => { ls.push(Lt { x: (x0 + x1) as f32 / 2.0, y: (f - 3) as f32, r: (x1 - x0) as f32 * 0.55, c: col, s: 0.35 }); }
             R::Dorm => { ls.push(Lt { x: (x0 + x1) as f32 / 2.0 + 20.0, y: c as f32 + 6.0, r: 40.0, c: lc(0x9ab0ff, 0.6), s: 0.6 }); }
             R::Web => { let sx = cx.rw.scope as f32; ls.push(Lt { x: sx + 6.0, y: (f - 16) as f32, r: 18.0, c: lc(0xa0e0ff, 1.0), s: 0.7 * on }); }
@@ -62,7 +66,13 @@ impl Sc {
         // at night the soil is darker and the lamps count for more: the underground glows under a dark garden
         let nk = if self.night { 0.82 } else { 1.0 }; if self.night { for l in ls.iter_mut() { l.s *= 1.18; } }
         let amb = [(LAMB[0] + 0.10 * on) * nk, (LAMB[1] + 0.09 * on) * nk, (LAMB[2] + 0.05 * on) * nk];
-        self.light_rect(x0 + 3, c + 3, x1 - 3, f, amb, &ls, mask);
+        ((x0 + 3, c + 3, x1 - 3, f), amb, ls)
+    }
+    /// light one room: multiply what is drawn by ambient + the lamps' pools (the mock's way: every
+    /// pixel, every frame; the live scene caches the light instead, see `light_map`)
+    fn rw_light_room(&mut self, q: &Rm4, cx: &Cx, mask: Option<&[Rgb]>) {
+        let ((x0, y0, x1, y1), amb, ls) = self.room_light(q, cx);
+        self.light_rect(x0, y0, x1, y1, amb, &ls, mask);
     }
     fn light_rect(&mut self, x0: i32, y0: i32, x1: i32, y1: i32, amb: Rgb, ls: &[Lt], mask: Option<&[Rgb]>) {
         let k = self.k; let kf = k as f32;
@@ -104,4 +114,34 @@ impl Sc {
             if p == before[j] { continue; } let l = 0.3 * p[0] + 0.59 * p[1] + 0.11 * p[2];
             self.cv.px[i2] = [((l + (p[0] - l) * sat) * dark).clamp(0.0, 255.0), ((l + (p[1] - l) * sat) * dark).clamp(0.0, 255.0), ((l + (p[2] - l) * sat) * dark).clamp(0.0, 255.0)]; } }
     }
+}
+
+/// A light key: what a room's light is computed from (it is recomputed only when this changes).
+fn light_key(r: (i32, i32, i32, i32), amb: Rgb, ls: &[Lt]) -> u64 {
+    use std::hash::{Hash, Hasher};
+    let mut h = std::collections::hash_map::DefaultHasher::new();
+    r.hash(&mut h);
+    for v in amb { v.to_bits().hash(&mut h); }
+    for l in ls { for v in [l.x, l.y, l.r, l.s, l.c[0], l.c[1], l.c[2]] { v.to_bits().hash(&mut h); } }
+    h.finish()
+}
+/// Fill `lm` (a multiplier per device px, canvas `w` wide, `k` device px a std px) over a room's
+/// rect with its ambient and lamps, as `light_rect` lights: each lamp only over its own reach.
+fn light_map(lm: &mut [Rgb], w: i32, k: i32, (x0, y0, x1, y1): (i32, i32, i32, i32), amb: Rgb, ls: &[Lt]) {
+    let kf = k as f32;
+    let (px0, py0, px1, py1) = (x0 * k, y0 * k, x1 * k, y1 * k);
+    for y in py0..py1 { let o = (y * w) as usize; lm[o + px0 as usize..o + px1 as usize].iter_mut().for_each(|v| *v = amb); }
+    for s in ls {
+        if s.s <= 0.0 { continue; }
+        // a cone: light falls away fast above the lamp and spreads below it
+        let (ya, yb) = (((s.y - s.r / 2.6) * kf).floor() as i32, ((s.y + s.r / 0.75) * kf).ceil() as i32);
+        let (xa, xb) = (((s.x - s.r) * kf).floor() as i32, ((s.x + s.r) * kf).ceil() as i32);
+        for y in ya.max(py0)..yb.min(py1) { let fy = (y as f32 + 0.5) / kf; let dy = fy - s.y; let dy = if dy < 0.0 { dy * 2.6 } else { dy * 0.75 };
+            for x in xa.max(px0)..xb.min(px1) { let fx = (x as f32 + 0.5) / kf;
+                let d = (fx - s.x).hypot(dy) / s.r; if d >= 1.0 { continue; }
+                // four bands, like a pixel artist's pool of light
+                let u = sstep(1.0 - d); let b = ((u * 4.0).ceil() / 4.0) * s.s * 1.05;
+                let l = &mut lm[(y * w + x) as usize]; for i in 0..3 { l[i] += s.c[i] * b; } } }
+    }
+    for y in py0..py1 { let o = (y * w) as usize; for l in lm[o + px0 as usize..o + px1 as usize].iter_mut() { for v in l.iter_mut() { *v = v.min(1.22); } } }
 }

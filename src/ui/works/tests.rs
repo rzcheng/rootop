@@ -345,6 +345,7 @@ fn works_bench() {
         }
         let ms = t0.elapsed().as_secs_f64() * 1000.0 / n as f64;
         println!("BENCH works {}x{} {}: {ms:.2} ms/frame", size.0, size.1, if hd { "HD" } else { "std" });
+        crate::ui::lab::rw::prof_dump();
     }
 }
 

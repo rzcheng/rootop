@@ -42,7 +42,7 @@ fn rw_frame(s: &mut Sc, rw: &Rw, sim: &Sim, ags: &[Ag], m: &Mach, gcv: &Canvas, 
     for (i, a) in ats.iter().enumerate() { if a.act == Act::Wait && a.st != St::Out { if ags[i].wk == Wk::Ask { ask += 1 } else { turn += 1 } } if a.st == St::Parked && a.room == rmap(rw.z, R::Meet) && a.act == Act::Work { subs += ags[i].s.sub; } }
     let mut cx = Cx { t0, rw, sim, ags, ats: &ats, m, t, ask, turn, oldest: 0.0, subs };
     cx.oldest = (0..ags.len()).filter(|&i| ats[i].act == Act::Wait && ats[i].st != St::Out).map(|i| cx.wait_age(i)).fold(0.0, f64::max);
-    for q in &rw.rooms { s.rw_room_back(q, &cx); s.rw_room_lamps(q); }
+    for q in &rw.rooms { s.rw_room_static(q, rw); s.rw_room_anim(q, &cx); s.rw_room_lamps(q); }
     s.rw_shafts(rw);
     for q in &rw.rooms { s.rw_light_room(q, &cx, None); }
     s.rw_artery(&cx); s.rw_net(&cx);
