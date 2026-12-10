@@ -184,6 +184,8 @@ pub(crate) struct Live {
     tidy_t: f64,
     /// the still picture under the agents, painted once per layout and lit per room
     ground: Ground,
+    /// the CPU strain level, eased (2.5 s), and when it was last eased
+    heat: (f32, f64),
     /// calm: what the last frame showed (it is drawn again only when that changes)
     calm_sig: u64,
     /// the frame: the picture, and the words over it
@@ -195,7 +197,7 @@ pub(crate) struct Live {
 
 impl Default for Live {
     fn default() -> Live {
-        Live { z: None, k: 0, rw: None, sim: None, ids: vec![], ags: vec![], pace: vec![], tidy_t: 0.0, ground: Ground::default(), calm_sig: 0, cv: Canvas::new(1, 1), tx: vec![], moving: false }
+        Live { z: None, k: 0, rw: None, sim: None, ids: vec![], ags: vec![], pace: vec![], tidy_t: 0.0, ground: Ground::default(), heat: (0.0, f64::NAN), calm_sig: 0, cv: Canvas::new(1, 1), tx: vec![], moving: false }
     }
 }
 
@@ -414,7 +416,7 @@ pub(crate) fn live_frame(l: &mut Live, z: LiveSize, k: i32, agents: &[LiveAg], m
     if calm {
         use std::hash::{Hash, Hasher};
         let mut h = std::collections::hash_map::DefaultHasher::new();
-        (z, k, (hour * 4.0) as i32).hash(&mut h);
+        (z, k, (night_of(hour) * 16.0) as i32, (soil_tint(hour)[2] * 16.0) as i32).hash(&mut h);
         for a in agents {
             let (act, ac) = act_of(a);
             (&a.id, act as u8, ac as u8, a.wait.map(|w| w.0), a.gone, a.limited, a.compacting, a.stall_m.is_some()).hash(&mut h);
@@ -520,7 +522,12 @@ pub(crate) fn live_frame(l: &mut Live, z: LiveSize, k: i32, agents: &[LiveAg], m
     let sim = l.sim.as_ref().unwrap();
     let ags = &l.ags;
     let (cols, rows) = z.cells();
-    let mut s = Sc::new(1, 1, k, !(6.0..=20.0).contains(&hour), t);
+    let nf = night_of(hour);
+    let mut s = Sc::new(1, 1, k, nf > 0.5, t);
+    s.nf = nf;
+    // the strain level, eased as the garden's fire is (never a step)
+    l.heat.0 = if l.heat.1.is_nan() || calm { m.heat } else { l.heat.0 + (m.heat - l.heat.0) * (1.0 - (-((t - l.heat.1).clamp(0.0, 1.0)) as f32 / 2.5).exp()) };
+    l.heat.1 = t;
     // (the last frame's canvas, drawn over: no new 4 MB a frame)
     let (cw, ch) = (cols * 2 * k, rows * 4 * k);
     s.cv = std::mem::replace(&mut l.cv, Canvas::new(1, 1));
@@ -550,7 +557,8 @@ pub(crate) fn live_frame(l: &mut Live, z: LiveSize, k: i32, agents: &[LiveAg], m
             subs += ags[i].s.sub;
         }
     }
-    let mach = mach_of(m);
+    let mut mach = mach_of(m);
+    mach.heat = l.heat.0;
     let mut cx = Cx { t0: t, rw, sim, ags, ats: &ats, m: &mach, t, ask, turn, oldest: 0.0, subs };
     cx.oldest = (0..ags.len()).filter(|&i| ats[i].act == Act::Wait && ats[i].st != St::Out).map(|i| cx.wait_age(i)).fold(0.0, f64::max);
     lap.at("soil");
@@ -567,6 +575,7 @@ pub(crate) fn live_frame(l: &mut Live, z: LiveSize, k: i32, agents: &[LiveAg], m
         }
     }
     s.cv.px[crust * w..].copy_from_slice(&g.lit[crust * w..]);
+    g.env(&mut s.cv, garden, crust, hour);
     lap.at("copy");
     // what moves behind the agents: drawn flat, then given the HD finish and the room's light
     // (the cached light, only where it drew)
@@ -611,6 +620,7 @@ pub(crate) fn live_frame(l: &mut Live, z: LiveSize, k: i32, agents: &[LiveAg], m
         s.rw_bulbs(q, &cx);
     }
     s.rw_net(&cx);
+    s.rw_heat(&cx);
     s.rw_boiler(&cx);
     if k == 2 {
         hd_finish(&mut s.cv, (0, rw.boil.1, rw.vault.0, rw.boil.3), None);
@@ -661,6 +671,49 @@ pub(crate) fn live_frame(l: &mut Live, z: LiveSize, k: i32, agents: &[LiveAg], m
     l.cv = s.cv;
 }
 
+impl Sc {
+    /// Heat comes up from the fire (the eased strain level, 0..3): from level 1 a crimson-violet
+    /// underglow rises off the kilns, up to the bottom tier's floor by level 2; on fire, embers
+    /// sift down through the soil from the burning garden to the top tier's ceiling.
+    fn rw_heat(&mut self, cx: &Cx) {
+        let (rw, k, heat) = (cx.rw, self.k, cx.m.heat);
+        if heat > 0.5 {
+            let u = ((heat - 0.5) / 1.5).clamp(0.0, 1.0); let reach = 16.0 + 24.0 * u; let a0 = 0.06 + 0.06 * u;
+            let (y1, x1) = (rw.boil.1 as f32, rw.vault.0);
+            let c = hx(0xb03050);
+            for y in ((y1 - reach) * k as f32) as i32..(y1 * k as f32) as i32 {
+                let a = a0 * (1.0 - (y1 * k as f32 - y as f32) / (reach * k as f32)).powf(1.5);
+                if a < 0.004 { continue; }
+                for x in 0..x1 * k { let p = self.cv.get(x, y); self.cv.set(x, y, [p[0] + (c[0] - p[0]) * a * 0.6 + c[0] * a * 0.25, p[1] + (c[1] - p[1]) * a * 0.6, p[2] + (c[2] - p[2]) * a * 0.6]); }
+            }
+        }
+        if heat > 2.2 && !self.cv.px.is_empty() {
+            // (1 std px each: ash grey, a crimson core; 4–6 s down)
+            let n = 3 + ((heat - 2.2) * 3.0) as i32; let (y0, y1) = (rw.crust as f32 + 2.0, rw.tiers[0].0 as f32 - 1.0);
+            for i in 0..n.min(5) {
+                let per = 4.0 + 2.0 * hsh(i, 901) as f64; let u = ((self.t / per) + hsh(i, 902) as f64).fract() as f32;
+                let x = 8.0 + hsh(i, 903 + ((self.t / per + hsh(i, 902) as f64).floor() as i32 % 50)) * (rw.vault.0 as f32 - 16.0) + (u * 9.0).sin() * 1.5;
+                let y = y0 + (y1 - y0) * u; let a = (1.0 - u).min(u * 6.0).min(1.0) * ((heat - 2.2) / 0.8).min(1.0);
+                self.pa1(x as i32, y as i32, hx(0x8a8488), a);
+                if k == 2 { self.cv.blend((x * 2.0) as i32, (y * 2.0) as i32, hx(0xe0405a), a); }
+            }
+        }
+    }
+}
+
+/// How far into the night the garden's sky is, 0..1: its phases weighed as it crossfades them
+/// (night 1, dusk ½, dawn 0.4, day 0), so lamps and ambient follow the sky with no step.
+fn night_of(hour: f64) -> f32 { let w = crate::ui::hd::rig::weights(hour); w[0] + 0.4 * w[1] + 0.5 * w[3] }
+/// The sky's tint on the top of the soil (a multiply): neutral by day, rose at dawn and dusk,
+/// blue at night.
+fn soil_tint(hour: f64) -> Rgb {
+    let w = crate::ui::hd::rig::weights(hour);
+    let ph = [[0.64, 0.7, 0.88], [1.0, 0.9, 0.88], [1.0, 1.0, 1.0], [0.98, 0.84, 0.95]];
+    let mut t = [0.0; 3];
+    for (p, wi) in ph.iter().zip(w) { for c in 0..3 { t[c] += p[c] * wi; } }
+    t
+}
+
 /// The still picture under the agents: the soil, each room's walls and still things, the shafts,
 /// painted once per layout; each room's light, kept as a multiplier per device px and computed
 /// again only when what it comes from changes (see `room_light`).
@@ -676,11 +729,41 @@ struct Ground {
     keys: Vec<u64>,
     /// the rooms as they were before the things in front of the agents (a frame's scratch)
     snap: Vec<Rgb>,
+    /// the turf's px (index, and its shade against the turf's mean)
+    turf: Vec<(u32, f32)>,
     w: i32,
     k: i32,
 }
 
 impl Ground {
+    /// The sky's share of the ground, over the copied picture: the turf takes the colour of the
+    /// garden's grass above it (60%, keeping its own shading: dawn, dusk, night and fire come
+    /// down with it), and the top 12 px of soil take the sky's tint, fading with depth.
+    fn env(&self, cv: &mut Canvas, garden: &Canvas, crust: usize, hour: f64) {
+        let (w, k) = (cv.w as usize, self.k as usize);
+        let gy = crust.saturating_sub(1);
+        if !self.turf.is_empty() && garden.w as usize == w && (gy as i32) < garden.h {
+            // the grass row, smoothed over 7 px (a flower or an agent's foot does not tint it)
+            let row = &garden.px[gy * w..gy * w + w];
+            let mut acc = vec![[0.0f32; 3]; w + 1];
+            for x in 0..w { for c in 0..3 { acc[x + 1][c] = acc[x][c] + row[x][c]; } }
+            let grass = |x: usize| { let (a, b) = (x.saturating_sub(3), (x + 4).min(w)); let n = (b - a) as f32; [(acc[b][0] - acc[a][0]) / n, (acc[b][1] - acc[a][1]) / n, (acc[b][2] - acc[a][2]) / n] };
+            let mut col = usize::MAX; let mut gc = [0.0; 3];
+            for &(i, shade) in &self.turf {
+                let x = i as usize % w; if x != col { col = x; gc = grass(x); }
+                let p = &mut cv.px[i as usize]; let t = [gc[0] * shade, gc[1] * shade, gc[2] * shade];
+                *p = [p[0] + (t[0] - p[0]) * 0.6, p[1] + (t[1] - p[1]) * 0.6, p[2] + (t[2] - p[2]) * 0.6];
+            }
+        }
+        let tint = soil_tint(hour);
+        if tint != [1.0; 3] {
+            for d in 0..12 * k {
+                let f = 1.0 - d as f32 / (12 * k) as f32; let m = [1.0 + (tint[0] - 1.0) * f, 1.0 + (tint[1] - 1.0) * f, 1.0 + (tint[2] - 1.0) * f];
+                let y = crust + d; if y >= cv.h as usize { break; }
+                for p in &mut cv.px[y * w..y * w + w] { *p = [p[0] * m[0], p[1] * m[1], p[2] * m[2]]; }
+            }
+        }
+    }
     fn paint(rw: &Rw, z: LiveSize, k: i32) -> Ground {
         let (cols, rows) = z.cells();
         let mut s = Sc::new(cols, rows, k, false, 0.0);
@@ -692,6 +775,13 @@ impl Ground {
         if k == 2 {
             hd_finish(&mut s.cv, (0, rw.crust, rw.w, rw.h), None);
         }
+        // the turf (green, just under the crust): it takes the garden's grass colour each frame
+        let w = s.cv.w as usize;
+        let lum = |c: Rgb| 0.3 * c[0] + 0.59 * c[1] + 0.11 * c[2];
+        let rows = (rw.crust * k) as usize..((rw.crust + 9) * k) as usize;
+        let green: Vec<u32> = rows.flat_map(|y| (0..w).map(move |x| (y * w + x) as u32)).filter(|&i| { let c = s.cv.px[i as usize]; c[0] >= 0.0 && c[1] > c[0] * 1.08 && c[1] > c[2] * 1.15 }).collect();
+        let mean = if green.is_empty() { 1.0 } else { green.iter().map(|&i| lum(s.cv.px[i as usize])).sum::<f32>() / green.len() as f32 };
+        let turf = green.iter().map(|&i| (i, lum(s.cv.px[i as usize]) / mean.max(1.0))).collect();
         for q in &rw.rooms {
             s.rw_room_static(q, rw);
             s.rw_room_lamps(q);
@@ -701,7 +791,7 @@ impl Ground {
             hd_finish(&mut s.cv, (0, rw.tiers[0].0, rw.vault.0, rw.boil.1), None);
         }
         let n = s.cv.px.len();
-        Ground { lit: s.cv.px.clone(), flat: s.cv.px, lmap: vec![[1.0; 3]; n], keys: vec![u64::MAX; rw.rooms.len()], snap: vec![], w: s.cv.w, k }
+        Ground { lit: s.cv.px.clone(), flat: s.cv.px, lmap: vec![[1.0; 3]; n], keys: vec![u64::MAX; rw.rooms.len()], snap: vec![], turf, w: s.cv.w, k }
     }
     /// Each room's light, again where it changed.
     fn relight(&mut self, s: &Sc, cx: &Cx) {
@@ -901,4 +991,31 @@ pub(crate) fn prof_dump() {
             println!("  {:>12} {:.3} ms", x.0, x.1 * 1000.0 / x.2 as f64);
         }
     });
+}
+
+#[cfg(test)]
+mod env_tests {
+    use super::*;
+    /// Night comes down over dusk (and lifts over dawn) in small steps that only go one way: the
+    /// rooms' lamps and ambient and the soil's tint follow the garden's sky with no jump.
+    #[test]
+    fn night_comes_down_smoothly() {
+        for (a, b, down) in [(19.0, 21.0, true), (5.0, 8.5, false)] {
+            let mut h = a;
+            let (mut n0, mut t0) = (night_of(h), soil_tint(h));
+            while h < b {
+                h += 0.02;
+                let (n, t) = (night_of(h), soil_tint(h));
+                assert!(if down { n >= n0 } else { n <= n0 }, "{h:.2}: night {n0} -> {n}");
+                assert!((n - n0).abs() < 0.06, "{h:.2}: night jumps {n0} -> {n}");
+                for c in 0..3 {
+                    // (a soil of about 90 at the top of the band: under 2/255 a step)
+                    assert!((t[c] - t0[c]).abs() * 90.0 < 2.0, "{h:.2}: the soil's tint jumps {t0:?} -> {t:?}");
+                }
+                (n0, t0) = (n, t);
+            }
+        }
+        assert_eq!(night_of(13.0), 0.0);
+        assert_eq!(night_of(23.0), 1.0);
+    }
 }
