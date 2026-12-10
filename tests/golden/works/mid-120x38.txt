@@ -32,8 +32,8 @@
                                                                                  Add checkp… 37%      +6 more  │fb9e26a54fd65d87
                                                                                  Cache token… 6s  │248a4377d0104229
   │30df71d32d437145
-                                                                              17.5M tokens $104 today  │d596d0e081b5663d
+                                                                              17.5M tokens $104 today  │2430a8db29fe7695
   │30df71d32d437145
   │30df71d32d437145
  swap 1.2/4G     cpu 47% · load 5.2 · 612 procs  8P 4E  │cfd06979fd62d2f5
-art 240x148 at 0,1 120x37 cells: 2edc874623dc4312
+art 240x148 at 0,1 120x37 cells: 8353df9d8fdd3266

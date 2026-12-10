@@ -4,6 +4,8 @@
 #[derive(Clone, Copy)]
 struct Lt { x: f32, y: f32, r: f32, c: Rgb, s: f32 }
 const LAMB: Rgb = [0.38, 0.40, 0.50];
+/// the rooms' ambient at night (it lerps from LAMB over dusk)
+const LAMB_N: Rgb = [0.30, 0.32, 0.46];
 fn lc(h: u32, s: f32) -> Rgb { let c = hx(h); [c[0] / 255.0 * s, c[1] / 255.0 * s, c[2] / 255.0 * s] }
 fn sstep(u: f32) -> f32 { let u = u.clamp(0.0, 1.0); u * u * (3.0 - 2.0 * u) }
 impl Cx<'_> {
@@ -16,7 +18,7 @@ impl Sc {
     /// the lamp colour of a room's seats, and its pendant's shade
     fn seat_light(r: R) -> (Rgb, Rgb, f32) {
         match r {
-            R::Front => (lc(0xffb860, 1.15), hx(0x8a5a2a), 1.0),
+            R::Front => (lc(0xffe2b8, 0.9), hx(0x8a5a2a), 1.0),
             R::Web => (lc(0xa8d8ff, 0.95), hx(0x3a5a6a), 1.0),
             R::Study => (lc(0xffd890, 1.05), hx(0x2f5a3a), 1.0),
             R::Press => (lc(0xfff0c8, 0.95), hx(0x4a4a50), 1.0),
@@ -55,8 +57,8 @@ impl Sc {
             R::Front => { let w = qz(cx.sim.wait_lit(self.t)); ls.push(Lt { x: x0 as f32 + 12.5, y: c as f32 + 11.0, r: 44.0, c: col, s: 0.35 + 0.65 * w });
                 for &(sx, fy) in &q.spots { let n = qz(cx.near(sx, fy)); ls.push(Lt { x: sx as f32 + 0.5, y: (fy - 12) as f32, r: 14.0, c: col, s: 0.5 * n * w }); }
                 // daylight (moonlight) down the hatch
-                let hx0 = cx.rw.hatch as f32 + 2.0; let day = !self.night; ls.push(Lt { x: hx0, y: c as f32, r: (f - c) as f32 * 1.1, c: if day { lc(0xfff2c8, 1.0) } else { lc(0xb8c8ff, 1.0) }, s: if day { 0.16 } else { 0.10 } }); }
-            R::Engine => { let h = qz(cx.m.cpu.clamp(0.0, 1.0)); ls.push(Lt { x: x0 as f32 + 18.0, y: (f - 10) as f32, r: 34.0 + 10.0 * h, c: lc(0xff8040, 1.0), s: 0.45 + 0.55 * h }); }
+                let hx0 = cx.rw.hatch as f32 + 2.0; let nf = qz(self.nf); ls.push(Lt { x: hx0, y: c as f32, r: (f - c) as f32 * 1.1, c: mix(lc(0xfff2c8, 1.0), lc(0xb8c8ff, 1.0), nf), s: 0.16 - 0.06 * nf }); }
+            R::Engine => { let h = qz(cx.m.cpu.clamp(0.0, 1.0)); let hot = qz((cx.m.heat - 1.0).clamp(0.0, 1.0)); ls.push(Lt { x: x0 as f32 + 18.0, y: (f - 10) as f32, r: 34.0 + 10.0 * h, c: mix(lc(0xff8040, 1.0), lc(0xc8405a, 1.1), hot), s: 0.45 + 0.55 * h }); }
             R::Lounge => { ls.push(Lt { x: (x0 + x1) as f32 / 2.0, y: (f - 3) as f32, r: (x1 - x0) as f32 * 0.55, c: col, s: 0.35 }); }
             R::Dorm => { ls.push(Lt { x: (x0 + x1) as f32 / 2.0 + 20.0, y: c as f32 + 6.0, r: 40.0, c: lc(0x9ab0ff, 0.6), s: 0.6 }); }
             R::Web => { let sx = cx.rw.scope as f32; ls.push(Lt { x: sx + 8.0, y: (f - 11) as f32, r: 18.0, c: lc(0xa0e0ff, 1.0), s: 0.7 * on }); }
@@ -64,8 +66,10 @@ impl Sc {
             _ => {}
         }
         // at night the soil is darker and the lamps count for more: the underground glows under a dark garden
-        let nk = if self.night { 0.82 } else { 1.0 }; if self.night { for l in ls.iter_mut() { l.s *= 1.18; } }
-        let amb = [(LAMB[0] + 0.10 * on) * nk, (LAMB[1] + 0.09 * on) * nk, (LAMB[2] + 0.05 * on) * nk];
+        // (all of it eased over dusk and dawn, in twelfths, as the garden's sky turns)
+        let nf = qz(self.nf); for l in ls.iter_mut() { l.s *= 0.85 + 0.35 * nf; }
+        let la = mix(LAMB, LAMB_N, nf);
+        let amb = [la[0] + 0.10 * on, la[1] + 0.09 * on, la[2] + 0.05 * on];
         ((x0 + 3, c + 3, x1 - 3, f), amb, ls)
     }
     /// light one room: multiply what is drawn by ambient + the lamps' pools (the mock's way: every

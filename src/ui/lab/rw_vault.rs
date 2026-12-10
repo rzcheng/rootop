@@ -1,6 +1,8 @@
 // ================================================================ ROUND 4: the Rootworks — the vault (roster), the machine
 fn age_s(a: f64) -> String { if a < 60.0 { format!("{}s", a.max(1.0) as i32) } else if a < 3600.0 { format!("{}m", (a / 60.0) as i32) } else { format!("{}h", (a / 3600.0) as i32) } }
 /// a wait warms with age: amber, then orange, then red-orange (0–10 min)
+/// the machine's alerts (hot CPU, swapping, memory pressure): rose, cool of the waiting's amber
+const ALERT: Rgb = hx(0xe07090);
 fn age_c(a: f64) -> Rgb { let u = (a / 600.0).clamp(0.0, 1.0) as f32; if u < 0.5 { mix(AMBER, hx(0xF47A2E), u * 2.0) } else { mix(hx(0xF47A2E), hx(0xF2503A), (u - 0.5) * 2.0) } }
 fn liquid(agent: &str) -> [Rgb; 3] { let a = accent(agent); [mix(a, INK, 0.45), a, mix(a, WHITE, 0.35)] }
 /// where each jar sits: projects in roster order, each on a new shelf row
@@ -94,10 +96,10 @@ impl Sc {
             self.root_tw(&[(b - 2.5 * s, yf - 5.0), (b - 0.8 * s, yf - 2.2), (b + 1.2 * s, yf - 1.6), (b + 2.6 * s, yf + 1.5), (b + 3.2 * s, yf + 5.0)], 1.6, 0.7, 0.0);
             bx += 23 + (hsh(bx, 5) * 9.0) as i32; }
         // pressure: a valve at the cage end, which hisses when it climbs
-        let vx = x1 - 10; self.r(vx, y - 3, vx + 3, y - 1, if m.press == 0 { BRASS[2] } else if m.press == 1 { AMBER } else { hx(0xF2503A) });
+        let vx = x1 - 10; self.r(vx, y - 3, vx + 3, y - 1, if m.press == 0 { BRASS[2] } else if m.press == 1 { hx(0xc07090) } else { ALERT });
         if m.press > 0 { self.puffa(vx + 1, y - 4, 0.0, 0.5 * m.press as f32); self.puffa(vx + 1, y - 4, 0.5, 0.5 * m.press as f32); }
-        if m.press == 2 { for x in (x0..x1).step_by(2) { self.pa1(x, y + 3, hx(0xF2503A), 0.5 + 0.3 * (self.t * 3.0).sin() as f32); } }
-        let s = format!("mem {:.1}/{:.0}G", m.mem, m.mem_tot); let pc = if m.press == 0 { DIM_T } else if m.press == 1 { AMBER } else { hx(0xF2503A) };
+        if m.press == 2 { for x in (x0..x1).step_by(2) { self.pa1(x, y + 3, ALERT, 0.5 + 0.3 * (self.t * 3.0).sin() as f32); } }
+        let s = format!("mem {:.1}/{:.0}G", m.mem, m.mem_tot); let pc = if m.press == 0 { DIM_T } else { ALERT };
         let lx = (x1 - 2 * s.chars().count() as i32 - 14) / 2 * 2; self.tp(lx, rw.crust + 2, &s, SEC, 0.6); if m.press > 0 { self.tp(lx - 18, rw.crust + 2, if m.press == 1 { "squeezed" } else { "pressure!" }, pc, 0.6); }
     }
     // ------------------------------------------------------------ network: capsules up and down the periscope room's two tubes (fixed spacing and speed; size = rate)
@@ -123,7 +125,7 @@ impl Sc {
         let (px, py) = (cx1 - 6, ct - 3); let pu = if m.swapping > 0.0 { ((t * 2.5).sin() * 0.5 + 0.5) as f32 } else { 0.3 };
         self.r(px, py, px + 2, ct, STEEL[2]); self.ln((px as f32 + 1.0, py as f32), (px as f32 - 8.0, py as f32 - 1.0 - pu * 3.0), WOOD[3], 0.8);
         if m.swapping > 0.0 { for j in 0..3 { let u = ((t * 1.5) + j as f64 / 3.0).fract() as f32; self.pa1(px + 1, ct + 1 + (u * (cb - ct - lv) as f32) as i32, hx(0xa8e0f0), 0.9); } }
-        self.tp(cx0 - 1, y1 - 4, &format!("swap {:.1}/{:.0}G", m.swap, m.swap_tot), if m.swapping > 0.0 { AMBER } else { SEC }, 0.0);
+        self.tp(cx0 - 1, y1 - 4, &format!("swap {:.1}/{:.0}G", m.swap, m.swap_tot), if m.swapping > 0.0 { ALERT } else { SEC }, 0.0);
         // fireboxes
         let fx0 = x0 + if mid { 34 } else { 46 }; let mut x = fx0; let ft = y0 + 3; let fb = y1 - 5;
         for (ci, &(p, load)) in m.cores.iter().enumerate() { let w = if mid { if p { 9 } else { 6 } } else if p { 20 } else { 14 }; if x + w > bx1 { break; }
@@ -132,7 +134,7 @@ impl Sc {
             self.rw_kiln(x, ft, fb, w, load, ci, mid);
             self.r(x + 1, fb, x + w - 1, fb + 1, hx(0x3a3430));
             x += w + if mid { 1 } else { 2 }; }
-        let s = format!("cpu {:.0}% · load {:.1} · {} procs", m.cpu * 100.0, m.load, m.procs); let c = if m.cpu > 0.92 { hx(0xF2503A) } else if m.cpu > 0.75 { AMBER } else { SEC }; self.tp(fx0, y1 - 4, &s, c, 0.0);
+        let s = format!("cpu {:.0}% · load {:.1} · {} procs", m.cpu * 100.0, m.load, m.procs); let c = if m.cpu > 0.75 { ALERT } else { SEC }; self.tp(fx0, y1 - 4, &s, c, 0.0);
         self.tp(fx0 + 2 * s.chars().count() as i32 + 4, y1 - 4, "8P 4E", FAINT, 0.0);
     }
     // ------------------------------------------------------------ the flask: today's tokens, fed by the vault
@@ -143,10 +145,10 @@ impl Sc {
         self.r(fx - 2, y0 - 2, fx + 3, (fy as f32 - r) as i32 + 1, mix(GLASS_IN, INK, 0.1)); self.r(fx - 2, y0 - 2, fx - 1, (fy as f32 - r) as i32 + 1, GLASS_MID);
         self.r(fx - 2, y0 - 3, neck as i32, y0 - 1, ROOT[1]);
         let f = m.tok_f; let lvl = 1.0 - 2.0 * f;
-        self.ell(fx as f32 + 0.5, fy as f32, r, r * 0.9, &|nx, ny, d, _, _| Some(if d > 0.86 { GLASS_MID } else if ny > lvl { if nx + ny < -0.4 { GOLD[3] } else if ny > 0.55 { GOLD[1] } else { GOLD[2] } } else if nx < -0.4 && ny < -0.2 { mix(GLASS_IN, WHITE, 0.2) } else { GLASS_IN }));
-        if f > 0.0 { self.glow(fx as f32 + 0.5, fy as f32 + 2.0, 14.0, GOLD[2], 0.12 + 0.1 * f); }
+        self.ell(fx as f32 + 0.5, fy as f32, r, r * 0.9, &|nx, ny, d, _, _| Some(if d > 0.86 { GLASS_MID } else if ny > lvl { if nx + ny < -0.4 { hx(0x9ae0bc) } else if ny > 0.55 { hx(0x2a6a5a) } else if ny > 0.15 { hx(0x4a9a7a) } else { hx(0x7ac8a0) } } else if nx < -0.4 && ny < -0.2 { mix(GLASS_IN, WHITE, 0.2) } else { GLASS_IN }));
+        if f > 0.0 { self.glow(fx as f32 + 0.5, fy as f32 + 2.0, 14.0, hx(0x7ac8a0), 0.10 + 0.08 * f); }
         // today: the total, then each project's share
-        let y_t = ((y0 + 6) / 4) * 4; let mut xx = self.pt_px(x0 + 4, y_t, &m.tok, TXT); xx = self.pt_px(xx + 2, y_t, "tokens", DIM_T); xx = self.pt_px(xx + 2, y_t, &m.usd, HONEY_T); self.pt_px(xx + 2, y_t, "today", FAINT);
+        let y_t = ((y0 + 6) / 4) * 4; let mut xx = self.pt_px(x0 + 4, y_t, &m.tok, TXT); xx = self.pt_px(xx + 2, y_t, "tokens", DIM_T); xx = self.pt_px(xx + 2, y_t, &m.usd, SEC); self.pt_px(xx + 2, y_t, "today", FAINT);
         let total: f32 = m.usd.trim_start_matches(|c: char| !c.is_ascii_digit()).parse().unwrap_or(0.0);
         let mut projs: Vec<(&str, f32)> = vec![]; for a in cx.ags { if let Some(p) = projs.iter_mut().find(|p| p.0 == a.s.project) { p.1 += a.cost; } else { projs.push((a.s.project, a.cost)); } }
         let sum: f32 = projs.iter().map(|p| p.1).sum();
@@ -198,7 +200,7 @@ impl Sc {
         for yy in my0..my1 { for xx in mx0..mx1 { let dx = (xx as f32 + 0.5 - cxm) / rad; let top = my0 as f32 + rad * 0.7 * (1.0 - (1.0 - dx * dx).max(0.0).sqrt()); if (yy as f32) >= top { self.p1(xx, yy, hx(0x120a06)); } } }
         for xx in mx0 - 1..mx1 + 1 { let dx = (xx as f32 + 0.5 - cxm) / (rad + 1.0); let top = my0 as f32 + (rad + 1.0) * 0.7 * (1.0 - (1.0 - dx * dx).max(0.0).sqrt()); self.p1(xx, top as i32 - 1, hx(0x5a5048)); }
         // the ember bed
-        for xx in mx0..mx1 { let fl = ((t * 1.3 + xx as f64 * 0.9 + ci as f64).sin() * 0.5 + 0.5) as f32; self.p1(xx, my1 - 1, mix(hx(0x6a1a0c), hx(0xc04a18), fl * (0.4 + 0.6 * load))); if (xx + ci as i32) % 3 == 0 { self.p1(xx, my1 - 2, mix(hx(0x3a1208), hx(0x8a2a10), fl * load)); } }
+        for xx in mx0..mx1 { let fl = ((t * 1.3 + xx as f64 * 0.9 + ci as f64).sin() * 0.5 + 0.5) as f32; self.p1(xx, my1 - 1, mix(hx(0x5a0e1c), hx(0xb02a3a), fl * (0.4 + 0.6 * load))); if (xx + ci as i32) % 3 == 0 { self.p1(xx, my1 - 2, mix(hx(0x2e0a14), hx(0x7a1a2e), fl * load)); } }
         // the tongues
         let h = ((my1 - my0 - 2) as f32 * load.clamp(0.0, 1.0)).max(0.0); let n = if mid { 1 } else if w > 16 { 3 } else { 2 };
         for j in 0..n { let fx = mx0 as f32 + (mx1 - mx0) as f32 * (j as f32 + 0.5) / n as f32; let fl = ((t * 6.0 + j as f64 * 2.1 + ci as f64 * 0.7).sin() * 0.5 + 0.5) as f32; let hh = h * (0.7 + 0.3 * fl) * if j == n / 2 { 1.0 } else { 0.8 };
@@ -208,11 +210,11 @@ impl Sc {
             for fy in 0..(hh * kf).ceil() as i32 { let u = fy as f32 / (hh * kf).max(1.0); let half = hw * (1.0 - u).powf(0.9) * (0.55 + 0.45 * (u * 3.0).min(1.0)); let x_c = fx + sway * u;
                 let py = ((base * kf) - 1.0 - fy as f32) as i32;
                 for fxp in ((x_c - half) * kf).floor() as i32..=((x_c + half) * kf).ceil() as i32 { let dx = ((fxp as f32 + 0.5) / kf - x_c).abs(); if dx > half { continue; }
-                    let core = dx < half * 0.42 && u < 0.6; let c = if core { hx(0xfff4c0) } else if u < 0.62 { hx(0xf0a030) } else { hx(0xc8461c) }; self.cv.set(fxp, py, c); } } }
+                    let core = dx < half * 0.42 && u < 0.6; let c = if core { hx(0xffe6dc) } else if u < 0.62 { hx(0xe0505a) } else { hx(0x8a1e3a) }; self.cv.set(fxp, py, c); } } }
         // past 70%, the light spills up out of the mouth
-        if load > 0.7 { self.glow(cxm, (my0 - 1) as f32, 6.0 + 8.0 * (load - 0.7) / 0.3, hx(0xf08030), 0.08 + 0.16 * (load - 0.7) / 0.3); }
-        if load > 0.05 { self.glow(cxm, (my1 - 3) as f32, 3.0 + 5.0 * load, hx(0xf09030), 0.12 + 0.15 * load); }
-        if load > 0.92 { for j in 0..2 { let u = ((t * 1.4) + j as f64 * 0.5 + ci as f64 * 0.21).fract() as f32; self.pa1((cxm + u * 3.0) as i32, ft - 1 - (u * 3.0) as i32, hx(0xffb040), 1.0 - u); } }
+        if load > 0.7 { self.glow(cxm, (my0 - 1) as f32, 6.0 + 8.0 * (load - 0.7) / 0.3, hx(0xc8405a), 0.06 + 0.12 * (load - 0.7) / 0.3); }
+        if load > 0.05 { self.glow(cxm, (my1 - 3) as f32, 3.0 + 5.0 * load, hx(0xc8405a), 0.08 + 0.12 * load); }
+        if load > 0.92 { for j in 0..2 { let u = ((t * 1.4) + j as f64 * 0.5 + ci as f64 * 0.21).fract() as f32; self.pa1((cxm + u * 3.0) as i32, ft - 1 - (u * 3.0) as i32, hx(0xffd8c8), 1.0 - u); } }
     }
 }
 
