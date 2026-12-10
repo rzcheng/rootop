@@ -37,7 +37,9 @@ impl Sc {
     fn rw_room_lamps(&mut self, q: &Rm4) {
         let (_, shade, hang) = Sc::seat_light(q.r);
         if hang == 0.0 || q.r == R::Front { return; }
-        for &(sx, fy) in &q.spots { self.pendant(sx, q.ceil + 2, fy - 24, shade); }
+        // (the hive's hang short, above its board's frame)
+        let drop = |fy: i32| if q.r == R::Meet { q.ceil + 2 } else { fy - 24 };
+        for &(sx, fy) in &q.spots { self.pendant(sx, q.ceil + 2, drop(fy), shade); }
     }
     /// A room's light: its rect (std px), the ambient and the lamps' pools, every strength
     /// quantised (so a cache can tell when it changed: nothing pops, a step is 1/12 of a lamp).
@@ -48,7 +50,7 @@ impl Sc {
         let mut ls: Vec<Lt> = vec![];
         for &(sx, fy) in &q.spots {
             let n = qz(cx.near(sx, fy));
-            if hang > 0.0 && q.r != R::Front { ls.push(Lt { x: sx as f32 + 0.5, y: (fy - 21) as f32, r: 26.0, c: col, s: 0.2 + 0.85 * n }); ls.push(Lt { x: sx as f32 + 0.5, y: (fy - 1) as f32, r: 9.0, c: col, s: 0.45 * n }); }
+            if hang > 0.0 && q.r != R::Front { ls.push(Lt { x: sx as f32 + 0.5, y: if q.r == R::Meet { (q.ceil + 5) as f32 } else { (fy - 21) as f32 }, r: 26.0, c: col, s: 0.2 + 0.85 * n }); ls.push(Lt { x: sx as f32 + 0.5, y: (fy - 1) as f32, r: 9.0, c: col, s: 0.45 * n }); }
             else if q.r == R::Lounge { ls.push(Lt { x: sx as f32 + 0.5, y: (fy - 1) as f32, r: 16.0, c: col, s: 0.35 + 0.5 * n }); }
             else if q.r == R::Dorm { ls.push(Lt { x: sx as f32 + 0.5, y: (fy - 14) as f32, r: 12.0, c: col, s: 0.6 * n }); }
         }
@@ -98,7 +100,7 @@ impl Sc {
     fn rw_bulbs(&mut self, q: &Rm4, cx: &Cx) {
         let (col, _, hang) = Sc::seat_light(q.r);
         if hang == 0.0 || q.r == R::Front { return; }
-        for &(sx, fy) in &q.spots { let n = cx.near(sx, fy); let y = fy - 24;
+        for &(sx, fy) in &q.spots { let n = cx.near(sx, fy); let y = if q.r == R::Meet { q.ceil + 2 } else { fy - 24 };
             let c = [col[0] * 255.0, col[1] * 255.0, col[2] * 255.0].map(|v| v.min(255.0));
             self.ra(sx - 1, y + 1, sx + 2, y + 2, c, 0.3 + 0.7 * n); self.ra(sx, y + 1, sx + 1, y + 2, hx(0xfff8e8), 0.2 + 0.8 * n); if n > 0.05 { self.glow(sx as f32 + 0.5, y as f32 + 1.5, 4.0, c, 0.35 * n); } }
     }

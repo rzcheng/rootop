@@ -109,7 +109,7 @@ impl Sc {
             else { match ag.prob { Prob::Stall(m) => (format!("quiet {}m", m as i32), PROB_T), Prob::Crash(m) => (format!("✗ crashed {}m", m as i32), CRASH_T), Prob::Limit(r) => (format!("limit {r}"), LIMIT_T), Prob::Compact => ("↻ compacting".into(), COMP_T),
                 Prob::No => match st { Act::Work => (verb(ag.s.ac).into(), hx(0x7aa070)), Act::Nap => ("nap".into(), FAINT), Act::Empty => ("ended".into(), FAINT), _ => ("idle".into(), hx(0x7a90b0)) } } };
         let pc = format!("{:.0}%", f * 100.0); let pcc = if f >= 0.9 { CTX_FULL } else if f >= 0.75 { CTX_HI } else { DIM_T };
-        let _ = tk; let ps = pc.chars().count() as i32; let show_pc = f >= 0.75 && ag.prob != Prob::Compact && !gone && s2.chars().count() as i32 + 1 + ps <= tw as i32;
+        let _ = tk; let ps = pc.chars().count() as i32; let show_pc = f >= 0.75 && ag.prob != Prob::Compact && !gone && tx + 2 * (s2.chars().count() as i32 + 1) <= x + w - 2 * ps;
         if row2 { self.tp(tx, y, &pad(ag.name, tw), nc, 0.0); self.tp(tx, y + 4, &s2, c2, 0.0); if show_pc { self.tp(x + w - 2 * ps, y + 4, &pc, pcc, 0.0); } }
         else { let nw = tw.saturating_sub(6); let s = pad(ag.name, nw); self.tp(tx, y, &s, if wait { c2 } else { nc }, 0.0);
             // one row: the tag that matters most takes the right-hand place

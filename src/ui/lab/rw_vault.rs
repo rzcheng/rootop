@@ -135,7 +135,7 @@ impl Sc {
             self.r(x + 1, fb, x + w - 1, fb + 1, hx(0x3a3430));
             x += w + if mid { 1 } else { 2 }; }
         let s = format!("cpu {:.0}% · load {:.1} · {} procs", m.cpu * 100.0, m.load, m.procs); let c = if m.cpu > 0.75 { ALERT } else { SEC }; self.tp(fx0, y1 - 4, &s, c, 0.0);
-        self.tp(fx0 + 2 * s.chars().count() as i32 + 4, y1 - 4, "8P 4E", FAINT, 0.0);
+        let np = m.cores.iter().filter(|c| c.0).count(); let pe = if np == m.cores.len() { format!("{np} cores") } else { format!("{np}P {}E", m.cores.len() - np) }; self.tp(fx0 + 2 * s.chars().count() as i32 + 4, y1 - 4, &pe, FAINT, 0.0);
     }
     // ------------------------------------------------------------ the flask: today's tokens, fed by the vault
     fn rw_flask(&mut self, cx: &Cx) {
