@@ -213,7 +213,7 @@ pub fn draw(p: &mut Pen, f: &Text) -> Vec<(Rect, usize)> {
         }
     }
     if bot < h {
-        p.put_bg(1, h - 1, &draw::pad("make the window bigger for the Rootworks (120x40 or more)", w.saturating_sub(2) as usize), FAINT, PAGE, false);
+        p.put_bg(1, h - 1, &draw::pad("make the window bigger for the Rootworks (120x38 or more)", w.saturating_sub(2) as usize), FAINT, PAGE, false);
     }
     hits
 }
