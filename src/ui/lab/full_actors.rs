@@ -1,23 +1,53 @@
 // ---------------------------------------------------------------- the scientists at twice the band's size
+/// A pose. Life (the Rootworks): `sq` squashes the body by that many sprite px (breath), `tip`
+/// sways the sprout a px either way, `up` lifts the eyes a px, `mo` is the mouth (0 a smile, 1
+/// an open "o", 2 flat).
 #[derive(Clone, Copy, PartialEq, Eq, Hash)]
-struct Pz { la: i16, ra: i16, fl: (i8, i8), fr: (i8, i8), shut: bool, gaze: i8, sit: bool }
-const STAND: Pz = Pz { la: 120, ra: 60, fl: (0, 0), fr: (0, 0), shut: false, gaze: 0, sit: false };
-struct Act2 { spr: Spr, head: i32, hand: (i32, i32), lhand: (i32, i32) }
+struct Pz { la: i16, ra: i16, fl: (i8, i8), fr: (i8, i8), shut: bool, gaze: i8, sit: bool, sq: i8, tip: i8, up: bool, mo: u8 }
+const STAND: Pz = Pz { la: 120, ra: 60, fl: (0, 0), fr: (0, 0), shut: false, gaze: 0, sit: false, sq: 0, tip: 0, up: false, mo: 0 };
+/// A drawn pose: its px (baked: x, y, colour, the face's over the body's), where its head's top
+/// and its hands are (sprite px from its feet).
+struct Act2 { spr: Spr, pix: Vec<(i16, i16, [u8; 3])>, head: i32, hand: (i32, i32), lhand: (i32, i32) }
+impl Act2 {
+    /// draw at `x`, `y` (canvas px of its feet), `alpha` < 1 fades it in
+    fn blit(&self, cv: &mut Canvas, x: i32, y: i32, alpha: f32) {
+        if !self.pix.is_empty() {
+            for &(px, py, c) in &self.pix { let (xx, yy) = (x + px as i32, y + py as i32); let c = [c[0] as f32, c[1] as f32, c[2] as f32];
+                if alpha >= 1.0 { cv.set(xx, yy, c); } else if alpha > 0.0 { let d = cv.get(xx, yy); cv.set(xx, yy, mix(d, c, alpha)); } }
+        } else { self.spr.blit_at(cv, x, y, None, alpha); }
+    }
+}
 thread_local! { static ACTORS: std::cell::RefCell<std::collections::HashMap<(u8, Pz, i32, i32), std::rc::Rc<Act2>>> = Default::default(); }
 
 fn kid(k: Kind) -> u8 { match k { Kind::Marigold => 0, Kind::Flytrap => 1, Kind::Mushroom => 2, Kind::Sundew => 3 } }
 fn actor(kind: Kind, pz: Pz, k: i32) -> std::rc::Rc<Act2> {
     ACTORS.with(|m| m.borrow_mut().entry((kid(kind), pz, k, 0)).or_insert_with(|| std::rc::Rc::new(actor_draw(kind, pz, k, k as f32))).clone())
 }
-/// half the size: the band's own scale (std 0.5, HD 1.0), for a crowd
+/// how many poses are cached, and their px
+#[cfg(test)]
+fn actors_stat() -> (usize, usize) { ACTORS.with(|m| { let m = m.borrow(); (m.len(), m.values().map(|a| a.pix.len() / 2 + a.spr.px.len()).sum()) }) }
+/// half the size: the band's own scale (std 0.5, HD 1.0), for a crowd; baked to a list of px
+/// (2000 poses at most, about 8 MB in HD: breath, blinks and glances multiply them)
 fn actor_s(kind: Kind, pz: Pz, k: i32) -> std::rc::Rc<Act2> {
-    ACTORS.with(|m| m.borrow_mut().entry((kid(kind), pz, k, 1)).or_insert_with(|| std::rc::Rc::new(actor_draw(kind, pz, 1, k as f32 * 0.5))).clone())
+    ACTORS.with(|m| {
+        let mut m = m.borrow_mut();
+        if m.len() > 2000 { m.clear(); }
+        m.entry((kid(kind), pz, k, 1)).or_insert_with(|| {
+            let mut a = actor_draw(kind, pz, 1, k as f32 * 0.5);
+            let mut all: std::collections::BTreeMap<(i32, i32), Rgb> = a.spr.px.iter().map(|(&p, &c)| (p, c)).collect();
+            for (&p, &c) in &a.spr.top { all.insert(p, c); }
+            a.pix = all.into_iter().map(|((x, y), c)| (x as i16, y as i16, c.map(|v| v.round().clamp(0.0, 255.0) as u8))).collect();
+            a.spr = Spr::new();
+            std::rc::Rc::new(a)
+        }).clone()
+    })
 }
 fn actor_draw(kind: Kind, pz: Pz, k: i32, s: f32) -> Act2 {
     let l = &light();
     let mut sp = Spr::new();
     let (base, rx0, ry0, p) = body_of(kind);
-    let (rx, ry) = (rx0 * s, ry0 * s);
+    let sq = pz.sq as f32; let tip = pz.tip as f32;
+    let (rx, ry) = (rx0 * s + sq * 0.5, ry0 * s - sq * 0.5);
     let bottom = if pz.sit { 0.0 } else { -2.0 * s };
     let (cx, cy) = (0.0f32, bottom - ry);
     let g1 = l.tone(hx(0x3f7a22), 0.5, None); let g2 = l.tone(hx(0x8cc85a), 1.0, None);
@@ -30,7 +60,7 @@ fn actor_draw(kind: Kind, pz: Pz, k: i32, s: f32) -> Act2 {
     let mut dew = vec![]; let mut crown = cy - ry;
     if kind == Kind::Sundew {
         let (st1, st2) = (l.tone(hx(0xA83838), 0.6, None), l.tone(hx(0xE06050), 1.0, None));
-        for i in 0..9 { let (sa, ca) = (-190.0 + i as f32 * 25.0f32).to_radians().sin_cos(); let r0 = ry * 0.75; let ln = (if i % 2 == 1 { 6.5 } else { 5.0 }) * s + 1.0;
+        for i in 0..9 { let (sa, ca) = (-190.0 + i as f32 * 25.0f32 + tip * 6.0).to_radians().sin_cos(); let r0 = ry * 0.75; let ln = (if i % 2 == 1 { 6.5 } else { 5.0 }) * s + 1.0;
             let (sx, sy) = (cx + ca * r0, cy - 0.5 * s + sa * r0);
             let st = (ln * 2.0) as i32; for j in 0..st { let u = j as f32 / st as f32; for o in 0..k { sp.p(sx + ca * ln * u + o as f32, sy + sa * ln * u, if u > 0.5 { st2 } else { st1 }); } }
             let tip = (sx + ca * ln, sy + sa * ln); crown = crown.min(tip.1); dew.push(tip); }
@@ -53,17 +83,18 @@ fn actor_draw(kind: Kind, pz: Pz, k: i32, s: f32) -> Act2 {
     blob(&mut sp, l, (cx, cy, rx, ry), base, p, &[], base);
     let top = cy - ry;
     let head = match kind {
-        Kind::Marigold => { for j in 0..2 * k { sp.p(cx, top - j as f32, g1); } petal(&mut sp, (cx, top - s + 1.0), -60.0, 4.5 * s + 1.0, 3.0 * s + 1.0, g1, g2, false); petal(&mut sp, (cx, top - s + 1.0), -130.0, 3.0 * s + 1.0, 2.4 * s + 1.0, g1, g2, false); top - 5.0 * s }
+        Kind::Marigold => { let n = 2 * k; for j in 0..n { sp.p(cx + (tip * j as f32 / n as f32).round(), top - j as f32, g1); }
+            let o = (cx + tip, top - s + 1.0); petal(&mut sp, o, -60.0 + tip * 16.0, 4.5 * s + 1.0, 3.0 * s + 1.0, g1, g2, false); petal(&mut sp, o, -130.0 + tip * 16.0, 3.0 * s + 1.0, 2.4 * s + 1.0, g1, g2, false); top - 5.0 * s }
         Kind::Flytrap => {
             let (pk1, pk2) = (l.tone(hx(0xC8505A), 0.6, None), l.tone(hx(0xF08A8A), 1.0, None));
             let (hcx, hcy) = (cx, top - s); let r = 7.5 * s + 0.5;
             for side in [-1.0f32, 1.0] {
-                let (uy, ux) = (-90.0 + side * 38.0f32).to_radians().sin_cos();
+                let (uy, ux) = (-90.0 + side * 38.0f32 + tip * 7.0).to_radians().sin_cos();
                 for yy in (hcy - r).floor() as i32 - 1..hcy.ceil() as i32 + 2 { for xx in (hcx - r).floor() as i32 - 1..(hcx + r).ceil() as i32 + 2 {
                     let (dx, dy) = (xx as f32 + 0.5 - hcx, yy as f32 + 0.5 - hcy); let along = dx * ux + dy * uy; let across = -dx * uy + dy * ux;
                     if along < 0.0 || along > r || across.abs() > r * 0.5 * (std::f32::consts::PI * (along / r).min(1.0)).sin().powf(0.6) + 0.3 { continue; }
                     sp.p(xx as f32, yy as f32, if across * side < 0.0 { if along < r * 0.75 { pk2 } else { pk1 } } else if side < 0.0 { g2 } else { g1 }); } }
-                for i in 0..4 { let t = (i as f32 + 0.7) / 4.2; let a = (-90.0 + side * 38.0f32).to_radians(); let off = r * 0.42 * (std::f32::consts::PI * t).sin().powf(0.6) + 1.2 * s;
+                for i in 0..4 { let t = (i as f32 + 0.7) / 4.2; let a = (-90.0 + side * 38.0f32 + tip * 7.0).to_radians(); let off = r * 0.42 * (std::f32::consts::PI * t).sin().powf(0.6) + 1.2 * s;
                     let (bx, by) = (hcx + a.cos() * r * t + (a + side * 1.57).cos() * off, hcy + a.sin() * r * t + (a + side * 1.57).sin() * off);
                     for o in 0..k { sp.p(bx + o as f32, by, l.tone(hx(0xE8F4C8), 1.0, None)); } }
             }
@@ -84,11 +115,11 @@ fn actor_draw(kind: Kind, pz: Pz, k: i32, s: f32) -> Act2 {
         Kind::Sundew => crown - 1.0,
     };
     outline(&mut sp);
-    let mut ey = (cy - 4.0 * s).round(); if kind == Kind::Mushroom { ey += (1.5 * s).round(); }
+    let mut ey = (cy - 4.0 * s).round(); if kind == Kind::Mushroom { ey += (1.5 * s).round(); } if pz.up { ey -= 1.0; }
     let fxo = (pz.gaze as f32 * s).round();
-    if s < 0.75 { face(&mut sp, cx + fxo, ey, pz.shut, false); } else if s < 1.5 { face(&mut sp, cx + fxo, ey, pz.shut, true); } else { face2(&mut sp, cx + fxo, ey, pz.shut); }
+    if s < 0.75 { face_m(&mut sp, cx + fxo, ey, pz.shut, false, pz.mo); } else if s < 1.5 { face_m(&mut sp, cx + fxo, ey, pz.shut, true, pz.mo); } else { face2(&mut sp, cx + fxo, ey, pz.shut); }
     for (tx, ty) in dew { let r = if s >= 2.0 { 2 } else { 0 }; for a in -r..=r.max(1) { for b in -r..=r.max(1) { if r > 0 && a * a + b * b > 5 { continue; } sp.over((tx + a as f32).round(), (ty + b as f32).round(), if a + b < -1 { hx(0xFFF4F4) } else if a + b < 1 { hx(0xF0A0A8) } else { hx(0xC85060) }); } } }
-    Act2 { spr: sp, head: head.floor() as i32 - 1, hand, lhand }
+    Act2 { spr: sp, pix: vec![], head: head.floor() as i32 - 1, hand, lhand }
 }
 /// the face at four times the band's pixels: eyes, glasses, a smile, a blush
 fn face2(sp: &mut Spr, cx: f32, ey: f32, shut: bool) {

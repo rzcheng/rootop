@@ -18,7 +18,7 @@
                                 6 need you             periscope 1                       study 5                                                     2 ? Fix login r… run python train.py --lr 3e… 43s  │5bc893c4ebcf25b4
                                 oldest 1m                                                                                                            3 ? Add search … write migrations/0042.sql    41s  │5f89713109d16116
                                                                                                                                                        +3 more · oldest 1m  │133888d2e2a7fd13
-             4 35s    1 1m    5 6s    6 1m  2 43s  │2b17df0bb9c3a7d5
+               4   3   1       5       6       2  │7a51cc98640faaec
                                                                                                                                                     api-server 7 ●2  demo-lab 10 ●2   web-app 8 ●1  │6db05903d1d0b1a5
                                                                                                                                                        Paginate or…     Cache token…     Fix date fo…  │a70e54f04e962539
                                                                                                                                                        think   75%      asks 6s          limited til…  │175101d500c20071
@@ -36,9 +36,9 @@
                                                                                                                                                        web     93%      Shrink bund…  │be1e7ab639f15cf7
                                                                                                                                                     demo-lab 10 ●2      read  │ecdede727bd91008
                                                                                                                                                        Write ablat…     Fix login r…  │ec965a025382ed79
-        engine 3                                           hot spring 1                                  dorm 2                                        quiet 6m         asks 43s  │78accc6fc657dbbf
+        engine 2                                           hot spring 1                                  dorm 2                                        quiet 6m         asks 43s  │78accc6fc657dbbf
                                                                                                                                                        Sweep learn…     Migrate to …  │c819f9e03f95e8d9
-                        3 41s                                                                                                                          write            work  │c3f3013f18d7c874
+                                                                                                                                                       write            work  │f405ef14bd326af1
                                                                                                                                                        Profile tra…     Add billing…  │c819f9e03f95e8d9
                                                                                                                                                        run              write   76%  │60051fd7cfd0eee1
                                                                                                                                                        Fix flaky s…     Dark mode f…  │c819f9e03f95e8d9
@@ -51,4 +51,4 @@
                                                                                                                                                     web-app $32       docs-site $14  │975acac57c359ba5
   │70cf138c33a77105
  swap 1.2/4G           cpu 47% · load 5.2 · 612 procs  8P 4E  │c1b86efd9e7290ad
-art 400x208 at 0,1 200x52 cells: e53b0f78a6569f55
+art 400x208 at 0,1 200x52 cells: b84cb3acd32ec85c

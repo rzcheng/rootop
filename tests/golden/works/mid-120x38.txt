@@ -13,9 +13,9 @@
                                                             mem 24.1/36G  │a8595909a93579e5
   │77e53412dda315dd
                                                                                1 ? Split use… fetch docs.example.c… 1m  │a70e007fd4d0d553
-          3 need you           study 6                                         2 ? Fix login… run python train.py… 43s  │808bf55e1dd31c9b
-          oldest 1m                                                              +4 more · oldest 1m  │4bb9e8ff8a7a951a
-            2       1                                         3  │9481510f111ac14a
+          4 need you           study 6                                         2 ? Fix login… run python train.py… 43s  │808bf55e1dd31c9b
+          oldest 1m                                                              +4 more · oldest 1m  │07bd252362b6c445
+           2   3   1   4  │32a57894f99830e0
                                                                               api-server 7 ●2      demo-lab 10 ●2  │59104eb3dc072150
                                                                                  Paginate o… 75%      Tidy data … 28%  │5dc3682db630c18a
                                                                                  Fix N+1 in… 35s      Port eval … 42%  │6201cf5cd47e2616
@@ -36,4 +36,4 @@
   │30df71d32d437145
   │30df71d32d437145
  swap 1.2/4G     cpu 47% · load 5.2 · 612 procs  8P 4E  │cfd06979fd62d2f5
-art 240x148 at 0,1 120x37 cells: 8af04177a686f74c
+art 240x148 at 0,1 120x37 cells: 2edc874623dc4312

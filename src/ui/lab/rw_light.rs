@@ -59,7 +59,7 @@ impl Sc {
             R::Engine => { let h = qz(cx.m.cpu.clamp(0.0, 1.0)); ls.push(Lt { x: x0 as f32 + 18.0, y: (f - 10) as f32, r: 34.0 + 10.0 * h, c: lc(0xff8040, 1.0), s: 0.45 + 0.55 * h }); }
             R::Lounge => { ls.push(Lt { x: (x0 + x1) as f32 / 2.0, y: (f - 3) as f32, r: (x1 - x0) as f32 * 0.55, c: col, s: 0.35 }); }
             R::Dorm => { ls.push(Lt { x: (x0 + x1) as f32 / 2.0 + 20.0, y: c as f32 + 6.0, r: 40.0, c: lc(0x9ab0ff, 0.6), s: 0.6 }); }
-            R::Web => { let sx = cx.rw.scope as f32; ls.push(Lt { x: sx + 6.0, y: (f - 16) as f32, r: 18.0, c: lc(0xa0e0ff, 1.0), s: 0.7 * on }); }
+            R::Web => { let sx = cx.rw.scope as f32; ls.push(Lt { x: sx + 8.0, y: (f - 11) as f32, r: 18.0, c: lc(0xa0e0ff, 1.0), s: 0.7 * on }); }
             R::Meet => { ls.push(Lt { x: x1 as f32 - 22.0, y: (f - 12) as f32, r: 30.0, c: lc(0xffb030, 1.0), s: 0.5 + 0.3 * on }); }
             _ => {}
         }
@@ -104,16 +104,20 @@ impl Sc {
     /// draw one agent, then settle its colour: only a waiting agent keeps full saturation (the warm budget is theirs)
     fn rw_agent_toned(&mut self, cx: &Cx, i: usize) {
         let a = cx.ats[i]; let k = self.k; let (bx0, by0, bx1, by1) = ((a.x as i32 - 12) * k, (a.y as i32 - 28) * k, (a.x as i32 + 12) * k, (a.y as i32 + 3) * k);
-        let (bx0, by0, bx1, by1) = (bx0.max(0), by0.max(0), bx1.min(self.cv.w), by1.min(self.cv.h)); if bx1 <= bx0 || by1 <= by0 { self.rw_agent(cx, i); return; }
+        let (bx0, by0, bx1, by1) = (bx0.max(0), by0.max(0), bx1.min(self.cv.w), by1.min(self.cv.h)); if bx1 <= bx0 || by1 <= by0 { self.rw_agent(cx, i, 0); return; }
         let w = (bx1 - bx0) as usize; let mut before = Vec::with_capacity(w * (by1 - by0) as usize);
         for y in by0..by1 { let o = (y * self.cv.w + bx0) as usize; before.extend_from_slice(&self.cv.px[o..o + w]); }
-        self.rw_agent(cx, i);
+        self.rw_agent(cx, i, 0);
         let wait = a.act == Act::Wait && a.st != St::Out; let nap = a.act == Act::Nap;
         let (sat, dark) = if wait { (1.12, 1.0) } else if nap { (0.45, 0.82) } else { (0.62, 0.96) };
         for y in by0..by1 { for x in bx0..bx1 { let j = ((y - by0) as usize) * w + (x - bx0) as usize; let i2 = (y * self.cv.w + x) as usize; let p = self.cv.px[i2];
             if p == before[j] { continue; } let l = 0.3 * p[0] + 0.59 * p[1] + 0.11 * p[2];
             self.cv.px[i2] = [((l + (p[0] - l) * sat) * dark).clamp(0.0, 255.0), ((l + (p[1] - l) * sat) * dark).clamp(0.0, 255.0), ((l + (p[2] - l) * sat) * dark).clamp(0.0, 255.0)]; } }
     }
+    /// what an agent handles (bells, books, hammers), over every agent's sprite, in its own colour
+    fn rw_agent_props(&mut self, cx: &Cx, i: usize) { self.rw_agent(cx, i, 1); }
+    /// what gives light round an agent (sparks, rings, Zzz, bees): over everything in its room
+    fn rw_agent_glow(&mut self, cx: &Cx, i: usize) { self.rw_agent(cx, i, 2); }
 }
 
 /// A light key: what a room's light is computed from (it is recomputed only when this changes).

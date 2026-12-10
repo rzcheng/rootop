@@ -423,3 +423,57 @@ fn the_crust_meets_the_garden_at_any_height() {
         }
     }
 }
+
+/// Every agent sitting or standing still is alive: over 8 s at 8 fps the picture round each one
+/// changes again and again (breath, blinks, its sprout, its work), and no two neighbours change
+/// in step. Standard and HD.
+#[test]
+fn every_agent_moves() {
+    let c = crowd(T0 + 30.0);
+    for hd in [true, false] {
+        let k = if hd { 2 } else { 1 };
+        let mut v = View::default();
+        let mut boxes: Vec<(String, (f32, f32), Vec<u64>)> = vec![];
+        for j in 0..64 {
+            let t = 30.0 + j as f64 / 8.0;
+            frame(&c, &mut v, (200, 53), (true, hd), t);
+            if j == 0 {
+                for id in v.cabinet.clone() {
+                    if let Some((x, y, _)) = v.live.sprite(&id, t) {
+                        boxes.push((id, (x, y), vec![]));
+                    }
+                }
+            }
+            for (id, (x0, y0), hs) in &mut boxes {
+                // (only those that stay put the whole time)
+                let Some((x, y, _)) = v.live.sprite(id, t) else { hs.clear(); continue };
+                if (x - *x0).abs() > 0.01 || (y - *y0).abs() > 0.01 { hs.push(u64::MAX - j); continue; }
+                let (bx, by) = ((*x0 as i32) * k, (*y0 as i32) * k);
+                let mut h = 0xcbf29ce484222325u64;
+                for yy in (by - 24 * k).max(0)..(by + k).min(v.art.h) {
+                    for xx in (bx - 6 * k).max(0)..(bx + 7 * k).min(v.art.w) {
+                        for ch in v.art.px[(yy * v.art.w + xx) as usize] { h = (h ^ ch.to_bits() as u64).wrapping_mul(0x100000001b3); }
+                    }
+                }
+                hs.push(h);
+            }
+        }
+        let still: Vec<_> = boxes.iter().filter(|b| b.2.len() == 64 && b.2.iter().all(|h| *h < u64::MAX - 64)).collect();
+        assert!(still.len() >= 10, "hd={hd}: {} agents sat still", still.len());
+        let mut pats = vec![];
+        for (id, p, hs) in &still {
+            let ch: Vec<bool> = hs.windows(2).map(|w| w[0] != w[1]).collect();
+            let n = ch.iter().filter(|c| **c).count();
+            assert!(n >= 6, "hd={hd}: {id} at {p:?} changed in only {n} of 63 frames");
+            pats.push((p.1, p.0, ch));
+        }
+        pats.sort_by(|a, b| a.partial_cmp(b).unwrap());
+        for w in pats.windows(2) {
+            // (where something round them moves every frame, a fire or a bell, there is no step)
+            let busy = |c: &Vec<bool>| c.iter().filter(|x| **x).count() > 56;
+            if w[0].0 == w[1].0 && !busy(&w[0].2) && !busy(&w[1].2) {
+                assert_ne!(w[0].2, w[1].2, "hd={hd}: neighbours at {:?} and {:?} move in step", (w[0].1, w[0].0), (w[1].1, w[1].0));
+            }
+        }
+    }
+}
