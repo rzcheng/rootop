@@ -182,8 +182,8 @@ pub(crate) struct Live {
     ags: Vec<Ag>,
     pace: Vec<Pace>,
     tidy_t: f64,
-    /// the soil and the board's root cage, painted once per layout (they never change)
-    soil: Vec<Rgb>,
+    /// the still picture under the agents, painted once per layout and lit per room
+    ground: Ground,
     /// calm: what the last frame showed (it is drawn again only when that changes)
     calm_sig: u64,
     /// the frame: the picture, and the words over it
@@ -195,7 +195,7 @@ pub(crate) struct Live {
 
 impl Default for Live {
     fn default() -> Live {
-        Live { z: None, k: 0, rw: None, sim: None, ids: vec![], ags: vec![], pace: vec![], tidy_t: 0.0, soil: vec![], calm_sig: 0, cv: Canvas::new(1, 1), tx: vec![], moving: false }
+        Live { z: None, k: 0, rw: None, sim: None, ids: vec![], ags: vec![], pace: vec![], tidy_t: 0.0, ground: Ground::default(), calm_sig: 0, cv: Canvas::new(1, 1), tx: vec![], moving: false }
     }
 }
 
@@ -409,6 +409,7 @@ impl Live {
 /// pasted at the top (its own pixels: the Sky Garden as drawn for this frame).
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn live_frame(l: &mut Live, z: LiveSize, k: i32, agents: &[LiveAg], m: &LiveMach, garden: &Canvas, t: f64, hour: f64, calm: bool) {
+    let mut lap = Lap::start();
     // calm: still between changes (the same picture until what it shows changes)
     if calm {
         use std::hash::{Hash, Hasher};
@@ -436,18 +437,7 @@ pub(crate) fn live_frame(l: &mut Live, z: LiveSize, k: i32, agents: &[LiveAg], m
         l.k = k;
         l.rw = Some(rw_of(z));
         l.sim = None;
-        let (cols, rows) = z.cells();
-        let mut s = Sc::new(cols, rows, k, false, 0.0);
-        s.top = 0;
-        s.cv.px.iter_mut().for_each(|p| *p = [-1.0; 3]);
-        s.rw_soil(l.rw.as_ref().unwrap());
-        s.rw_cage(l.rw.as_ref().unwrap());
-        s.rw_rootlets(l.rw.as_ref().unwrap());
-        if k == 2 {
-            let rw = l.rw.as_ref().unwrap();
-            hd_finish(&mut s.cv, (0, rw.crust, rw.w, rw.h), None);
-        }
-        l.soil = std::mem::take(&mut s.cv.px);
+        l.ground = Ground::paint(l.rw.as_ref().unwrap(), z, k);
     }
     // who is here: new agents come in by the hatch, gone ones leave by it
     let fresh = l.sim.is_none();
@@ -523,29 +513,29 @@ pub(crate) fn live_frame(l: &mut Live, z: LiveSize, k: i32, agents: &[LiveAg], m
             l.rebuild(t);
         }
     }
+    lap.at("pre");
     // the frame (as the mock's rw_frame, but the garden is the real one and the board is drawn
     // by the view)
     let rw = l.rw.as_ref().unwrap();
     let sim = l.sim.as_ref().unwrap();
     let ags = &l.ags;
     let (cols, rows) = z.cells();
-    let mut s = Sc::new(cols, rows, k, !(6.0..=20.0).contains(&hour), t);
+    let mut s = Sc::new(1, 1, k, !(6.0..=20.0).contains(&hour), t);
+    // (the last frame's canvas, drawn over: no new 4 MB a frame)
+    let (cw, ch) = (cols * 2 * k, rows * 4 * k);
+    s.cv = std::mem::replace(&mut l.cv, Canvas::new(1, 1));
+    if (s.cv.w, s.cv.h) != (cw, ch) {
+        s.cv = Canvas::new(cw, ch);
+    }
+    (s.cols, s.rows) = (cols, rows);
     s.top = 0;
     s.strip = 0;
     RWZ.with(|zz| zz.set(rw.z == Sz4::Mid));
-    paste(&mut s, garden, 0);
-    // the soil (whole rows from the crust down) and the cage's roots poking up into the garden
+    // the garden at the top (black under it, where it does not reach), then the ground, lit
     let w = s.cv.w as usize;
     let crust = (rw.crust * k) as usize;
-    for y in (rw.crust - 10).max(0) as usize * k as usize..crust {
-        for x in 0..w {
-            let c = l.soil[y * w + x];
-            if c[0] >= 0.0 {
-                s.cv.px[y * w + x] = c;
-            }
-        }
-    }
-    s.cv.px[crust * w..].copy_from_slice(&l.soil[crust * w..]);
+    s.cv.px[(garden.h.max(0) as usize).min(crust) * w..crust * w].iter_mut().for_each(|p| *p = [0.0; 3]);
+    paste(&mut s, garden, 0);
     let ats: Vec<At> = (0..ags.len()).map(|i| sim.at(i, t)).collect();
     let (mut ask, mut turn, mut subs) = (0, 0, 0u16);
     for (i, a) in ats.iter().enumerate() {
@@ -563,43 +553,66 @@ pub(crate) fn live_frame(l: &mut Live, z: LiveSize, k: i32, agents: &[LiveAg], m
     let mach = mach_of(m);
     let mut cx = Cx { t0: t, rw, sim, ags, ats: &ats, m: &mach, t, ask, turn, oldest: 0.0, subs };
     cx.oldest = (0..ags.len()).filter(|&i| ats[i].act == Act::Wait && ats[i].st != St::Out).map(|i| cx.wait_age(i)).fold(0.0, f64::max);
-    for q in &rw.rooms {
-        s.rw_room_back(q, &cx);
-        s.rw_room_lamps(q);
+    lap.at("soil");
+    let g = &mut l.ground;
+    g.relight(&s, &cx);
+    lap.at("relight");
+    // the cage's roots poke up into the garden; from the crust down, whole rows
+    for y in (rw.crust - 10).max(0) as usize * k as usize..crust {
+        for x in 0..w {
+            let c = g.lit[y * w + x];
+            if c[0] >= 0.0 {
+                s.cv.px[y * w + x] = c;
+            }
+        }
     }
-    s.rw_shafts(rw);
+    s.cv.px[crust * w..].copy_from_slice(&g.lit[crust * w..]);
+    lap.at("copy");
+    // what moves behind the agents: drawn flat, then given the HD finish and the room's light
+    // (the cached light, only where it drew)
+    for q in &rw.rooms {
+        s.rw_room_anim(q, &cx);
+    }
+    let (rx0, ry0, rx1, ry1) = (0, rw.tiers[0].0, rw.vault.0, rw.boil.1);
     if k == 2 {
-        let top = rw.tiers[0].0;
-        hd_finish(&mut s.cv, (0, top, rw.vault.0, rw.boil.1), None);
+        hd_finish(&mut s.cv, (rx0, ry0, rx1, ry1), Some((&g.lit, 0)));
     }
-    for q in &rw.rooms {
-        s.rw_light_room(q, &cx, None);
-    }
+    g.light(&mut s.cv, rw, (&g.lit, 0));
     s.rw_artery(&cx);
-    s.rw_net(&cx);
+    lap.at("anim");
+    // the agents (not lit: they are the brightest things in their rooms)
     let mut ord: Vec<usize> = (0..ags.len()).collect();
     ord.sort_by_key(|&i| (ats[i].st != St::Parked, (ats[i].y * 4.0) as i32, (ats[i].x * 4.0) as i32));
     for &i in &ord {
         s.rw_agent_toned(&cx, i);
     }
-    let snap = s.cv.px.clone();
+    lap.at("agents");
+    // what stands in front of them, finished and lit the same way (where it drew over the rooms
+    // as they were before it)
+    let (a0, a1) = ((ry0 * k * s.cv.w) as usize, (ry1 * k * s.cv.w) as usize);
+    g.snap.clear();
+    g.snap.extend_from_slice(&s.cv.px[a0..a1]);
     for q in &rw.rooms {
         s.rw_room_front(q, &cx);
     }
     if k == 2 {
-        hd_finish(&mut s.cv, (0, rw.tiers[0].0, rw.vault.0, rw.boil.1), Some(&snap));
+        hd_finish(&mut s.cv, (rx0, ry0, rx1, ry1), Some((&g.snap, a0)));
     }
+    g.light(&mut s.cv, rw, (&g.snap, a0));
+    lap.at("front+light");
     for q in &rw.rooms {
-        s.rw_light_room(q, &cx, Some(&snap));
         s.rw_bulbs(q, &cx);
     }
+    s.rw_net(&cx);
     s.rw_boiler(&cx);
     if k == 2 {
         hd_finish(&mut s.cv, (0, rw.boil.1, rw.vault.0, rw.boil.3), None);
     }
+    lap.at("boiler");
     s.rw_flask(&cx);
     s.rw_vein(&cx);
     s.rw_surface(&cx);
+    lap.at("flaskvein");
     let open = ats.iter().any(|a| a.st == St::Walk && (a.x - rw.hatch as f32).abs() < 2.0 && a.y < rw.tiers[0].0 as f32 + 4.0);
     s.rw_hatch(rw, if open { 1.0 } else { 0.0 }, sim.wait_lit(t));
     // room names, small, on each room's top beam
@@ -635,9 +648,92 @@ pub(crate) fn live_frame(l: &mut Live, z: LiveSize, k: i32, agents: &[LiveAg], m
             s.tp(bx, by + 2, "no one waits", DIM_T, 0.0);
         }
     }
+    lap.at("rest");
     l.moving = ats.iter().any(|a| a.st != St::Parked && a.st != St::Out);
     l.tx = s.tx.drain(..).map(|x| LiveTx { x: x.x, y: x.y, s: x.s, c: x.c, pill: x.pill, bold: x.bold }).collect();
     l.cv = s.cv;
+}
+
+/// The still picture under the agents: the soil, each room's walls and still things, the shafts,
+/// painted once per layout; each room's light, kept as a multiplier per device px and computed
+/// again only when what it comes from changes (see `room_light`).
+#[derive(Default)]
+struct Ground {
+    /// unlit (-1: nothing here, the garden shows)
+    flat: Vec<Rgb>,
+    /// the light: a multiplier per device px (1 outside the rooms)
+    lmap: Vec<Rgb>,
+    /// flat × lmap
+    lit: Vec<Rgb>,
+    /// each room's light key
+    keys: Vec<u64>,
+    /// the rooms as they were before the things in front of the agents (a frame's scratch)
+    snap: Vec<Rgb>,
+    w: i32,
+    k: i32,
+}
+
+impl Ground {
+    fn paint(rw: &Rw, z: LiveSize, k: i32) -> Ground {
+        let (cols, rows) = z.cells();
+        let mut s = Sc::new(cols, rows, k, false, 0.0);
+        s.top = 0;
+        s.cv.px.iter_mut().for_each(|p| *p = [-1.0; 3]);
+        s.rw_soil(rw);
+        s.rw_cage(rw);
+        s.rw_rootlets(rw);
+        if k == 2 {
+            hd_finish(&mut s.cv, (0, rw.crust, rw.w, rw.h), None);
+        }
+        for q in &rw.rooms {
+            s.rw_room_static(q, rw);
+            s.rw_room_lamps(q);
+        }
+        s.rw_shafts(rw);
+        if k == 2 {
+            hd_finish(&mut s.cv, (0, rw.tiers[0].0, rw.vault.0, rw.boil.1), None);
+        }
+        let n = s.cv.px.len();
+        Ground { lit: s.cv.px.clone(), flat: s.cv.px, lmap: vec![[1.0; 3]; n], keys: vec![u64::MAX; rw.rooms.len()], snap: vec![], w: s.cv.w, k }
+    }
+    /// Each room's light, again where it changed.
+    fn relight(&mut self, s: &Sc, cx: &Cx) {
+        let (w, k) = (self.w, self.k);
+        for (ri, q) in cx.rw.rooms.iter().enumerate() {
+            let (r, amb, ls) = s.room_light(q, cx);
+            let key = light_key(r, amb, &ls);
+            if key == self.keys[ri] {
+                continue;
+            }
+            self.keys[ri] = key;
+            light_map(&mut self.lmap, w, k, r, amb, &ls);
+            for y in r.1 * k..r.3 * k {
+                let o = (y * w) as usize;
+                for i in o + (r.0 * k) as usize..o + (r.2 * k) as usize {
+                    let (p, l) = (self.flat[i], self.lmap[i]);
+                    self.lit[i] = [(p[0] * l[0]).min(255.0), (p[1] * l[1]).min(255.0), (p[2] * l[2]).min(255.0)];
+                }
+            }
+        }
+    }
+    /// Light what was drawn in the rooms this frame: where it differs from `under` (what was
+    /// there before it was drawn; its first px is px `off` of the canvas).
+    fn light(&self, cv: &mut Canvas, rw: &Rw, (under, off): (&[Rgb], usize)) {
+        let (w, k) = (self.w, self.k);
+        for q in &rw.rooms {
+            let (x0, y0, x1, y1) = (q.x0 + 3, q.ceil + 3, q.x1 - 3, q.fy);
+            for y in y0 * k..y1 * k {
+                let o = (y * w) as usize;
+                for i in o + (x0 * k) as usize..o + (x1 * k) as usize {
+                    let p = cv.px[i];
+                    if p != under[i - off] {
+                        let l = self.lmap[i];
+                        cv.px[i] = [(p[0] * l[0]).min(255.0), (p[1] * l[1]).min(255.0), (p[2] * l[2]).min(255.0)];
+                    }
+                }
+            }
+        }
+    }
 }
 
 /// HD finish for art drawn on the standard grid (each standard px a flat 2×2 block): a rim one
@@ -645,8 +741,9 @@ pub(crate) fn live_frame(l: &mut Live, z: LiveSize, k: i32, agents: &[LiveAg], m
 /// contact shadow on what lies under it) and a fine grain on flat surfaces, so the rooms read at
 /// the garden's resolution. Blocks that are not flat (drawn at device px already: glows, agents,
 /// light pools) are left alone. `x0..x1`, `y0..y1`: standard px; `only`: blocks to touch (those
-/// a layer changed), else all.
-fn hd_finish(cv: &mut Canvas, (x0, y0, x1, y1): (i32, i32, i32, i32), only: Option<&[Rgb]>) {
+/// a layer changed: where they differ from this picture, whose first px is the canvas's px
+/// `.1`), else all.
+fn hd_finish(cv: &mut Canvas, (x0, y0, x1, y1): (i32, i32, i32, i32), only: Option<(&[Rgb], usize)>) {
     let w = cv.w as usize;
     let lum = |c: Rgb| c[0] * 0.299 + c[1] * 0.587 + c[2] * 0.114;
     let (x0, y0) = (x0.max(1), y0.max(1));
@@ -660,7 +757,7 @@ fn hd_finish(cv: &mut Canvas, (x0, y0, x1, y1): (i32, i32, i32, i32), only: Opti
         for bx in (x0..x1).rev() {
             let (i, j) = ((by * 2) as usize * w + (bx * 2) as usize, (by * 2 + 1) as usize * w + (bx * 2) as usize);
             let c = px[i];
-            if px[i + 1] != c || px[j] != c || px[j + 1] != c || only.is_some_and(|m| m[i] == c) {
+            if px[i + 1] != c || px[j] != c || px[j + 1] != c || only.is_some_and(|(m, o)| m[i - o] == c) {
                 continue;
             }
             let (l, up, left) = (lum(c), lum(px[i - w]), lum(px[i - 1]));
@@ -752,4 +849,47 @@ mod live_tests {
         assert!(arrived, "the newcomer came in by the hatch");
         assert!(left_by_hatch, "the one who left went by the hatch");
     }
+}
+
+/// Where a frame's time goes (tests only: `works_bench` prints it).
+struct Lap {
+    #[cfg(test)]
+    t: std::time::Instant,
+}
+
+impl Lap {
+    fn start() -> Lap {
+        Lap {
+            #[cfg(test)]
+            t: std::time::Instant::now(),
+        }
+    }
+    #[allow(unused_variables)]
+    fn at(&mut self, stage: &'static str) {
+        #[cfg(test)]
+        {
+            let e = self.t.elapsed().as_secs_f64();
+            self.t = std::time::Instant::now();
+            PROF.with(|p| {
+                let mut p = p.borrow_mut();
+                match p.iter_mut().find(|x| x.0 == stage) {
+                    Some(x) => (x.1, x.2) = (x.1 + e, x.2 + 1),
+                    None => p.push((stage, e, 1)),
+                }
+            });
+        }
+    }
+}
+
+#[cfg(test)]
+thread_local! { static PROF: std::cell::RefCell<Vec<(&'static str, f64, u32)>> = Default::default(); }
+
+/// Prints (and forgets) where the frames' time went, by stage.
+#[cfg(test)]
+pub(crate) fn prof_dump() {
+    PROF.with(|p| {
+        for x in p.borrow_mut().drain(..) {
+            println!("  {:>12} {:.3} ms", x.0, x.1 * 1000.0 / x.2 as f64);
+        }
+    });
 }

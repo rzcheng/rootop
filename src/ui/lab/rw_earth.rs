@@ -33,12 +33,12 @@ impl Sc {
                 for i in 0..6 { let (sx, sy) = (x0 + 6 + (hsh(i, 41) * (x1 - x0 - 12) as f32) as i32, c + 4 + (hsh(i, 42) * 10.0) as i32); let b = hx(0x4a4038); self.ell(sx as f32, sy as f32, 1.6, 1.1, &|nx, ny, _, _, _| Some(if nx + ny < 0.0 { mix(b, WHITE, 0.1) } else { b })); } }
             _ => {}
         }
-        if r == R::Dorm { // glow-worms on threads, the dorm's own night sky
-            for i in 0..((x1 - x0) / 5) { let gx = x0 + 4 + (hsh(i, 60) * (x1 - x0 - 8) as f32) as i32; let len = 2 + (hsh(i, 61) * 9.0) as i32; let a = 0.45 + 0.45 * ((self.t * 0.5 + hsh(i, 62) as f64 * 9.0).sin() * 0.5 + 0.5) as f32;
-                self.r(gx, c + 2, gx + 1, c + 2 + len, mix(earth(r, 0), WHITE, 0.08)); self.pa1(gx, c + 2 + len, hx(0x9af0d8), a); } }
+        if r == R::Dorm { // glow-worms' threads (the worms glow in rw_room_anim)
+            for i in 0..((x1 - x0) / 5) { let gx = x0 + 4 + (hsh(i, 60) * (x1 - x0 - 8) as f32) as i32; let len = 2 + (hsh(i, 61) * 9.0) as i32;
+                self.r(gx, c + 2, gx + 1, c + 2 + len, mix(earth(r, 0), WHITE, 0.08)); } }
         // rootlets hanging from the ceiling, a lighter tip; a slow sway
         let n = ((x1 - x0) / 14).max(2);
-        for i in 0..n { let rx = x0 + 6 + (hsh(i + r as i32 * 17, 90) * (x1 - x0 - 12) as f32) as i32; let len = 3.0 + hsh(i, 91 + r as i32) * 6.0; let sw = ((self.t * 0.4 + i as f64).sin() * 0.6) as f32;
+        for i in 0..n { let rx = x0 + 6 + (hsh(i + r as i32 * 17, 90) * (x1 - x0 - 12) as f32) as i32; let len = 3.0 + hsh(i, 91 + r as i32) * 6.0; let sw = 0.0f32;
             self.ln((rx as f32, c as f32 + 1.0), (rx as f32 + sw + 0.8, c as f32 + 1.0 + len), ROOT[1], 0.8); self.p1((rx as f32 + sw + 0.8) as i32, (c as f32 + 1.0 + len) as i32, ROOT[3]); }
     }
     /// the frame: a soil lip for a ceiling with rounded corners, root posts, a root-wood floor beam

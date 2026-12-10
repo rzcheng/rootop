@@ -100,11 +100,10 @@ impl Sc {
         let s = format!("mem {:.1}/{:.0}G", m.mem, m.mem_tot); let pc = if m.press == 0 { DIM_T } else if m.press == 1 { AMBER } else { hx(0xF2503A) };
         let lx = (x1 - 2 * s.chars().count() as i32 - 14) / 2 * 2; self.tp(lx, rw.crust + 2, &s, SEC, 0.6); if m.press > 0 { self.tp(lx - 18, rw.crust + 2, if m.press == 1 { "squeezed" } else { "pressure!" }, pc, 0.6); }
     }
-    // ------------------------------------------------------------ network: capsules up and down two tubes (fixed spacing and speed; size = rate)
+    // ------------------------------------------------------------ network: capsules up and down the periscope room's two tubes (fixed spacing and speed; size = rate)
     fn rw_net(&mut self, cx: &Cx) {
         let rw = cx.rw; let Some(q) = rw.room(R::Web) else { return }; let (xa, xb) = (q.x1 - 8, q.x1 - 5); let (ytop, ybot) = (rw.crust - 6, q.fy);
-        for x in [xa, xb] { self.r(x - 1, ytop, x + 2, ybot, mix(GLASS_IN, INK, 0.1)); self.r(x - 1, ytop, x, ybot, GLASS_MID); self.r(x + 1, ytop, x + 2, ybot, GLASS_DARK); let mut y = ytop + 4; while y < ybot { self.r(x - 2, y, x + 3, y + 1, BRASS[1]); y += 11; } }
-        self.r(xa - 3, ytop - 3, xb + 4, ytop, BRASS[2]); self.r(xa - 3, ytop - 3, xb + 4, ytop - 2, BRASS[3]);
+        // (the tubes are the periscope room's: rw_room_static)
         let (o, i) = (cx.m.net, cx.m.net_in);
         for (x, rate, up) in [(xa, o, true), (xb, i, false)] { if rate < 0.02 { continue; } let sz = ((rate.ln_1p() / 3.0).clamp(0.15, 1.0) * 3.0).round() as i32 + 1; let br = (rate.ln_1p() / 3.0).clamp(0.3, 1.0);
             let span = (ybot - ytop) as f64; let mut j = 0.0; while j < span { let u = (j + self.t * 12.0).rem_euclid(span); let y = if up { ybot as f64 - u } else { ytop as f64 + u } as i32;
