@@ -300,6 +300,19 @@ fn mach_of(m: &LiveMach) -> Mach {
 }
 
 impl Live {
+    /// Where agent `id` sits at work (its feet, standard px), None unless it is parked working
+    #[cfg(test)]
+    pub fn at_work(&self, id: &str, t: f64) -> Option<(f32, f32)> {
+        let i = self.ids.iter().position(|x| x == id)?;
+        let a = self.sim.as_ref()?.at(i, t);
+        (a.st == St::Parked && a.act == Act::Work).then_some((a.x, a.y))
+    }
+    /// Each room's inside (std px: x0, ceiling, x1, floor) and which tier it is in, top first
+    #[cfg(test)]
+    pub fn rooms(&self) -> Vec<(usize, (i32, i32, i32, i32))> {
+        let Some(rw) = self.rw.as_ref() else { return vec![] };
+        rw.rooms.iter().map(|q| (rw.tiers.iter().position(|t| t.1 == q.fy).unwrap_or(0), (q.x0 + 3, q.ceil + 3, q.x1 - 3, q.fy))).collect()
+    }
     /// Where agent `id` stands (standard px of the scene: its feet) and the top of the tier it
     /// stands in; None when it is out of sight (up the hatch, or not drawn yet).
     pub fn sprite(&self, id: &str, t: f64) -> Option<(f32, f32, i32)> {
@@ -588,6 +601,7 @@ pub(crate) fn live_frame(l: &mut Live, z: LiveSize, k: i32, agents: &[LiveAg], m
     let nf = night_of(hour);
     let mut s = Sc::new(1, 1, k, nf > 0.5, t);
     s.nf = nf;
+    s.dusk = { let w = crate::ui::hd::rig::weights(hour); w[1] + w[3] };
     // the strain level, eased as the garden's fire is (never a step)
     // (it rises over 2.5 s and falls over 6: the garden clears first, then the ground cools)
     let h0 = l.heat.0;
@@ -616,7 +630,8 @@ pub(crate) fn live_frame(l: &mut Live, z: LiveSize, k: i32, agents: &[LiveAg], m
     let ats: Vec<At> = (0..ags.len()).map(|i| sim.at(i, t)).collect();
     let (mut ask, mut turn, mut subs) = (0, 0, 0u16);
     for (i, a) in ats.iter().enumerate() {
-        if a.act == Act::Wait && a.st != St::Out {
+        // (every one waiting counts, whether the porch has a place to draw it or not)
+        if a.act == Act::Wait {
             if ags[i].wk == Wk::Ask {
                 ask += 1
             } else {
@@ -630,7 +645,7 @@ pub(crate) fn live_frame(l: &mut Live, z: LiveSize, k: i32, agents: &[LiveAg], m
     let mut mach = mach_of(m);
     mach.heat = l.heat.0;
     let mut cx = Cx { t0: t, rw, sim, ags, ats: &ats, m: &mach, t, ask, turn, oldest: 0.0, subs };
-    cx.oldest = (0..ags.len()).filter(|&i| ats[i].act == Act::Wait && ats[i].st != St::Out).map(|i| cx.wait_age(i)).fold(0.0, f64::max);
+    cx.oldest = (0..ags.len()).filter(|&i| ats[i].act == Act::Wait).map(|i| cx.wait_age(i)).fold(0.0, f64::max);
     lap.at("soil");
     let g = &mut l.ground;
     g.relight(&s, &cx);
@@ -731,23 +746,8 @@ pub(crate) fn live_frame(l: &mut Live, z: LiveSize, k: i32, agents: &[LiveAg], m
             s.tp(lx + 2 * q.name.chars().count() as i32 + 2, ly, &n.to_string(), SEC, 0.5);
         }
     }
-    // the porch's board (the smaller layout: one line on its top beam, so the chips have the
-    // room under the ceiling)
-    if let Some(q) = rw.room(R::Front) {
-        let (bx, by) = (porch_board(q).0 + 2, q.ceil + 4);
-        let n = ask + turn;
-        if rw.z == Sz4::Mid {
-            let ly = ((q.ceil + 2 + 3) / 4) * 4; let lx = q.x0 + 6 + (q.x0 + 6) % 2;
-            if n > 0 { s.tb(lx, ly, &format!("{n} need you"), AMBER, 0.0); s.tp(lx + 2 * (format!("{n} need you").chars().count() as i32 + 1), ly, &format!("· {}", age_s(cx.oldest)), age_c(cx.oldest), 0.0); }
-            else { s.tp(lx, ly, "all clear", hx(0x8acb6a), 0.0); }
-        } else if n > 0 {
-            s.tb(bx, by - 2, &format!("{n} need you"), AMBER, 0.0);
-            s.tp(bx, by + 2, &format!("oldest {}", age_s(cx.oldest)), age_c(cx.oldest), 0.0);
-        } else {
-            s.tp(bx, by - 2, "all clear", hx(0x8acb6a), 0.0);
-            s.tp(bx, by + 2, "no one waits", DIM_T, 0.0);
-        }
-    }
+    // the porch's count, on its top beam: every one waiting, drawn or not
+    s.porch_line(rw, ask + turn, cx.oldest);
     lap.at("rest");
     l.moving = ats.iter().any(|a| a.st != St::Parked && a.st != St::Out);
     l.tx = s.tx.drain(..).map(|x| LiveTx { x: x.x, y: x.y, s: x.s, c: x.c, pill: x.pill, bold: x.bold }).collect();
@@ -762,6 +762,17 @@ fn ramp(x: f32, pts: &[(f32, f32)]) -> f32 {
 }
 
 impl Sc {
+    /// The porch's count, one line on its top beam from right of the hatch (over number 1): "N
+    /// need you · oldest 4m", or "all clear".
+    fn porch_line(&mut self, rw: &Rw, n: usize, oldest: f64) {
+        let Some(q) = rw.room(R::Front) else { return };
+        let (lx, ly) = (porch_line_x(rw, q), ((q.ceil + 2 + 3) / 4) * 4);
+        if n > 0 {
+            let a = format!("{n} need you"); self.tb(lx, ly, &a, AMBER, 0.0);
+            let b = if rw.z == Sz4::Mid { format!("· {}", age_s(oldest)) } else { format!("· oldest {}", age_s(oldest)) };
+            self.tp(lx + 2 * (a.chars().count() as i32 + 1), ly, &b, age_c(oldest), 0.0);
+        } else { self.tp(lx, ly, "all clear", hx(0x8acb6a), 0.0); }
+    }
     /// Heat comes up from the kilns (the eased strain, 0..3): a crimson underglow over the
     /// boiler band and the bottom tier's floor from level 1 (alpha 0.14), up to the bottom tier's
     /// mid-height by level 2 (0.22 at the floor, falling off as (1-d)²), to its ceiling on fire.

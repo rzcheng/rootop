@@ -9,7 +9,9 @@ const LIMIT_T: Rgb = hx(0x8aa0c0);
 const COMP_T: Rgb = hx(0xb0a0d8);
 /// the porch's order: asking first, then finished; oldest first within each
 fn tickets(cx: &Cx) -> Vec<usize> {
-    let mut v: Vec<usize> = (0..cx.ags.len()).filter(|&i| cx.ats[i].act == Act::Wait && cx.ats[i].st != St::Out).collect();
+    // (every one waiting counts, drawn or not: a line longer than the porch's places waits
+    // beyond them, counted)
+    let mut v: Vec<usize> = (0..cx.ags.len()).filter(|&i| cx.ats[i].act == Act::Wait).collect();
     v.sort_by(|&a, &b| (cx.ags[a].wk != Wk::Ask).cmp(&(cx.ags[b].wk != Wk::Ask)).then(cx.wait_age(b).total_cmp(&cx.wait_age(a))));
     v
 }

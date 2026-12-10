@@ -536,29 +536,158 @@ fn every_agent_moves() {
     }
 }
 
-/// The porch is a queue: its waiters stand in ticket order, left to right (number 1 at the
-/// counter's left end), the overflow in the hall by the hatch; and nobody waiting is anywhere
-/// but the porch. 1, 5, 9 and 12 waiting, full size and small.
+/// The porch is a queue you can count: its waiters stand in ticket order, the front row left to
+/// right (number 1 at its left end), then the back bench; the rest wait by the hatch, left of
+/// number 1, and in the house's count. Every count of them in the picture says all of them (the
+/// porch's line on its beam and the header), and "+N" says how many past the numbered ones; no
+/// one is pressed against the porch's left wall. 1, 5, 9, 12 and 20 waiting, full size and small.
 #[test]
 fn porch_is_in_ticket_order() {
-    for (size, seats) in [((200u16, 53u16), 9usize), ((120, 38), 4)] {
-        for n in [1usize, 5, 9, 12] {
+    for (size, front, seats) in [((200u16, 53u16), 5usize, 9usize), ((120, 38), 3, 5)] {
+        for n in [1usize, 5, 9, 12, 20] {
             let mut c = crowd(T0 + 30.0);
             demo::set_waiters(&mut c.s, n, T0 + 30.0);
             let mut v = View::default();
-            for j in 0..3 {
-                frame(&c, &mut v, size, (true, true), 30.0 + j as f64 * 0.125);
+            let mut buf = frame(&c, &mut v, size, (true, true), 30.0);
+            for j in 1..3 {
+                buf = frame(&c, &mut v, size, (true, true), 30.0 + j as f64 * 0.125);
             }
             let t = 30.25;
             let ids = ticket_ids(&v);
-            let xs: Vec<f32> = ids.iter().take(n.min(seats)).map(|id| v.live.sprite(id, t).unwrap_or_else(|| panic!("{size:?} {n} waiting: {id} of {ids:?} is not in the scene")).0).collect();
-            assert!(xs.windows(2).all(|w| w[0] < w[1]), "{size:?} {n} waiting: porch x by ticket {xs:?}");
+            let n = ids.len();
+            let pos: Vec<(f32, f32)> = ids.iter().take(n.min(seats)).map(|id| v.live.sprite(id, t).map(|p| (p.0, p.1)).unwrap_or_else(|| panic!("{size:?} {n} waiting: {id} of {ids:?} is not in the scene"))).collect();
+            let xs: Vec<f32> = pos.iter().map(|p| p.0).collect();
+            let (fr, bk) = xs.split_at(n.min(front));
+            assert!(fr.windows(2).all(|w| w[0] < w[1]) && bk.windows(2).all(|w| w[0] < w[1]), "{size:?} {n} waiting: porch x by ticket {xs:?}");
+            if !bk.is_empty() {
+                assert!(pos[front].1 < pos[0].1 - 4.0, "{size:?} {n} waiting: the back row is not up on its bench ({pos:?})");
+            }
             // (the rest wait in the hall, left of number 1)
             for id in ids.iter().skip(seats) {
                 if let Some((x, _, _)) = v.live.sprite(id, t) {
-                    assert!(x < xs[0], "{size:?} {n} waiting: {id} in the hall at {x}, number 1 at {}", xs[0]);
+                    assert!(x < xs[0] && x >= 4.0, "{size:?} {n} waiting: {id} in the hall at {x}, number 1 at {}", xs[0]);
                 }
             }
+            let text: String = (0..buf.area.height).map(|y| (0..buf.area.width).map(|x| buf[(x, y)].symbol().to_string()).collect::<String>() + "\n").collect();
+            let counts: Vec<&str> = text.match_indices("need you").map(|(i, _)| text[..i].trim_end().rsplit([' ', '●']).next().unwrap_or("")).collect();
+            assert!(!counts.is_empty() && counts.iter().all(|c| *c == n.to_string()), "{size:?} {n} waiting: the counts say {counts:?}");
+            if n > seats {
+                let more = format!("+{}", n - seats);
+                assert!(text.contains(&more), "{size:?} {n} waiting: no {more} in the picture");
+            }
+        }
+    }
+}
+
+/// No prop covers a face: for every agent at rest in the picture, over a minute of loops, its
+/// face (its eyes' middle, 4 std px either side, from a px over the eyes to 4 under) is the same,
+/// to 90% of its px, with the props and glows drawn and without. HD and standard, both layouts,
+/// people waiting.
+#[test]
+fn no_prop_covers_a_face() {
+    let mut c = crowd(T0 + 30.0);
+    demo::set_waiters(&mut c.s, 9, T0 + 30.0);
+    for size in [(200u16, 53u16), (120, 38)] {
+        for hd in [true, false] {
+            let mut v = View::default();
+            for j in 0..3 {
+                frame(&c, &mut v, size, (true, hd), 30.0 + j as f64 * 0.125);
+            }
+            let k = if hd { 2 } else { 1 };
+            for j in 0..40 {
+                let t = 30.5 + j as f64 * 1.37;
+                crate::ui::lab::rw::faces_drawn();
+                frame(&c, &mut v, size, (true, hd), t);
+                let faces = crate::ui::lab::rw::faces_drawn();
+                let full = v.live.cv.px.clone();
+                crate::ui::lab::rw::bare_agents(true);
+                frame(&c, &mut v, size, (true, hd), t);
+                crate::ui::lab::rw::bare_agents(false);
+                let (w, h, bare) = (v.live.cv.w, v.live.cv.h, &v.live.cv.px);
+                for &(ex, ey) in &faces {
+                    let (mut same, mut all) = (0, 0);
+                    for py in ey - k..ey + 4 * k {
+                        for px in ex - 4 * k..ex + 4 * k {
+                            if px < 0 || py < 0 || px >= w || py >= h {
+                                continue;
+                            }
+                            let o = (py * w + px) as usize;
+                            all += 1;
+                            if full[o] == bare[o] {
+                                same += 1;
+                            }
+                        }
+                    }
+                    if !(all == 0 || same * 10 >= all * 9) && let Ok(dir) = std::env::var("WORKS_OUT") {
+                        // (the two crops side by side, 8× up, to look at)
+                        let (cw, ch) = (24 * k, 20 * k);
+                        let mut rgb = vec![];
+                        for y in 0..ch * 8 {
+                            for half in [&full, bare] {
+                                for x in 0..cw * 8 {
+                                    let (px, py) = (ex - cw / 2 + x / 8, ey - ch / 2 + y / 8);
+                                    let c = if px < 0 || py < 0 || px >= w || py >= h { [0.0; 3] } else { half[(py * w + px) as usize] };
+                                    rgb.extend(c.map(|v| v.clamp(0.0, 255.0) as u8));
+                                }
+                            }
+                        }
+                        crate::render::write_png(&format!("{dir}/face.png"), (cw * 16) as usize, (ch * 8) as usize, &rgb).unwrap();
+                    }
+                    assert!(all == 0 || same * 10 >= all * 9, "{size:?} hd={hd} t={t:.2}: the face at ({}, {}) std px: a prop covers {} of {all} px", ex / k, ey / k, all - same);
+                }
+            }
+        }
+    }
+}
+
+/// Night is another picture, not a dimmer day: every tier's rooms are much darker at night than
+/// by day, and what light there is gathers in the pools under the lamps (a few bright px, the
+/// rest in shadow); dusk is rose. HD and standard.
+#[test]
+fn night_is_another_picture() {
+    let mut c = crowd(T0 + 30.0);
+    demo::set_waiters(&mut c.s, 3, T0 + 30.0);
+    let luma = |p: [f32; 3]| 0.3 * p[0] + 0.59 * p[1] + 0.11 * p[2];
+    for hd in [true, false] {
+        let k = if hd { 2 } else { 1 };
+        let shot = |hour: f64| {
+            let pal = Palette { truecolor: true, light: false };
+            let area = Rect { x: 0, y: 0, width: 200, height: 53 };
+            let mut v = View::default();
+            for j in 0..2 {
+                let t = 30.0 + j as f64 * 0.125;
+                let mut buf = Buffer::empty(area);
+                let mut inp = inputs(&c, T0 + t, (true, hd), t);
+                inp.hour = hour;
+                let mut p = Pen { buf: &mut buf, area, pal: &pal, fade: 1.0 };
+                draw(&mut p, &inp, &mut v);
+            }
+            let rooms = v.live.rooms();
+            let cv = &v.live.cv;
+            let mut tiers: Vec<Vec<[f32; 3]>> = vec![vec![]; 3];
+            for (ti, (x0, y0, x1, y1)) in rooms {
+                for y in y0 * k..y1 * k {
+                    for x in x0 * k..x1 * k {
+                        tiers[ti].push(cv.px[(y * cv.w + x) as usize]);
+                    }
+                }
+            }
+            tiers
+        };
+        let (day, dusk, night) = (shot(13.0), shot(18.5), shot(23.0));
+        for ti in 0..3 {
+            let mean = |v: &Vec<[f32; 3]>| v.iter().map(|p| luma(*p)).sum::<f32>() / v.len().max(1) as f32;
+            let (d, n) = (mean(&day[ti]), mean(&night[ti]));
+            eprintln!("hd={hd} tier {ti}: day {d:.1} night {n:.1}");
+            assert!(n < d * 0.75, "hd={hd} tier {ti}: night {n:.1} is day {d:.1} dimmed, no more");
+            // (at night the pools are the key: the brightest tenth well over the middle)
+            let mut l: Vec<f32> = night[ti].iter().map(|p| luma(*p)).collect();
+            l.sort_by(f32::total_cmp);
+            let (mid, top) = (l[l.len() / 2], l[l.len() * 9 / 10]);
+            assert!(top > mid * 1.8, "hd={hd} tier {ti}: at night the top tenth {top:.1}, the middle {mid:.1}: no pools");
+            // (dusk: redder than day and than night, over the rooms)
+            let red = |v: &Vec<[f32; 3]>| v.iter().map(|p| p[0] - p[2]).sum::<f32>() / v.len().max(1) as f32;
+            assert!(red(&dusk[ti]) > red(&night[ti]), "hd={hd} tier {ti}: dusk is not rose");
         }
     }
 }

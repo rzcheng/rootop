@@ -509,10 +509,17 @@ fn face(sp: &mut Spr, cx: f32, ey: f32, asleep: bool, hd: bool) {
 
 /// The face with a mouth: 0 a smile, 1 an open "o", 2 flat.
 fn face_m(sp: &mut Spr, cx: f32, ey: f32, asleep: bool, hd: bool, mouth: u8) {
+    face_mt(sp, cx, ey, asleep, hd, mouth, 0)
+}
+
+/// The face, turned (`turn` -1 or 1: a three-quarter view): the far eye a px nearer the near one,
+/// the far blush gone.
+fn face_mt(sp: &mut Spr, cx: f32, ey: f32, asleep: bool, hd: bool, mouth: u8, turn: i8) {
     let catch = mix(WHITE, hx(0x6a8ab0), 0.2);
     let ey_i = ey as i32;
     if !hd {
-        for ox in [-2.0, 1.0] {
+        let (el, er) = (if turn > 0 { -1.0 } else { -2.0 }, if turn < 0 { 0.0 } else { 1.0 });
+        for ox in [el, er] {
             if asleep {
                 sp.over(cx + ox, ey + 1.0, EYE);
             } else {
@@ -520,9 +527,12 @@ fn face_m(sp: &mut Spr, cx: f32, ey: f32, asleep: bool, hd: bool, mouth: u8) {
                 sp.over(cx + ox, ey + 1.0, EYE);
             }
         }
-        sp.over(cx - 1.0, ey, FRAME);
-        sp.over(cx, ey, FRAME);
-        for ox in [-3.0, 2.0] {
+        let mut bx = el + 1.0;
+        while bx < er {
+            sp.over(cx + bx, ey, FRAME);
+            bx += 1.0;
+        }
+        for ox in [el - 1.0, er + 1.0] {
             sp.over(cx + ox, ey, mix(WHITE, FRAME, 0.3));
         }
         sp.over(cx - 0.5, ey + 3.0, EYE);
@@ -531,7 +541,7 @@ fn face_m(sp: &mut Spr, cx: f32, ey: f32, asleep: bool, hd: bool, mouth: u8) {
         }
         return;
     }
-    let (lx0, rx0) = ((cx - 6.0).round() as i32, (cx + 2.0).round() as i32);
+    let (lx0, rx0) = ((cx - 6.0).round() as i32 + (turn > 0) as i32, (cx + 2.0).round() as i32 - (turn < 0) as i32);
     for x0 in [lx0, rx0] {
         if asleep {
             sp.pat(x0, ey_i + 2, &["E..E", ".EE."], &[('E', EYE)], true);
@@ -546,7 +556,10 @@ fn face_m(sp: &mut Spr, cx: f32, ey: f32, asleep: bool, hd: bool, mouth: u8) {
         _ => sp.pat(mo + 1, ey_i + 6, &["E..E", ".EE."], &[('E', EYE)], true),
     }
     let bl = mix(hx(0xF09AB0), hx(0xffe2b0), 0.1);
-    for bx in [(cx - 9.0).round() as i32, (cx + 6.0).round() as i32] {
+    for (bx, far) in [((cx - 9.0).round() as i32, turn > 0), ((cx + 6.0).round() as i32, turn < 0)] {
+        if far {
+            continue;
+        }
         for ox in 0..3 {
             if let Some(c) = sp.at(bx + ox, ey_i + 5) {
                 sp.over((bx + ox) as f32, (ey_i + 5) as f32, mix(c, bl, 0.55));

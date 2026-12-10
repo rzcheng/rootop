@@ -21,6 +21,10 @@ fn ah(seed: u32, n: i64) -> f32 { hsh(seed as i32, (n as i32).wrapping_mul(7919)
 fn seed_of(id: &str) -> u32 { id.bytes().fold(0x811c9dc5u32, |h, b| (h ^ b as u32).wrapping_mul(0x01000193)) }
 /// a loop of `per` seconds on an agent's own phase: (which loop, how far through 0..1)
 fn lp(t: f64, per: f64, seed: u32, salt: i64) -> (i64, f32) { let tt = t + ah(seed, salt) as f64 * per; let n = (tt / per).floor(); (n as i64, ((tt - n * per) / per) as f32) }
+/// A loop's period for the agent at seat `spot` (its seed jitters it a little): every seat of a
+/// room has its own, at least 1½% from any other, so neighbours never lock step (three hammers
+/// up at once come round on no fixed beat).
+fn jper(base: f64, seed: u32, spot: usize, salt: i64) -> f64 { base * (0.86 + 0.024 * (spot % 12) as f64 + 0.009 * ah(seed, salt + 7000) as f64) }
 
 /// What every parked agent does whatever its work: breath (a squash, `sq` sprite px), blinks,
 /// a sprout that sways (`tip`), now and then a glance aside, and a rare fidget (1 a stretch,
@@ -48,7 +52,9 @@ fn life(seed: u32, t: f64, hd: bool, nap: bool) -> Life {
 }
 
 /// one agent being drawn: where its feet are (std px), its clock (wall time), seed and life
-struct Sg { i: usize, kind: Kind, x: f32, y: f32, t: f64, seed: u32, lf: Life, alpha: f32, grip: f32, seat: Seat, pass: u8, /** in the bottom tier with the kilns at level 2 or more: it fans itself */ hot: bool }
+struct Sg { i: usize, kind: Kind, x: f32, y: f32, t: f64, seed: u32, lf: Life, alpha: f32, grip: f32, seat: Seat, /** its seat's number in its room, how high it is, which way the body faces there */ spot: usize, rise: i32, face: i8, pass: u8, /** in the bottom tier with the kilns at level 2 or more: it fans itself */ hot: bool }
+/// a loop's period for agent `g` at its seat
+fn lper(base: f64, g: &Sg, salt: i64) -> f64 { jper(base, g.seed, g.spot, salt) }
 
 impl Sc {
     /// a px at the finest grid the mode has (std px coordinates, halves count in HD)
@@ -70,8 +76,8 @@ impl Sc {
                 let (x, mut y) = ((a.x * kf).round() as i32, (a.y * kf).round() as i32);
                 let f = if a.st == St::Hold { 0 } else { (((a.x + if a.dir == 0 { a.y } else { 0.0 }) / if a.k == Ek::Walk { 4.0 } else { 3.0 }).floor() as i64).rem_euclid(4) };
                 let mut pz = STAND;
-                if a.st == St::Hold { pz.gaze = a.dir as i8; } else { match a.k {
-                    Ek::Walk => { let d = a.dir as i8; pz.gaze = d * 2; pz.tip = -d; pz.fl = if f == 1 { (d, 2) } else if f == 3 { (-d, 0) } else { (0, 0) }; pz.fr = if f == 3 { (d, 2) } else if f == 1 { (-d, 0) } else { (0, 0) }; pz.la = 120 + [0, 25, 0, -25][f as usize]; pz.ra = 60 + [0, 25, 0, -25][f as usize]; if f % 2 == 1 && k == 2 { y -= 1; } }
+                if a.st == St::Hold { pz.gaze = a.dir as i8; pz.turn = a.dir.signum() as i8; } else { match a.k {
+                    Ek::Walk => { let d = a.dir as i8; pz.gaze = d * 2; pz.turn = d; pz.tip = -d; pz.fl = if f == 1 { (d, 2) } else if f == 3 { (-d, 0) } else { (0, 0) }; pz.fr = if f == 3 { (d, 2) } else if f == 1 { (-d, 0) } else { (0, 0) }; pz.la = 120 + [0, 25, 0, -25][f as usize]; pz.ra = 60 + [0, 25, 0, -25][f as usize]; if f % 2 == 1 && k == 2 { y -= 1; } }
                     Ek::Climb => { pz.la = if f < 2 { 230 } else { 205 }; pz.ra = if f < 2 { -25 } else { -50 }; pz.fl = (0, if f < 2 { 2 } else { 0 }); pz.fr = (0, if f < 2 { 0 } else { 2 }); pz.up = true; }
                     Ek::Pole => { pz.la = 150; pz.ra = -75; pz.fl = (1, 2); pz.fr = (-1, 1); pz.mo = 1; }
                     Ek::Zip => { pz.la = 235; pz.ra = -55; } } }
@@ -89,7 +95,9 @@ impl Sc {
             St::Parked => {
                 let nap = a.dact == Act::Nap;
                 let hot = cx.m.heat >= 2.0 && !self.calm && cx.rw.tiers.last().is_some_and(|t| (a.y - t.1 as f32).abs() < 12.0);
-                let g = Sg { i, kind, x: a.x, y: a.y, t: self.t, seed, lf: life(seed, self.t, k == 2, nap), alpha, grip: a.grip, seat: cx.sim.kind(a.room, a.spot), pass, hot };
+                let q = cx.rw.room(a.room).filter(|q| a.spot < q.spots.len());
+                let (face, rise) = q.map_or((0, 0), |q| (q.face[a.spot], q.rise(a.spot)));
+                let g = Sg { i, kind, x: a.x, y: a.y, t: self.t, seed, lf: life(seed, self.t, k == 2, nap), alpha, grip: a.grip, seat: cx.sim.kind(a.room, a.spot), spot: a.spot, rise, face, pass, hot };
                 self.rw_parked(cx, &g);
             }
         }
@@ -100,15 +108,21 @@ impl Sc {
     fn put(&mut self, g: &Sg, pz: Pz, dx: f32, dy: f32) -> (std::rc::Rc<Act2>, (f32, f32), (f32, f32)) {
         let kf = self.k as f32; let (x, y) = (((g.x + dx) * kf).round() as i32, ((g.y + dy) * kf).round() as i32);
         let d = actor_s(g.kind, pz, self.k);
-        if g.pass == 0 { d.blit(&mut self.cv, x, y, g.alpha); }
+        if g.pass == 0 { d.blit(&mut self.cv, x, y, g.alpha); #[cfg(test)] FACES.with(|f| f.borrow_mut().push((x + d.eye.0, y + d.eye.1))); }
         let (rh, lh) = (((x + d.hand.0) as f32 / kf, (y + d.hand.1) as f32 / kf), ((x + d.lhand.0) as f32 / kf, (y + d.lhand.1) as f32 / kf));
         (d, rh, lh)
     }
+
+    /// the line just under a drawn pose's face (std px): what is held in front of the body goes
+    /// no higher (the face stays clear)
+    fn chin(&self, g: &Sg, d: &Act2, dy: f32) -> f32 { ((g.y + dy) * self.k as f32).round() / self.k as f32 + (d.eye.1 + 4 * self.k) as f32 / self.k as f32 }
 
     /// The life on top of a pose: breath, blinks (`blink`: may it blink now), the sprout, a
     /// glance toward `look` (-1, 1; 0: none), and a fidget when `fidget` allows it.
     fn alive(&self, g: &Sg, mut pz: Pz, blink: bool, look: i8, fidget: bool) -> Pz {
         let l = g.lf;
+        // (the body faces the way its seat does, unless the loop turns it)
+        if pz.turn == 0 { pz.turn = g.face; }
         if pz.sq == 0 { pz.sq = l.sq; }
         pz.tip = (pz.tip + l.tip).clamp(-1, 1);
         if blink && l.blink { pz.shut = true; }
@@ -159,6 +173,16 @@ impl Sc {
             Loop::Hammer => self.do_hammer(cx, g),
             Loop::Conduct => self.do_conduct(cx, g),
             Loop::Stoke => self.do_stoke(cx, g),
+            Loop::Shelf => self.do_shelf(cx, g),
+            Loop::Ponder => self.do_ponder(cx, g),
+            Loop::Press => self.do_press(cx, g),
+            Loop::Typeset => self.do_typeset(cx, g),
+            Loop::Hang => self.do_hang(cx, g),
+            Loop::Tinker => self.do_tinker(cx, g),
+            Loop::Sort => self.do_sort(cx, g),
+            Loop::File => self.do_file(cx, g),
+            Loop::Fetch => self.do_fetch(cx, g),
+            Loop::Gauge => self.do_gauge(cx, g),
             Loop::Nap => self.do_nap(cx, g),
             Loop::Rest => self.do_idle(cx, g, a.dact),
             Loop::None => {}
@@ -166,107 +190,127 @@ impl Sc {
     }
 
     // ------------------------------------------------------------ waiting on you (the porch)
-    /// Asks: rings a hand bell (raise, ring, hold, every 2 s; every 4 s after five minutes,
-    /// every 6 s sitting down after ten). Your turn: holds a letter up beside its head, bobbing,
-    /// waving it now and then. Young waits hop on their toes; old ones lean, then sit.
+    /// Asks: rings a hand bell held up over its head (raise, ring, hold, every 2 s; every 4 s
+    /// after five minutes, every 6 s sitting down after ten). Your turn: holds a letter up over
+    /// its head, waving it now and then. Up the hatch's ladder (the line out of the door) it holds
+    /// on with its other hand. Young waits hop on their toes; old ones lean, then sit. What it
+    /// holds is over its head, between the faces of the row behind: never over a face.
     fn do_wait(&mut self, cx: &Cx, g: &Sg) {
         let ag = &cx.ags[g.i]; let age = cx.wait_age(g.i); let c = age_c(age); let ask = ag.wk == Wk::Ask;
         let at_porch = cx.ats[g.i].room == R::Front;
-        let (per, sit) = if age < 300.0 { (2.0, false) } else if age < 600.0 { (4.0, false) } else { (6.0, true) };
+        let climb = at_porch && g.seat == Seat::Hall && g.rise > 0;
+        let (per, sit) = if age < 300.0 { (2.0, false) } else if age < 600.0 { (4.0, false) } else { (6.0, !climb) };
+        let per = lper(per, g, 10);
         let (n, u) = lp(g.t, per, g.seed, 10); let f = (u as f64 * per * 8.0) as i32;
         let ring = ask && (2..6).contains(&f);
-        let mut pz = STAND; let (mut dx, mut dy) = (0.0, 0.0);
-        if ask { pz.ra = if f < 2 { -40 - 20 * f as i16 } else if ring { if f % 2 == 0 { -84 } else { -74 } } else { -66 }; if ring { pz.mo = 1; } }
-        else { pz.ra = if (n % 3 == 0) && f < 4 { if f % 2 == 0 { -50 } else { -62 } } else { -56 }; }
-        if age < 60.0 && ((ask && ring && f % 2 == 0) || (!ask && (n % 2 == 0) && u < 0.15)) { dy = -1.0; }
-        if (300.0..600.0).contains(&age) { pz.gaze = 1; pz.up = true; dx = 1.0; }
-        if sit { pz.sit = true; dy = -3.0; pz.tip = 1; }
+        // (a letter is held up over the head; a bell up beside it, hanging from the fist: over
+        // the head it would read as a hat)
+        // (the front row rings it low at its side, hanging from the fist, under the faces of
+        // the back row behind; the back row and the line by the hatch hold it up high)
+        let low = ask && at_porch && g.rise == 0 && g.seat != Seat::Hall;
+        let mut pz = Pz { hi: !low, ..STAND }; let (mut dx, mut dy) = (0.0, 0.0);
+        // (standard mode's arm rises further for the same angle: lower there)
+        if low { pz.ra = if f < 2 { -16 - 6 * f as i16 } else if ring { if f % 2 == 0 { -36 } else { -20 } } else { -28 } + if self.k == 1 { 16 } else { 0 }; if ring { pz.mo = 1; } }
+        else if ask { pz.ra = if f < 2 { -40 - 6 * f as i16 } else if ring { if f % 2 == 0 { -66 } else { -50 } } else { -58 }; if ring { pz.mo = 1; } }
+        else { pz.ra = if (n % 3 == 0) && f < 4 { if f % 2 == 0 { -78 } else { -98 } } else { -88 }; }
+        if !climb {
+            if age < 60.0 && ((ask && ring && f % 2 == 0) || (!ask && (n % 2 == 0) && u < 0.15)) { dy = -1.0; }
+            if (300.0..600.0).contains(&age) { pz.gaze = 1; pz.up = true; dx = 1.0; }
+            if sit { pz.sit = true; dy = if g.seat == Seat::Step { 0.0 } else { -3.0 }; pz.tip = 1; }
+        } else { pz.la = 228; pz.fl = (0, 2); pz.up = true; }
         let look = self.look_of(cx, g);
-        pz = self.alive(g, pz, !ring, look, !ring && at_porch);
+        // (no fidget with a bell in the hand: a scratch of the head would ring it in its face)
+        pz = self.alive(g, pz, !ring, look, !ring && at_porch && !climb && !ask);
         if !at_porch { pz.up = true; }
-        // just answered: a hop
         let (_, rh, _) = self.put(g, pz, dx, dy);
         let fade = if at_porch { (g.grip * 2.0).min(1.0) } else { 1.0 };
+        let sh = if ring { if f % 2 == 0 { 1 } else { -1 } } else { 0 };
         if g.pass == 1 {
-            if sit { self.crate_box(g.x, g.y); }
-            // (held up in the raised hand, beside the head: never over a face)
-            if ask { self.hand_bell(rh, if ring { if f % 2 == 0 { 1 } else { -1 } } else { 0 }, c, fade); }
-            else { let bob = if (g.t * 1.2).fract() < 0.5 { 1.0 } else { 0.0 }; self.letter(rh.0, rh.1 - bob, c, fade); }
+            if sit && g.seat != Seat::Step { self.crate_box(g.x, g.y); }
+            if ask { self.hand_bell(rh, sh, c, fade, low); }
+            else { let bob = if (g.t * 1.2).fract() < 0.5 { 0.5 } else { 0.0 }; self.letter(rh.0, rh.1 - bob, c, fade); }
         }
         if g.pass == 2 && ring && f % 2 == 0 {
             // the ring: three amber ticks each side of the bell, on and off
-            let (bx, by) = (rh.0 + 0.5, rh.1 - 3.0);
-            for s in [-1.0f32, 1.0] { for (ox, oy) in [(3.5, -2.0), (4.5, 0.0), (3.5, 2.0)] { self.fpx(bx + s * ox, by + oy, c); } }
+            let (bx, by) = (rh.0 + if low && self.k == 1 { -1.0 } else { 0.5 } + sh as f32 * 0.5, rh.1 + if low { 2.5 } else { -2.5 });
+            // (held low at its side, only on the outer side: never over its face)
+            for s in if low { &[1.0f32][..] } else { &[-1.0f32, 1.0][..] } { let s = *s; for (ox, oy) in [(3.5, -1.5), (4.5, 0.0), (3.5, 1.5)] { self.fpx(bx + s * ox, by + oy, c); } }
         }
     }
-    /// A hand bell held up in the hand at `h` (std px): a short wooden handle from the hand, the
-    /// bell over it, 5 std px wide and 4 tall, dark bronze, a 1 px amber rim at its mouth and a
-    /// clapper that swings `sh`.
-    fn hand_bell(&mut self, h: (f32, f32), sh: i32, c: Rgb, fade: f32) {
-        const BRONZE: [Rgb; 3] = [hx(0x4a3820), hx(0x6a5030), hx(0x8a6a40)];
-        let (x, y) = (h.0.round() as i32, h.1.round() as i32 - 1);
-        // the handle, in the fist
-        self.ra(x, y - 1, x + 1, y + 1, WOOD[3], fade);
-        // the bell, mouth down over the handle: crown, shoulder, waist, the flared mouth
-        let b = y - 2; let bx = x + sh;
-        for (j, (l, r)) in [(-1, 1), (-2, 2), (-2, 2), (-3, 3)].iter().enumerate() {
-            let yy = b - 3 + j as i32;
-            self.ra(bx + l, yy, bx + r, yy + 1, BRONZE[1], fade);
-            self.ra(bx + l, yy, bx + l + 1, yy + 1, BRONZE[2], fade);
-            self.ra(bx + r - 1, yy, bx + r, yy + 1, BRONZE[0], fade);
+    /// a rect at the finest grid the mode has (std px; halves count in HD), faded by `a`
+    fn fra(&mut self, x0: f32, y0: f32, x1: f32, y1: f32, c: Rgb, a: f32) {
+        let k = self.k as f32;
+        for y in (y0 * k).round() as i32..(y1 * k).round() as i32 { for x in (x0 * k).round() as i32..(x1 * k).round() as i32 { if a >= 1.0 { self.cv.set(x, y, c); } else { self.cv.blend(x, y, c, a); } } }
+    }
+    /// A hand bell held up in the fist at `h` (std px), over it: 5 std px wide and 4 tall, a
+    /// stub of a handle on its crown, bronze lit from the left; amber only on the rim of its
+    /// mouth; the clapper swings `sh` under it. (In HD at device px.)
+    fn hand_bell(&mut self, h: (f32, f32), sh: i32, c: Rgb, fade: f32, hang: bool) {
+        const BODY: Rgb = hx(0x9a7a44); const DARK: Rgb = hx(0x6a5030); const LIT: Rgb = hx(0xc8a868);
+        // (hanging at its side, in close: standard mode's arm reaches further out)
+        let bx = (h.0 * 2.0).round() / 2.0 + if hang && self.k == 1 { -1.0 } else { 0.5 } + sh as f32 * 0.5; let top = (h.1 * 2.0).round() / 2.0 + if hang { 0.5 } else { -4.5 };
+        self.fra(bx - 0.5, top - 1.0, bx + 0.5, top, DARK, fade);
+        for (j, hw) in [1.0f32, 1.5, 2.0, 2.5].iter().enumerate() {
+            let y = top + j as f32 * if j == 3 { 1.0 } else { 1.0 };
+            let y1 = if j == 3 { y + 0.5 } else { y + 1.0 };
+            self.fra(bx - hw, y, bx + hw, y1, BODY, fade);
+            self.fra(bx + hw - 0.5, y, bx + hw, y1, DARK, fade);
+            if j > 0 { self.fra(bx - hw, y, bx - hw + 0.5, y1, LIT, fade); }
         }
-        self.ra(bx - 3, b + 1, bx + 3, b + 2, c, fade);
+        self.fra(bx - 2.5, top + 3.5, bx + 2.5, top + 4.0, c, fade);
         // the clapper, swinging under the mouth
-        self.ra(bx - sh, b + 2, bx - sh + 1, b + 3, BRONZE[0], fade);
+        let cxp = bx - sh as f32 * 0.5;
+        self.fra(cxp - 0.5, top + 4.0, cxp + 0.5, top + 4.5, DARK, fade);
     }
-    /// A letter held up by its corner in the hand at `h` (std px): up and out, so it never covers
-    /// a face; an envelope 6 × 4, its flap, an amber wax seal.
+    /// A letter held up over the head in the hand at `h` (std px): an envelope 6 × 4 over the
+    /// hand, its flap, an amber wax seal. (In HD at device px.)
     fn letter(&mut self, x: f32, y: f32, c: Rgb, fade: f32) {
-        let (lx, ly) = (x.round() as i32, y.round() as i32 - 5);
-        self.ra(lx, ly, lx + 6, ly + 4, PAPER, fade); self.ra(lx, ly + 3, lx + 6, ly + 4, PAPER_SH, fade);
-        for (dx, dy) in [(0, 0), (1, 1), (4, 1), (5, 0)] { self.ra(lx + dx, ly + dy, lx + dx + 1, ly + dy + 1, PAPER_SH, fade); }
-        self.ra(lx + 2, ly + 2, lx + 4, ly + 3, c, fade);
-        // (the corner in the fist)
-        self.ra(lx, ly + 4, lx + 1, ly + 5, PAPER_SH, fade);
+        let (lx, ly) = ((x * 2.0).round() / 2.0 - 3.0, (y * 2.0).round() / 2.0 - 4.5);
+        self.fra(lx, ly, lx + 6.0, ly + 4.0, PAPER, fade); self.fra(lx, ly + 3.5, lx + 6.0, ly + 4.0, PAPER_SH, fade);
+        self.fra(lx + 5.5, ly, lx + 6.0, ly + 4.0, PAPER_SH, fade);
+        // the flap: a V down to the seal
+        for (dx, dy) in [(0.0, 0.0), (0.5, 0.5), (1.0, 1.0), (1.5, 1.5), (4.0, 1.5), (4.5, 1.0), (5.0, 0.5), (5.5, 0.0)] { self.fra(lx + dx, ly + dy, lx + dx + 0.5, ly + dy + 0.5, PAPER_SH, fade); }
+        self.fra(lx + 2.0, ly + 1.5, lx + 4.0, ly + 2.5, c, fade);
     }
     /// a crate to sit on
     fn crate_box(&mut self, x: f32, y: f32) { let (x, y) = (x as i32, y as i32); self.r(x - 4, y - 3, x + 5, y, WOOD[1]); self.r(x - 4, y - 3, x + 5, y - 2, WOOD[3]); self.r(x - 4, y - 1, x + 5, y, WOOD[0]); }
     /// a small green check over a head
     fn check(&mut self, x: f32, y: f32) { for (dx, dy) in [(-1.5, 0.0), (-1.0, 0.5), (-0.5, 1.0), (0.0, 0.5), (0.5, 0.0), (1.0, -0.5), (1.5, -1.0)] { self.fpx(x + dx, y + dy, CHECK); if self.k == 1 { break; } } if self.k == 1 { self.p1(x as i32 - 1, y as i32, CHECK); self.p1(x as i32, y as i32 + 1, CHECK); self.p1(x as i32 + 1, y as i32, CHECK); self.p1(x as i32 + 2, y as i32 - 1, CHECK); } }
 
-    /// The wait chips: the ticket's number and how long, in the age's colour. At the porch one
-    /// rail over the heads (left to right in seat order, a cell apart: an age that would collide
-    /// is dropped, the number kept); on the way there, over its head.
+    /// The ticket numbers, in the wait's colour: at the porch each on the floor under its waiter
+    /// (the front row on the floor's beam, the back row on the bench's riser), so a number never
+    /// sits on a face and the line counts left to right, row by row; on the way there, over its
+    /// head. The line out of the door: one chip, "+N", beside the one highest up the ladder: how
+    /// many wait beyond the porch's rows (those past the ladder's rungs are counted, not drawn).
     fn rw_wait_chips(&mut self, cx: &Cx) {
-        let tk = tickets(cx); let mid = rwz_mid();
-        let mut porch: Vec<(f32, usize, f64)> = vec![];
-        let mut hall: Vec<(usize, f32, f32, f64)> = vec![];
+        let tk = tickets(cx);
+        let Some(q) = cx.rw.room(R::Front) else { return };
+        let mut shown = 0; let mut foot: Option<f32> = None; let mut rest_age = 0.0f64;
+        let chip = |x: f32, s: &str| { let w = s.chars().count() as i32; (((x.round() as i32 - w + 1).div_euclid(2)) * 2, w) };
         for (n, &i) in tk.iter().enumerate() {
-            let a = &cx.ats[i]; let age = cx.wait_age(i);
+            let a = &cx.ats[i]; let age = cx.wait_age(i); let s = format!("{}", n + 1);
+            if a.st == St::Out { rest_age = rest_age.max(age); continue; }
             if a.st == St::Parked && a.room == R::Front {
-                if cx.sim.kind(R::Front, a.spot) == Seat::Hall { hall.push((a.spot, a.x, a.y, age)); } else { porch.push((a.x, n + 1, age)); }
+                match cx.sim.kind(R::Front, a.spot) {
+                    Seat::Hall => { rest_age = rest_age.max(age); if q.rise(a.spot) == 0 { foot = Some(a.x); } }
+                    k => { shown += 1;
+                        let ly = if k == Seat::Step { ((q.fy - q.rise(a.spot) + 3).div_euclid(4)) * 4 } else { ((q.fy + 3).div_euclid(4)) * 4 };
+                        let (lx, w) = chip(a.x, &s); if !self.clash_n(lx, ly, w) { self.tp(lx, ly, &s, age_c(age), 0.75); } }
+                }
                 continue;
             }
-            let ly = ((a.y as i32 - 22).div_euclid(4)) * 4; let s = format!("{}", n + 1); let w = s.chars().count() as i32; let lx = ((a.x as i32 - w).div_euclid(2)) * 2;
+            let ly = ((a.y as i32 - 22).div_euclid(4)) * 4; let (lx, w) = chip(a.x, &s);
             if !self.clash_n(lx, ly, w) { self.tp(lx, ly, &s, age_c(age), 0.75); }
         }
-        let Some(q) = cx.rw.room(R::Front) else { return };
-        porch.sort_by(|a, b| a.0.total_cmp(&b.0));
-        // the rail: over the back row's sprouts, under the porch's board
-        let ly = ((q.fy - 26).div_euclid(4)) * 4;
-        // the hall: one chip, how many more wait in line, over the first of them
-        if let Some(&(_, x, y, age)) = hall.iter().min_by_key(|h| h.0) {
-            let s = format!("+{}", hall.len()); let hy = ((y as i32 - 18).div_euclid(4)) * 4; let lx = ((x as i32 - 2).div_euclid(2)) * 2;
-            if !self.clash_n(lx, hy, 2) { self.tp(lx, hy, &s, age_c(age), 0.75); }
+        // the rest of the line (out by the hatch, up its ladder, beyond): "+N" on the floor
+        // with the numbers, under the one at the hatch's foot
+        let more = tk.len().saturating_sub(shown);
+        if more > 0 {
+            let s = format!("+{more}"); let w = s.chars().count() as i32;
+            let x = foot.unwrap_or(cx.rw.hatch as f32 - 12.0).max(q.x0 as f32 + w as f32 + 1.0);
+            let (lx, _) = chip(x, &s); let ly = ((q.fy + 3).div_euclid(4)) * 4;
+            if !self.clash_n(lx, ly, w) { self.tp(lx, ly, &s, age_c(rest_age), 0.75); }
         }
-        // with the ages where they all fit a cell apart, else the numbers alone (the board has
-        // the oldest)
-        let chip = |x: f32, s: String| { let w = s.chars().count() as i32; (((x as i32 - w).div_euclid(2)) * 2, w, s) };
-        let long: Vec<_> = porch.iter().map(|&(x, n, age)| (chip(x, format!("{n} {}", age_s(age))), age)).collect();
-        let fits = !mid && long.windows(2).all(|w| w[0].0.0 / 2 + w[0].0.1 + 1 < w[1].0.0 / 2);
-        let rail: Vec<_> = if fits { long } else { porch.iter().map(|&(x, n, age)| (chip(x, format!("{n}")), age)).collect() };
-        let mut end = i32::MIN;
-        for ((lx, w, s), age) in rail { if lx / 2 <= end || self.clash_n(lx, ly, w) { continue; } self.tp(lx, ly, &s, age_c(age), 0.75); end = lx / 2 + w; }
     }
 
     // ------------------------------------------------------------ web: the periscope, the wire
@@ -294,12 +338,12 @@ impl Sc {
         let busy = held != 0;
         let look = self.look_of(cx, g);
         pz = self.alive(g, pz, !busy || held == 2, if busy { 0 } else { look }, !busy && self.fidget_ok(cx, g));
-        let (_, rh, lh) = self.put(g, pz, 0.0, 0.0);
+        let (d, rh, lh) = self.put(g, pz, 0.0, 0.0); let chin = self.chin(g, &d, 0.0);
         if g.pass == 1 {
             let mouth = (g.x + 5.0, g.y - 21.0);
             if has_tube && w >= e && w < e + 0.25 { let v = ((w - e) / 0.25) as f32; self.capsule(mouth.0, mouth.1 + v * (rh.1 - mouth.1)); }
             if held == 1 && w >= e + 0.25 { self.capsule(rh.0 - 0.5, rh.1 - 1.0); }
-            if held == 2 { let (px, py) = ((rh.0 + lh.0) * 0.5 - 1.5, (rh.1 + lh.1) * 0.5 - 3.0); self.r(px as i32, py as i32, px as i32 + 3, py as i32 + 4, PAPER); for j in 0..2 { self.r(px as i32, py as i32 + 1 + j * 2, px as i32 + 2, py as i32 + 2 + j * 2, INKLINE); } }
+            if held == 2 { let (px, py) = ((rh.0 + lh.0) * 0.5 - 1.5, ((rh.1 + lh.1) * 0.5 - 3.0).max(chin.ceil())); self.r(px as i32, py as i32, px as i32 + 3, py as i32 + 4, PAPER); for j in 0..2 { self.r(px as i32, py as i32 + 1 + j * 2, px as i32 + 2, py as i32 + 2 + j * 2, INKLINE); } }
             if held == 3 { let v = ((w - e - 2.2) / 0.4) as f32; let tgt = cx.rw.room(R::Web).map_or((lh.0, lh.1 - 6.0), |q| ((q.x0 + 27) as f32 + 8.0 * (g.seed % 3) as f32, (q.ceil + 10) as f32)); let (tx, ty) = (lh.0 + (tgt.0 - lh.0) * v, lh.1 + (tgt.1 - lh.1) * v); self.r(tx as i32, ty as i32, tx as i32 + 3, ty as i32 + 3, PAPER); }
         }
     }
@@ -309,14 +353,14 @@ impl Sc {
     /// Reading: in an armchair or at a lectern (or standing, a book in its hands), the eyes run
     /// along the lines (3 s), a page turns, and now and then it looks up from the book.
     fn do_read(&mut self, cx: &Cx, g: &Sg) {
-        let (n, u) = lp(g.t, 3.0, g.seed, 30); let w = u * 3.0;
+        let (n, u) = lp(g.t, lper(3.0, g, 30), g.seed, 30); let w = u * 3.0;
         let (sit, dy) = match g.seat { Seat::Chair => (true, -3.0), _ => (false, 0.0) };
         let settle = (g.grip * 2.0).min(1.0); let dy = dy * settle;
         let mut pz = Pz { la: 25, ra: 155, sit: sit && settle > 0.5, gaze: if w < 0.6 { -1 } else if w < 1.2 { 0 } else if w < 1.8 { 1 } else { 0 }, ..STAND };
         let up = n % 5 == 0 && w > 1.8; if up { pz.up = true; pz.gaze = 0; }
         pz = self.alive(g, pz, true, 0, false);
-        let (_, rh, lh) = self.put(g, pz, 0.0, dy);
-        let (bx, by) = (((rh.0 + lh.0) * 0.5).round() as i32 - 2, ((rh.1 + lh.1) * 0.5).round() as i32 - 2);
+        let (d, rh, lh) = self.put(g, pz, 0.0, dy);
+        let (bx, by) = (((rh.0 + lh.0) * 0.5).round() as i32 - 2, (((rh.1 + lh.1) * 0.5).round() - 2.0).max(self.chin(g, &d, dy).ceil()) as i32);
         if g.pass == 1 { self.book(bx, by); }
         if g.pass == 2 && w >= 2.8 { let v = (w - 2.8) / 0.2; let fx = bx as f32 + 4.0 - v * 3.0; self.fpx(fx, by as f32 - 1.0 - (v * 3.14).sin(), WHITE); self.fpx(fx + 0.5, by as f32 - 1.0 - (v * 3.14).sin(), WHITE); }
         let _ = cx;
@@ -327,7 +371,7 @@ impl Sc {
     /// at its chin, while dots rise; in a chair it sits back, hand at its chin, looking up.
     fn do_think(&mut self, cx: &Cx, g: &Sg) {
         let board = g.seat == Seat::Board;
-        let (n, u) = lp(g.t, 7.5, g.seed, 40); let w = u * 7.5; let muse = !board || w > 6.0;
+        let (n, u) = lp(g.t, lper(7.5, g, 40), g.seed, 40); let w = u * 7.5; let muse = !board || w > 6.0;
         let (sit, dy) = match g.seat { Seat::Chair => (true, -3.0), _ => (false, 0.0) };
         let settle = (g.grip * 2.0).min(1.0);
         let tick = board && !muse && (g.t * 8.0 / 12.0 + ah(g.seed, 41) as f64 * 12.0) as i64 % 12 < 2;
@@ -354,13 +398,14 @@ impl Sc {
     /// beside its head and every 12 s flies off to the big press.
     fn do_write(&mut self, cx: &Cx, g: &Sg) {
         let stool = g.seat == Seat::Stool; let settle = (g.grip * 2.0).min(1.0);
-        let dy = if stool { -6.0 * settle } else { 0.0 };
-        let key = (g.t * 8.0 + ah(g.seed, 50) as f64 * 24.0) as i64; let col = key.rem_euclid(24); let ret = col >= 22;
+        let dy = if stool { -5.0 * settle } else { 0.0 };
+        let key = (g.t * 8.0 / lper(1.0, g, 50) + ah(g.seed, 50) as f64 * 24.0) as i64; let col = key.rem_euclid(24); let ret = col >= 22;
         let mut pz = if ret { Pz { la: 120, ra: -30, gaze: -1, sit: stool && settle > 0.5, ..STAND } } else { Pz { la: if key % 2 == 0 { 30 } else { 42 }, ra: if key % 2 == 0 { 138 } else { 150 }, sit: stool && settle > 0.5, ..STAND } };
         if !stool { pz.la = 25; pz.ra = if key % 4 < 2 { 150 } else { 140 }; }
         pz = self.alive(g, pz, true, 0, false);
-        self.put(g, pz, 0.0, dy);
-        let (x, f) = (g.x.round() as i32, g.y.round() as i32);
+        let (d, _, _) = self.put(g, pz, 0.0, dy);
+        // (the typewriter on the desk, under the typist's chin)
+        let (x, f) = (g.x.round() as i32, (g.y.round() as i32).max(self.chin(g, &d, dy).ceil() as i32 + 9));
         let sheet = ((key.rem_euclid(96)) as f32 / 96.0 * 6.0) as i32 + 1;
         if g.pass == 1 {
             if stool {
@@ -384,7 +429,7 @@ impl Sc {
     /// Other work: at the bench, a hammer (up, up, up, down: 1.6 s), sparks off the work on
     /// each blow; every third blow it holds the piece up to look at it.
     fn do_hammer(&mut self, cx: &Cx, g: &Sg) {
-        let (n, u) = lp(g.t, 1.6, g.seed, 60); let f = (u * 13.0) as i32; let look = n % 3 == 0 && u > 0.55;
+        let (n, u) = lp(g.t, lper(1.6, g, 60), g.seed, 60); let f = (u * 13.0) as i32; let look = n % 3 == 0 && u > 0.55;
         let hit = f == 4;
         let mut pz = if look { Pz { la: 230, ra: 40, gaze: -1, up: true, ..STAND } } else if f == 0 { Pz { ra: -50, la: 105, gaze: 1, ..STAND } } else if (1..4).contains(&f) { Pz { ra: -110, la: 105, gaze: 1, ..STAND } } else { Pz { ra: 20, la: 105, gaze: 1, ..STAND } };
         if hit { pz.mo = 2; }
@@ -412,43 +457,230 @@ impl Sc {
     /// Delegating: it conducts its bees (its helpers) from the map table, arms waving on a 2 s
     /// beat, eyes on the nearest bee.
     fn do_conduct(&mut self, cx: &Cx, g: &Sg) {
-        let (_, u) = lp(g.t, 2.0, g.seed, 70); let up = u < 0.5;
+        // (up on the dais behind the map table: it points at the map instead)
+        if g.seat == Seat::Table && g.rise > 0 { return self.do_point(cx, g); }
+        let (_, u) = lp(g.t, lper(2.0, g, 70), g.seed, 70); let up = u < 0.5;
         let bees = bees_of(&cx.ags[g.i]); let hive = hive_at(cx.rw);
         let bx = (0..bees).map(|j| bee_at(g, j, bees, hive, g.t).0).fold(g.x, |m, b| if (b - g.x).abs() > (m - g.x).abs() { b } else { m });
         let mut pz = Pz { ra: if up { -40 } else { -20 }, la: if up { 200 } else { 220 }, gaze: if bx < g.x - 2.0 { -1 } else if bx > g.x + 2.0 { 1 } else { 0 }, up: true, ..STAND };
         pz = self.alive(g, pz, true, 0, false);
         let (_, rh, _) = self.put(g, pz, 0.0, 0.0);
-        if g.pass == 1 { // the baton, beating time from the right hand
+        if g.pass == 1 { // the baton, beating time from the right hand (never past half the way to the next seat)
+            let hp = cx.rw.room(cx.ats[g.i].room).map_or(7.0, |q| q.spots.iter().map(|p| (p.0 as f32 - g.x).abs()).filter(|d| *d > 0.5).fold(f32::MAX, f32::min) * 0.5).clamp(5.0, 9.0);
             let (tx, ty) = if up { (rh.0 + 2.5, rh.1 - 3.5) } else { (rh.0 + 4.0, rh.1 - 1.5) };
+            let tx = tx.min(g.x + hp);
             self.ln((rh.0, rh.1), (tx, ty), hx(0xe8e0d0), 0.5); self.fpx(rh.0, rh.1, WOOD[1]); }
         if g.pass == 2 { for j in 0..bees { let (x, y) = bee_at(g, j, bees, hive, g.t); self.rw_bee(x, y, g.t + j as f64 * 0.13); } }
+    }
+
+    /// Up behind the map table: points down at the map, now here, now there (3 s), and talks it
+    /// over (its mouth opens); a bee lands on the map now and then.
+    fn do_point(&mut self, cx: &Cx, g: &Sg) {
+        let per = lper(3.0, g, 72); let (n, u) = lp(g.t, per, g.seed, 72);
+        let mx = cx.rw.room(cx.ats[g.i].room).map_or(g.x, |q| map_table(q).0 as f32);
+        let side: i8 = if mx >= g.x { 1 } else { -1 };
+        let a = [32i16, 48, 60][(n.rem_euclid(3)) as usize];
+        let talk = u > 0.55 && u < 0.8 && n % 2 == 0;
+        let (la, ra) = if side > 0 { (120, a) } else { (180 - a, 60) };
+        let mut pz = Pz { la, ra, gaze: side, mo: if talk { 1 } else { 0 }, ..STAND };
+        if u > 0.85 { pz.gaze = -side; }
+        pz = self.alive(g, pz, !talk, 0, false);
+        self.put(g, pz, 0.0, 0.0);
+        if g.pass == 2 && g.spot % 2 == 0 { let (_, v) = lp(g.t, 3.0, g.seed, 73); if v < 0.45 { let y = cx.rw.room(cx.ats[g.i].room).map_or(g.y, |q| map_table(q).1 as f32) - 2.0; self.rw_bee(mx - 3.0 + (n.rem_euclid(4)) as f32 * 1.5, y, g.t); } }
     }
 
     // ------------------------------------------------------------ the engine
     /// Commands: stokes the fire (1.4 s): bends to the coal, swings, throws at its firebox door
     /// (a crimson flash, a puff of smoke); past 75% CPU it wipes its brow now and then.
     fn do_stoke(&mut self, cx: &Cx, g: &Sg) {
-        let (n, u) = lp(g.t, 1.4, g.seed, 80); let f = (u * 11.0) as i32;
+        let (n, u) = lp(g.t, lper(1.4, g, 80), g.seed, 80); let f = (u * 11.0) as i32;
         let hot = cx.m.cpu > 0.75; let wipe = hot && n % 6 == 0 && f < 3;
-        let mut pz = match f { 0..=3 => Pz { la: 140, ra: 150, gaze: -1, sq: if self.k == 2 { 2 } else { 1 }, ..STAND }, 4 | 5 => Pz { la: 70, ra: 15, gaze: 1, ..STAND }, 6 | 7 => Pz { la: 20, ra: -10, gaze: 1, mo: 1, ..STAND }, _ => Pz { la: 120, ra: 75, ..STAND } };
+        // (it faces its firebox: on its right, or mirrored, on its left)
+        let fc: f32 = if g.face < 0 { -1.0 } else { 1.0 };
+        let mut pz = match f { 0..=3 => Pz { la: 140, ra: 150, gaze: -1, sq: if self.k == 2 { 2 } else { 1 }, ..STAND }, 4 | 5 => Pz { la: 70, ra: 25, gaze: 1, ..STAND }, 6 | 7 => Pz { la: 40, ra: 5, gaze: 1, mo: 1, ..STAND }, _ => Pz { la: 120, ra: 75, ..STAND } };
         if wipe { pz = Pz { la: -100, ra: 70, shut: true, ..STAND }; }
+        if fc < 0.0 { let (la, ra) = (180 - pz.ra, 180 - pz.la); pz.la = la; pz.ra = ra; pz.gaze = -pz.gaze; }
         pz = self.alive(g, pz, !(6..8).contains(&f), 0, false);
-        let (_, rh, lh) = self.put(g, pz, 0.0, 0.0);
-        let door = (g.x + 7.5, g.y - 7.0);
+        let (d, rh0, lh0) = self.put(g, pz, 0.0, 0.0); let chin = self.chin(g, &d, 0.0);
+        // (the hand toward the firebox leads)
+        let (rh, lh) = if fc > 0.0 { (rh0, lh0) } else { (lh0, rh0) };
+        let door = (g.x + 7.5 * fc, g.y - 7.0);
         if g.pass == 1 && !wipe {
-            // the shovel: the shaft through both hands, the blade past the right one
+            // the shovel: the shaft through both hands, the blade past the leading one, never
+            // up across the face
             let (dx, dy) = (rh.0 - lh.0, rh.1 - lh.1); let l = dx.hypot(dy).max(0.5); let (ux, uy) = (dx / l, dy / l);
-            let (ax, ay, bx, by) = if f <= 3 { (rh.0 + 1.0, rh.1 - 1.0, g.x - 4.5, g.y - 1.0) } else { (lh.0 - ux, lh.1 - uy, rh.0 + ux * 2.5, rh.1 + uy * 2.5) };
+            let (ax, ay, bx, by) = if f <= 3 { (rh.0 + fc, rh.1 - 1.0, g.x - 4.5 * fc, g.y - 1.0) } else { (lh.0 - ux, lh.1 - uy, rh.0 + ux * 2.5, rh.1 + uy * 2.5) };
+            let (ay, by) = (ay.max(chin + 0.5), by.max(chin + 1.0));
             self.ln((ax, ay), (bx, by), WOOD[3], 0.6); self.r(bx as i32 - 1, by as i32 - 1, bx as i32 + 1, by as i32 + 1, STEEL[2]);
             if (2..6).contains(&f) { self.p1(bx as i32, by as i32 - 1, hx(0x2a2a2e)); }
         }
         if g.pass == 2 {
-            if (6..8).contains(&f) { for j in 0..3 { let v = (f - 6) as f32 * 0.5 + j as f32 * 0.2; self.fpx(rh.0 + 1.0 + v * (door.0 - rh.0 - 1.0), rh.1 + v * (door.1 - rh.1), hx(0x2a2a2e)); } }
+            if (6..8).contains(&f) { for j in 0..3 { let v = (f - 6) as f32 * 0.5 + j as f32 * 0.2; self.fpx(rh.0 + fc + v * (door.0 - rh.0 - fc), rh.1 + v * (door.1 - rh.1), hx(0x2a2a2e)); } }
             // (a firebox only in the engine: elsewhere the coal goes down the bench's chute)
             if (7..9).contains(&f) && g.seat == Seat::Stoke { self.ra(door.0 as i32 - 2, door.1 as i32 - 3, door.0 as i32 + 3, door.1 as i32 + 3, FLASH, 0.28); }
             if f >= 8 { let v = (f - 8) as f32 / 3.0; self.fpa(door.0, door.1 - 4.0 - v * 4.0, SMOKE, 0.5 * (1.0 - v)); self.fpa(door.0 + 0.5, door.1 - 4.5 - v * 4.0, SMOKE, 0.4 * (1.0 - v)); }
-            if wipe { self.fpx(g.x - 4.5, g.y - 8.0 + f as f32, hx(0xa8d8f0)); }
+            if wipe { self.fpx(g.x - 4.5 * fc, g.y - 8.0 + f as f32, hx(0xa8d8f0)); }
         }
+    }
+
+    // ------------------------------------------------------------ stations: one action each
+    /// the arm on the side it faces, raised to `a` (degrees, as the left arm's): (la, ra)
+    fn reach(face: i8, a: i16) -> (i16, i16) { if face > 0 { (STAND.la, 180 - a) } else { (a, STAND.ra) } }
+    /// Up the rolling ladder at the bookcase: reaches up to a shelf, pulls a book down, reads a
+    /// page or two, and puts it back (5 s).
+    fn do_shelf(&mut self, cx: &Cx, g: &Sg) {
+        let per = lper(5.0, g, 31); let (n, u) = lp(g.t, per, g.seed, 31); let w = u * 5.0;
+        let fc = if g.face == 0 { -1 } else { g.face };
+        let (stage, mut pz) = if w < 1.0 { let (la, ra) = Sc::reach(fc, 250); (0, Pz { la, ra, up: true, gaze: fc, ..STAND }) }
+            else if w < 1.5 { let (la, ra) = Sc::reach(fc, 205); (1, Pz { la, ra, gaze: fc, ..STAND }) }
+            else if w < 4.3 { (2, Pz { la: 25, ra: 155, gaze: [-1, 0, 1, 0][((w - 1.5) / 0.7) as usize % 4], ..STAND }) }
+            else { let (la, ra) = Sc::reach(fc, 248); (3, Pz { la, ra, up: true, gaze: fc, ..STAND }) };
+        pz = self.alive(g, pz, stage == 2, 0, false);
+        let (d, rh, lh) = self.put(g, pz, 0.0, 0.0); let chin = self.chin(g, &d, 0.0);
+        if g.pass == 1 {
+            let h = if fc < 0 { lh } else { rh };
+            match stage {
+                1 | 3 => { let c = [hx(0x7a3a32), hx(0x3a5a7a), hx(0x4a6a3a)][(n.rem_euclid(3)) as usize]; self.fra(h.0 - 1.0, h.1 - 3.0, h.0 + 0.5, h.1 + 0.5, c, 1.0); self.fra(h.0 - 1.0, h.1 - 3.0, h.0 - 0.5, h.1 + 0.5, mix(c, WHITE, 0.25), 1.0); }
+                2 => { let (bx, by) = (((rh.0 + lh.0) * 0.5).round() as i32 - 2, (((rh.1 + lh.1) * 0.5).round() - 2.0).max(chin.ceil()) as i32); self.book(bx, by); }
+                _ => {}
+            }
+        }
+        let _ = cx;
+    }
+    /// On a cushion under the slate: sits looking up at it, a hand at its chin, thoughts rising;
+    /// now and then a nod, and a hand up (a question for the one at the slate).
+    fn do_ponder(&mut self, cx: &Cx, g: &Sg) {
+        let per = lper(9.0, g, 45); let (n, u) = lp(g.t, per, g.seed, 45); let w = u * 9.0;
+        let ask = n % 3 == 1 && (6.0..7.4).contains(&w); let nod = (3.0..3.4).contains(&w);
+        let mut pz = Pz { sit: true, la: 110, ra: if ask { -82 } else { -30 }, up: !nod, gaze: g.face, mo: if ask { 1 } else { 0 }, ..STAND };
+        if nod { pz.sq = 1; pz.gaze = 0; }
+        pz = self.alive(g, pz, !ask, 0, false);
+        self.put(g, pz, 0.0, -1.0);
+        if g.pass == 2 && !ask && !nod { self.bubbles(g.x + 4.0 * if g.face < 0 { -1.0 } else { 1.0 } - if g.face < 0 { 3.0 } else { 0.0 }, g.y - 12.0, g.t + ah(g.seed, 46) as f64 * 3.0); }
+        let _ = cx;
+    }
+    /// At the press: reaches up for its bar and pulls it down (the platen comes down with it),
+    /// holds, lets it back up (2.4 s).
+    fn do_press(&mut self, cx: &Cx, g: &Sg) {
+        let v = press_pull(g.seed, g.spot, g.t);
+        let ra = [-100i16, -66, -32, 0, 20][(v * 4.0).round() as usize];
+        let mut pz = Pz { ra, la: if v > 0.5 { 100 } else { 130 }, up: v < 0.5, gaze: 1, mo: if v > 0.8 { 2 } else { 0 }, ..STAND };
+        if v > 0.7 { pz.sq = 1; }
+        pz = self.alive(g, pz, v < 0.2, 0, false);
+        let (_, rh, _) = self.put(g, pz, 0.0, 0.0);
+        if g.pass == 1 { if let Some(q) = cx.rw.room(R::Press) { let (px, py) = press_pivot(q, g.x); self.ln((px, py), (rh.0 + 0.5, rh.1), STEEL[2], 0.6); self.fra(rh.0 - 0.5, rh.1 - 0.5, rh.0 + 1.0, rh.1 + 0.5, STEEL[3], 1.0); } }
+    }
+    /// At the type case: picks letters from it, a hand at a time; every fourth time holds one up
+    /// to its eye (1.8 s).
+    fn do_typeset(&mut self, cx: &Cx, g: &Sg) {
+        let per = lper(1.8, g, 52); let (n, u) = lp(g.t, per, g.seed, 52); let f = (u * 6.0) as i32;
+        let look = n % 4 == 0 && u > 0.5;
+        let mut pz = if look { Pz { ra: -62, la: 120, up: true, gaze: 1, ..STAND } } else { Pz { la: if f % 2 == 0 { 28 } else { 44 }, ra: if f % 2 == 1 { 152 } else { 136 }, gaze: g.face, ..STAND } };
+        pz = self.alive(g, pz, !look, 0, false);
+        let (_, rh, _) = self.put(g, pz, 0.0, 0.0);
+        if g.pass == 1 && look { self.fra(rh.0 - 0.5, rh.1 - 1.5, rh.0 + 0.5, rh.1 - 0.5, STEEL[3], 1.0); }
+        let _ = cx;
+    }
+    /// Up on the catwalk by the drying line: takes a sheet from the pile at its feet, lifts it,
+    /// pegs it up on the line, looks it over (4 s).
+    fn do_hang(&mut self, cx: &Cx, g: &Sg) {
+        let per = lper(4.0, g, 54); let (_, u) = lp(g.t, per, g.seed, 54); let w = u * 4.0;
+        let (stage, mut pz) = if w < 0.9 { (0, Pz { la: 140, ra: 40, sq: 1, gaze: g.face, ..STAND }) }
+            else if w < 1.4 { (1, Pz { la: 25, ra: 155, ..STAND }) }
+            else if w < 2.6 { (2, Pz { la: 252, ra: -72, up: true, mo: 2, ..STAND }) }
+            else { (3, Pz { up: true, gaze: g.face, ..STAND }) };
+        pz = self.alive(g, pz, stage != 2, 0, false);
+        let (d, rh, lh) = self.put(g, pz, 0.0, 0.0); let chin = self.chin(g, &d, 0.0);
+        if g.pass == 1 && (stage == 1 || stage == 2) { let (mx, my) = ((rh.0 + lh.0) * 0.5, if stage == 1 { ((rh.1 + lh.1) * 0.5).max(chin + 2.0) } else { (rh.1 + lh.1) * 0.5 }); self.fra(mx - 1.5, my - if stage == 2 { 4.0 } else { 2.0 }, mx + 1.5, my + if stage == 2 { 0.0 } else { 2.0 }, mix(PAPER, PAPER_SH, 0.15), 1.0); }
+        let _ = cx;
+    }
+    /// At the short bench: tinkers with a piece, a screwdriver turning in its hand; every fourth
+    /// time holds the piece up to look at it (2.2 s).
+    fn do_tinker(&mut self, cx: &Cx, g: &Sg) {
+        let per = lper(2.2, g, 62); let (n, u) = lp(g.t, per, g.seed, 62); let f = (u * 8.0) as i32;
+        let hold = n % 4 == 2 && u > 0.5;
+        let fc = if g.face == 0 { 1 } else { g.face };
+        let mut pz = if hold { let (la, ra) = Sc::reach(-fc, 215); Pz { la, ra, up: true, gaze: -fc, ..STAND } } else { Pz { la: 30, ra: if f % 2 == 0 { 150 } else { 138 }, gaze: fc, mo: 2, ..STAND } };
+        pz = self.alive(g, pz, !hold, 0, false);
+        let (d, rh, lh) = self.put(g, pz, 0.0, 0.0); let chin = self.chin(g, &d, 0.0);
+        if g.pass == 1 {
+            let piece = (ah(g.seed, 61) * 3.0) as usize; let pc = [COPPER[2], STEEL[3], OLD_BRASS[2]][piece];
+            if hold { let h = if fc > 0 { lh } else { rh }; self.fra(h.0 - 1.0, h.1 - 2.0, h.0 + 1.0, h.1, pc, 1.0); }
+            else { let (mx, my) = ((rh.0 + lh.0) * 0.5, ((rh.1 + lh.1) * 0.5).max(chin)); self.fra(mx - 1.0, my, mx + 1.0, my + 1.0, pc, 1.0); let ry = rh.1.max(chin); self.ln((rh.0, ry), (rh.0 + if f % 2 == 0 { -1.0 } else { -0.5 }, ry + 2.0), STEEL[3], 0.5); }
+        }
+        let _ = cx;
+    }
+    /// On a crate, a tray of bolts on its knees: picks one, looks, drops it in the bin beside it
+    /// (1.1 s).
+    fn do_sort(&mut self, cx: &Cx, g: &Sg) {
+        let per = lper(1.1, g, 64); let (n, u) = lp(g.t, per, g.seed, 64);
+        let stage = if u < 0.4 { 0 } else if u < 0.7 { 1 } else { 2 };
+        let side = if n % 2 == 0 { 1.0 } else { -1.0 };
+        let mut pz = match stage { 0 => Pz { la: 40, ra: 140, sit: true, gaze: 0, mo: 2, ..STAND }, 1 => Pz { la: 40, ra: -40, sit: true, up: true, gaze: 1, ..STAND }, _ => if side > 0.0 { Pz { la: 40, ra: 30, sit: true, gaze: 1, ..STAND } } else { Pz { la: 150, ra: 140, sit: true, gaze: -1, ..STAND } } };
+        pz = self.alive(g, pz, stage == 0, 0, false);
+        let (_, rh, lh) = self.put(g, pz, 0.0, 0.0);
+        if g.pass == 1 {
+            // the tray on its knees, bolts in it
+            let (x, y) = (g.x, g.y - 1.5);
+            self.fra(x - 4.0, y - 1.0, x + 4.0, y, WOOD[2], 1.0); self.fra(x - 4.0, y - 1.5, x + 4.0, y - 1.0, WOOD[3], 1.0);
+            for j in 0..4 { self.fra(x - 3.0 + j as f32 * 2.0, y - 2.0, x - 2.5 + j as f32 * 2.0, y - 1.5, STEEL[2 + (j % 2) as usize], 1.0); }
+            let h = if stage == 2 && side < 0.0 { lh } else { rh };
+            if stage >= 1 { self.fra(h.0 - 0.5, h.1 - 1.0, h.0 + 0.5, h.1, STEEL[3], 1.0); }
+        }
+        let _ = cx;
+    }
+    /// At the vice: files the piece in its jaws, push and draw (0.9 s); every fifth time blows the
+    /// filings off.
+    fn do_file(&mut self, cx: &Cx, g: &Sg) {
+        let per = lper(0.9, g, 66); let (n, u) = lp(g.t, per, g.seed, 66);
+        let fc = if g.face == 0 { 1.0 } else { g.face as f32 };
+        let blow = n % 5 == 0 && u > 0.6; let push = u < 0.5;
+        let mut pz = if blow { Pz { la: 60, ra: 120, mo: 1, gaze: g.face, ..STAND } } else { Pz { la: if fc > 0.0 { 30 } else { 50 }, ra: if fc > 0.0 { 130 } else { 150 }, gaze: g.face, mo: 2, ..STAND } };
+        pz = self.alive(g, pz, !blow, 0, false);
+        let dx = if blow { 0.0 } else if push { 0.5 * fc } else { -0.5 * fc };
+        let (_, rh, lh) = self.put(g, pz, dx, 0.0);
+        let (vx, vy) = (g.x + 6.0 * fc, g.y - 10.0);
+        if g.pass == 1 && !blow { let far = if fc > 0.0 { rh } else { lh }; let near = if fc > 0.0 { lh } else { rh }; self.ln((near.0, near.1), (far.0 + fc * 2.0, far.1 - 0.5), STEEL[2], 0.5); }
+        if g.pass == 2 && !blow && push { for j in 0..2 { let a = ah(g.seed, n * 2 + j); self.fpx(vx + (a - 0.5) * 2.0, vy + 2.0 + a * 1.5, SPARK[0]); } }
+        if g.pass == 2 && blow { let v = (u - 0.6) / 0.4; for j in 0..3 { self.fpa(vx - fc * (1.0 - v) + j as f32 * 0.5 * fc, vy - 1.0 - v * 2.0 + j as f32 * 0.5, hx(0xc8ccd0), 0.7 * (1.0 - v)); } }
+        let _ = cx;
+    }
+    /// Up the step ladder at the jar shelf: rummages in a jar, takes a part, looks at it, hands it
+    /// down (6 s).
+    fn do_fetch(&mut self, cx: &Cx, g: &Sg) {
+        let per = lper(6.0, g, 68); let (n, u) = lp(g.t, per, g.seed, 68); let w = u * 6.0;
+        let fc = if g.face == 0 { -1 } else { g.face };
+        let (stage, mut pz) = if w < 2.4 { let (la, ra) = Sc::reach(fc, if ((w * 3.0) as i32) % 2 == 0 { 252 } else { 238 }); (0, Pz { la, ra, up: true, gaze: fc, ..STAND }) }
+            else if w < 3.6 { (1, Pz { la: 25, ra: 155, gaze: 0, mo: 1, ..STAND }) }
+            else if w < 4.6 { let (la, ra) = Sc::reach(-fc, 150); (2, Pz { la, ra, gaze: -fc, ..STAND }) }
+            else { (3, Pz { up: true, gaze: fc, ..STAND }) };
+        pz = self.alive(g, pz, stage == 3, 0, false);
+        let (d, rh, lh) = self.put(g, pz, 0.0, 0.0); let chin = self.chin(g, &d, 0.0);
+        if g.pass == 1 && (stage == 1 || stage == 2) {
+            let h = if stage == 1 { ((rh.0 + lh.0) * 0.5, ((rh.1 + lh.1) * 0.5).max(chin + 1.5)) } else if fc > 0 { lh } else { rh };
+            let pc = [COPPER[2], STEEL[3], OLD_BRASS[2]][(n.rem_euclid(3)) as usize]; self.fra(h.0 - 1.0, h.1 - 1.5, h.0 + 0.5, h.1, pc, 1.0);
+        }
+        let _ = cx;
+    }
+    /// Up on the catwalk at the gauges: reads them (its eyes from one to the other), writes on its
+    /// clipboard, taps a dial now and then (5 s).
+    fn do_gauge(&mut self, cx: &Cx, g: &Sg) {
+        let per = lper(5.0, g, 82); let (n, u) = lp(g.t, per, g.seed, 82); let w = u * 5.0;
+        // (a gauge either side of it: it reads one, then the other, and taps one of them)
+        let fc: i8 = if n % 2 == 0 { 1 } else { -1 };
+        let (stage, mut pz) = if w < 1.6 { (0, Pz { la: 30, ra: 60, up: true, gaze: if w < 0.8 { -1 } else { 1 }, ..STAND }) }
+            else if w < 3.6 { (1, Pz { la: 30, ra: if ((w * 6.0) as i32) % 2 == 0 { 150 } else { 140 }, gaze: 0, ..STAND }) }
+            else if w < 4.1 && n % 3 != 2 { let (la, ra) = Sc::reach(fc, 215); (2, Pz { la, ra, gaze: fc, up: true, mo: 1, ..STAND }) }
+            else { (3, Pz { la: 30, ra: 60, gaze: fc, ..STAND }) };
+        pz = self.alive(g, pz, stage != 0, 0, false);
+        let (_, rh, lh) = self.put(g, pz, 0.0, 0.0);
+        if g.pass == 1 && stage != 2 {
+            // the clipboard in the left hand
+            // (held low, at its belly: under its face)
+            let (bx, by) = (lh.0, lh.1.max(g.y - 4.0)); self.fra(bx - 1.0, by - 1.0, bx + 2.5, by + 2.5, WOOD[2], 1.0); self.fra(bx - 0.5, by - 0.5, bx + 2.0, by + 2.5, PAPER, 1.0);
+            if stage == 1 { self.fra(bx, by + 0.5, bx + 1.5, by + 1.0, INKLINE, 1.0); self.fra(rh.0 - 0.5, rh.1 - 1.0, rh.0, rh.1, INK, 1.0); }
+        }
+        let _ = cx;
     }
 
     // ------------------------------------------------------------ resting
@@ -472,21 +704,24 @@ impl Sc {
                 let kick = ((g.t * 2.0 + ah(g.seed, 93) as f64) as i64) % 2 == 0;
                 let mut pz = Pz { la: 150, ra: 30, fl: (0, if kick { 1 } else { 0 }), fr: (0, if kick { 0 } else { 1 }), ..STAND };
                 pz = self.alive(g, pz, true, self.look_of(cx, g), self.fidget_ok(cx, g));
-                self.put(g, pz, 0.0, -3.0);
-                if g.pass == 2 { let sx = g.x + if kick { -2.0 } else { 1.0 }; self.fpa(sx, g.y - 4.0, hx(0xc8f0f0), 0.8); self.fpa(sx + 0.5, g.y - 4.5, hx(0xc8f0f0), 0.6); }
+                self.put(g, pz, 0.0, 0.0);
+                let wy = g.y + g.rise as f32 - 4.0;
+                if g.pass == 2 { let sx = g.x + if kick { -2.0 } else { 1.0 }; self.fpa(sx, wy, hx(0xc8f0f0), 0.8); self.fpa(sx + 0.5, wy - 0.5, hx(0xc8f0f0), 0.6); }
             }
             Seat::Mat => self.do_nap(cx, g),
             _ => match act {
                 Act::Juggle => {
-                    let (_, u) = lp(g.t, 1.2, g.seed, 94); let lft = u < 0.5;
-                    let mut pz = Pz { sit: g.seat == Seat::Rock, la: if lft { -10 } else { 15 }, ra: if lft { 165 } else { 190 }, up: true, ..STAND };
+                    // (the balls go up over its head, the hands up beside it: never across the face)
+                    let (_, u) = lp(g.t, lper(1.2, g, 94), g.seed, 94); let lft = u < 0.5;
+                    let mut pz = Pz { sit: g.seat == Seat::Rock, la: if lft { 246 } else { 234 }, ra: if lft { -54 } else { -66 }, up: true, ..STAND };
                     let top = (0..3).map(|j| ball(u + j as f32 / 3.0)).min_by(|a, b| a.1.total_cmp(&b.1)).unwrap(); pz.gaze = if top.0 < -1.0 { -1 } else if top.0 > 1.0 { 1 } else { 0 };
                     pz = self.alive(g, pz, true, 0, false);
-                    let dy = if g.seat == Seat::Rock { -4.0 } else { 0.0 }; self.put(g, pz, 0.0, dy);
-                    if g.pass == 2 { for (j, c) in [hx(0xe06a6a), hx(0x6aa0d8), hx(0xe8d070)].iter().enumerate() { let (bx, by) = ball(u + j as f32 / 3.0); self.dot(g.x + bx, g.y + dy - 6.0 + by, *c); } }
+                    self.put(g, pz, 0.0, 0.0);
+                    let base = g.y - if pz.sit { 15.0 } else { 17.0 };
+                    if g.pass == 2 { for (j, c) in [hx(0xe06a6a), hx(0x6aa0d8), hx(0xe8d070)].iter().enumerate() { let (bx, by) = ball(u + j as f32 / 3.0); self.dot(g.x + bx, base + by, *c); } }
                 }
                 Act::Plane => {
-                    let (n, u) = lp(g.t, 6.0, g.seed, 95); let w = u * 6.0;
+                    let (n, u) = lp(g.t, lper(6.0, g, 95), g.seed, 95); let w = u * 6.0;
                     let mut pz = if w < 2.0 { Pz { la: 25, ra: 155, mo: 2, ..STAND } } else if w < 2.3 { Pz { ra: -60, mo: 1, ..STAND } } else { Pz { up: true, ..STAND } };
                     pz.sit = g.seat == Seat::Rock;
                     let q = cx.rw.room(cx.ats[g.i].room); let (x0, x1) = q.map_or((g.x - 40.0, g.x + 40.0), |q| (q.x0 as f32 + 6.0, q.x1 as f32 - 6.0));
@@ -494,7 +729,7 @@ impl Sc {
                     let v = ((w - 2.3) / 3.0).clamp(0.0, 1.0); let (px, py) = (g.x + dir * (4.0 + span * v), g.y - 12.0 + v * 9.0 + (v * 9.0).sin() * 1.5);
                     if w >= 2.3 { pz.gaze = if dir < 0.0 { -1 } else { 1 }; }
                     pz = self.alive(g, pz, true, 0, false);
-                    let dy = if g.seat == Seat::Rock { -4.0 } else { 0.0 }; self.put(g, pz, 0.0, dy);
+                    let dy = 0.0; self.put(g, pz, 0.0, dy);
                     if g.pass == 1 && w < 2.0 { let s = (w / 2.0 * 3.0) as i32 + 1; let (cx0, cy0) = (g.x as i32, (g.y + dy) as i32 - 4); self.r(cx0 - s / 2, cy0, cx0 - s / 2 + s, cy0 + 1, PAPER); }
                     if g.pass == 2 && w >= 2.3 && w < 5.6 { self.plane(px, py, dir); }
                     if g.pass == 2 && w >= 5.3 && w < 6.0 { let r = (w - 5.3) * 4.0; for j in 0..8 { let a = j as f32 / 8.0 * 6.283; self.fpa(px + a.cos() * r, g.y - 4.0 + a.sin() * r * 0.3, hx(0x9ad0c8), 0.6 * (1.0 - (w - 5.3) / 0.7)); } }
@@ -502,10 +737,10 @@ impl Sc {
                 }
                 _ => {
                     // a cube: four twists, then (now and then) solved, with a little hop
-                    let (n, u) = lp(g.t, 2.4, g.seed, 96); let tw = (u * 4.0) as i32; let solved = n % 4 == 3 && u > 0.75;
+                    let (n, u) = lp(g.t, lper(2.4, g, 96), g.seed, 96); let tw = (u * 4.0) as i32; let solved = n % 4 == 3 && u > 0.75;
                     let mut pz = Pz { la: 25, ra: if tw % 2 == 0 { 155 } else { 145 }, mo: if solved { 1 } else { 2 }, sit: g.seat == Seat::Rock, ..STAND };
                     pz = self.alive(g, pz, true, 0, false);
-                    let dy = if g.seat == Seat::Rock { -4.0 } else { 0.0 } - if solved && u > 0.85 { 1.0 } else { 0.0 }; self.put(g, pz, 0.0, dy);
+                    let dy = -if solved && u > 0.85 { 1.0 } else { 0.0 }; self.put(g, pz, 0.0, dy);
                     if g.pass == 1 { let cols = [hx(0xe06a6a), hx(0x6aa0d8), hx(0xe8d070), hx(0x6ac86a), hx(0xf0f0f0)]; let (cx0, cy0) = (g.x as i32 - 1, (g.y + dy) as i32 - 4);
                         for yy in 0..3 { for xx in 0..3 { let c = if solved { cols[0] } else { cols[((xx + yy * 2 + tw + (n as i32)) % 5) as usize] }; self.p1(cx0 + xx, cy0 + yy, c); } } }
                 }
@@ -630,35 +865,60 @@ impl Sc {
 
 /// What an agent does where it is parked.
 #[derive(Clone, Copy, PartialEq, Eq, Debug, Hash)]
-enum Loop { Wait, Scope, Wire, Read, Think, Write, Hammer, Conduct, Stoke, Nap, Rest, None }
-/// At work the furniture says what it does, then (where a room is shared, as the merged rooms of
-/// the smaller layout are) its activity.
+enum Loop { Wait, Scope, Wire, Read, Think, Write, Hammer, Conduct, Stoke, Shelf, Ponder, Press, Typeset, Hang, Tinker, Sort, File, Fetch, Gauge, Nap, Rest, None }
+/// At work the furniture says what it does (one action per station) when the work is the room's
+/// own; where it is not (a merged room of the smaller layout, an overflow) the activity says.
 fn loop_of(seat: Seat, act: Act, ac: Ac) -> Loop {
     match act {
         Act::Wait => Loop::Wait,
         Act::Nap => Loop::Nap,
         Act::Empty => Loop::None,
-        Act::Work => match (seat, ac) {
-            (Seat::Scope, _) => Loop::Scope,
-            (Seat::Wire, _) => Loop::Wire,
-            (Seat::Chair, Ac::Think) | (Seat::Board, _) => Loop::Think,
-            (Seat::Chair | Seat::Lectern, _) => Loop::Read,
-            (Seat::Stool, _) | (Seat::Bench, Ac::Write) => Loop::Write,
-            (Seat::Bench, Ac::Run) => Loop::Stoke,
-            (Seat::Bench, Ac::Deleg) => Loop::Conduct,
-            (Seat::Bench, _) => Loop::Hammer,
-            (Seat::Table, _) => Loop::Conduct,
-            (Seat::Stoke, _) => Loop::Stoke,
-            (_, Ac::Web) => Loop::Wire,
-            (_, Ac::Read) => Loop::Read,
-            (_, Ac::Think) => Loop::Think,
-            (_, Ac::Write) => Loop::Write,
-            (_, Ac::Run) => Loop::Stoke,
-            (_, Ac::Deleg) => Loop::Conduct,
-            _ => Loop::Hammer,
-        },
+        Act::Work => {
+            let own = seat.home().is_some_and(|h| h == room_of(Act::Work, ac));
+            match (seat, ac) {
+                (Seat::Scope, _) if own => Loop::Scope,
+                (Seat::Wire, _) if own => Loop::Wire,
+                (Seat::Chair, Ac::Think) | (Seat::Board, _) if own => Loop::Think,
+                (Seat::Chair | Seat::Lectern, _) if own => Loop::Read,
+                (Seat::Floor, _) if own => Loop::Ponder,
+                (Seat::Shelf, _) if own => Loop::Shelf,
+                (Seat::Stool, _) if own => Loop::Write,
+                (Seat::PressBar, _) if own => Loop::Press,
+                (Seat::Case, _) if own => Loop::Typeset,
+                (Seat::Line, _) if own => Loop::Hang,
+                (Seat::Anvil, _) if own => Loop::Hammer,
+                (Seat::Bench, _) if own => Loop::Tinker,
+                (Seat::Crate, _) if own => Loop::Sort,
+                (Seat::Vice, _) if own => Loop::File,
+                (Seat::Ladder, _) if own => Loop::Fetch,
+                (Seat::Table, _) if own => Loop::Conduct,
+                (Seat::Stoke, _) if own => Loop::Stoke,
+                (Seat::Gauge, _) if own => Loop::Gauge,
+                (_, Ac::Web) => Loop::Wire,
+                (_, Ac::Read) => Loop::Read,
+                (_, Ac::Think) => Loop::Think,
+                (_, Ac::Write) => Loop::Write,
+                (_, Ac::Run) => Loop::Stoke,
+                (_, Ac::Deleg) => Loop::Conduct,
+                // (away from the anvil, work in the hands: a hammer would swing into a neighbour)
+                _ => Loop::Tinker,
+            }
+        }
         _ => Loop::Rest,
     }
+}
+/// How far the press's operator has pulled its bar, 0 (up) to 1 (down), on its own 2.4 s loop:
+/// down, held, back up, a rest (the platen follows it).
+fn press_pull(seed: u32, spot: usize, t: f64) -> f32 {
+    let (_, u) = lp(t, jper(2.4, seed, spot, 56), seed, 56);
+    if u < 0.3 { sstep(u / 0.3) } else if u < 0.5 { 1.0 } else if u < 0.8 { 1.0 - sstep((u - 0.5) / 0.3) } else { 0.0 }
+}
+/// the press over the operator at `x`: where its bar pivots (std px)
+fn press_pivot(q: &Rm4, x: f32) -> (f32, f32) { (x + 10.5, (q.ceil + 8) as f32) }
+/// the hive's map table: its middle and its top (std px), between the pair on the dais
+fn map_table(q: &Rm4) -> (i32, i32) {
+    let back: Vec<i32> = q.spots.iter().enumerate().filter(|(i, _)| q.rise(*i) > 0).map(|(_, p)| p.0).collect();
+    (if back.is_empty() { (q.x0 + q.x1) / 2 } else { back.iter().sum::<i32>() / back.len() as i32 }, q.fy - 7)
 }
 /// how often a capsule comes down the wire (s): every 8 s on a quiet line, 3 on a busy one
 fn wire_per(net_in: f32) -> f64 { 8.0 - 5.0 * ((net_in.ln_1p() / 3.0).clamp(0.0, 1.0)) as f64 }
@@ -675,46 +935,101 @@ fn hive_at(rw: &Rw) -> (f32, f32) { rw.room(R::Meet).map_or_else(|| rw.room(R::S
 /// bee `j` of `n` flying a figure-eight between the hive and its agent's head (period 3.5 s)
 fn bee_at(g: &Sg, j: usize, n: usize, hive: (f32, f32), t: f64) -> (f32, f32) {
     let p = ((t / 3.5) + j as f64 / n as f64 + ah(g.seed, 140) as f64).fract() as f32;
-    let (ax, ay) = (g.x + 2.0, g.y - 13.0); let m = (1.0 - (p * std::f32::consts::TAU).cos()) * 0.5;
-    (hive.0 + (ax - hive.0) * m, hive.1 + (ay - hive.1) * m + (p * std::f32::consts::TAU * 2.0).sin() * 3.0)
+    // (they turn over its head, never across its face)
+    let (ax, ay) = (g.x + 2.0, g.y - 20.0); let m = (1.0 - (p * std::f32::consts::TAU).cos()) * 0.5;
+    // (up out of the hive first, then across over the heads)
+    let my = 1.0 - (1.0 - m).powi(4);
+    (hive.0 + (ax - hive.0) * m, hive.1 + (ay - hive.1) * my + (p * std::f32::consts::TAU * 2.0).sin() * 2.0 * my)
 }
+
+#[cfg(test)]
+thread_local! { static FACES: std::cell::RefCell<Vec<(i32, i32)>> = const { std::cell::RefCell::new(vec![]) }; }
+/// Where the parked agents' eyes were drawn since the last call (canvas px), and forgets them.
+#[cfg(test)]
+pub(crate) fn faces_drawn() -> Vec<(i32, i32)> { FACES.with(|f| std::mem::take(&mut *f.borrow_mut())) }
 
 #[cfg(test)]
 mod loop_tests {
     use super::*;
     const ACS: [Ac; 7] = [Ac::None, Ac::Think, Ac::Read, Ac::Write, Ac::Run, Ac::Web, Ac::Deleg];
 
-    /// Each work room of the full layout has its own loop (what its furniture is for), the study
-    /// two (reading, thinking); the merged rooms of the smaller one still show what each does.
+    /// Each work room of the full layout has loops of its own (what its stations are for): no
+    /// two rooms share one, each has two at least but the hive (its pair on the dais point, in
+    /// the same loop); the study reads and thinks. In the smaller one's merged rooms what an agent
+    /// does follows its activity where the furniture is another room's.
     #[test]
     fn rooms_have_their_own_loops() {
         let rw = rw_full(56);
-        let mut home: Vec<(R, Loop)> = vec![];
+        let own = |r: R| -> &[Ac] { match r { R::Web => &[Ac::Web], R::Study => &[Ac::Read, Ac::Think], R::Press => &[Ac::Write], R::Shop => &[Ac::None], R::Meet => &[Ac::Deleg], R::Engine => &[Ac::Run], _ => &[] } };
+        let mut seen: Vec<(R, std::collections::HashSet<Loop>)> = vec![];
         for q in &rw.rooms {
-            let ls: std::collections::HashSet<Loop> = q.kinds.iter().flat_map(|k| ACS.iter().map(move |ac| loop_of(*k, Act::Work, *ac))).collect();
             match q.r {
                 R::Front => assert!(q.kinds.iter().all(|k| loop_of(*k, Act::Wait, Ac::None) == Loop::Wait)),
                 R::Lounge => assert!(q.kinds.iter().all(|k| loop_of(*k, Act::Juggle, Ac::None) == Loop::Rest)),
                 R::Dorm => assert!(q.kinds.iter().all(|k| loop_of(*k, Act::Nap, Ac::None) == Loop::Nap && matches!(k, Seat::Bunk(_)))),
-                R::Study => assert!(ls.contains(&Loop::Read) && ls.contains(&Loop::Think), "the study reads and thinks"),
-                _ => {}
-            }
-            if !matches!(q.r, R::Front | R::Lounge | R::Dorm) {
-                let l = loop_of(q.kinds[0], Act::Work, Ac::None);
-                assert!(!home.iter().any(|h| h.1 == l), "{:?} shares its loop {l:?} with {:?}", q.r, home.iter().find(|h| h.1 == l));
-                home.push((q.r, l));
+                r => {
+                    let ls: std::collections::HashSet<Loop> = q.kinds.iter().flat_map(|k| own(r).iter().map(move |ac| loop_of(*k, Act::Work, *ac))).collect();
+                    assert!(ls.len() >= if r == R::Meet { 1 } else { 2 }, "{r:?}: only {ls:?}");
+                    if let Some(o) = seen.iter().find(|o| !o.1.is_disjoint(&ls)) { panic!("{r:?} shares {:?} with {:?}", ls.intersection(&o.1).collect::<Vec<_>>(), o.0); }
+                    if r == R::Study { assert!(ls.contains(&Loop::Read) && ls.contains(&Loop::Think), "the study reads and thinks"); }
+                    seen.push((r, ls));
+                }
             }
         }
-        assert_eq!(home.len(), 6);
-        // merged rooms: what an agent does follows its activity where the furniture is shared
+        assert_eq!(seen.len(), 6);
+        // merged rooms: the study's armchair, for one who browses or delegates there, is the
+        // wire or the baton; for one who reads or thinks, the chair's own
         let rw = rw_mid(48);
-        for q in &rw.rooms {
-            let ls: std::collections::HashSet<Loop> = q.kinds.iter().flat_map(|k| ACS.iter().map(move |ac| loop_of(*k, Act::Work, *ac))).collect();
-            if matches!(q.r, R::Study | R::Shop) { assert!(ls.len() >= 3, "{:?}: {ls:?}", q.r); }
-        }
         let st = rw.room(R::Study).unwrap();
-        let stand = st.kinds.iter().position(|k| *k == Seat::Stand).expect("the merged study has standing room");
-        for (ac, l) in [(Ac::Web, Loop::Wire), (Ac::Deleg, Loop::Conduct), (Ac::Read, Loop::Read), (Ac::Think, Loop::Think)] { assert_eq!(loop_of(st.kinds[stand], Act::Work, ac), l); }
+        let chair = st.kinds.iter().position(|k| *k == Seat::Chair).expect("the merged study has an armchair");
+        for (ac, l) in [(Ac::Web, Loop::Wire), (Ac::Deleg, Loop::Conduct), (Ac::Read, Loop::Read), (Ac::Think, Loop::Think)] { assert_eq!(loop_of(st.kinds[chair], Act::Work, ac), l, "{ac:?}"); }
+        for q in &rw.rooms { if matches!(q.r, R::Study | R::Shop) {
+            let ls: std::collections::HashSet<Loop> = q.kinds.iter().flat_map(|k| ACS.iter().map(move |ac| loop_of(*k, Act::Work, *ac))).collect();
+            assert!(ls.len() >= 4, "{:?}: {ls:?}", q.r); } }
+    }
+
+    /// No room is a lineup: every room but the porch (its rows are its order) and the dorm (its
+    /// bunks) puts its seats at two heights at least, at most three feet at one height, a body's
+    /// width apart there, and two of them face each other; no seat is on a wall or a shaft (the
+    /// porch's line up the hatch ladder aside). Both layouts.
+    #[test]
+    fn no_room_is_a_lineup() {
+        for rw in [rw_full(56), rw_mid(48)] {
+            for q in &rw.rooms {
+                let n = q.spots.len();
+                for i in 0..n {
+                    let x = q.spots[i].0;
+                    if q.kinds[i] == Seat::Hall { continue; }
+                    assert!(x >= q.x0 + 8 && x <= q.x1 - 8, "{:?} {:?}: seat {i} at x {x} is on a wall ({}..{})", rw.z, q.r, q.x0, q.x1);
+                    for sh in rw.shafts.iter().filter(|sh| sh.top < q.fy && sh.bot >= q.fy) { assert!((x - sh.x).abs() >= 7, "{:?} {:?}: seat {i} at x {x} is on the shaft at {}", rw.z, q.r, sh.x); }
+                }
+                if matches!(q.r, R::Front | R::Dorm) || n < 2 { continue; }
+                let rises: std::collections::BTreeSet<i32> = (0..n).map(|i| q.rise(i)).collect();
+                assert!(rises.len() >= 2, "{:?} {:?}: every seat at one height", rw.z, q.r);
+                for &r in &rises {
+                    let mut xs: Vec<i32> = (0..n).filter(|&i| q.rise(i) == r).map(|i| q.spots[i].0).collect();
+                    xs.sort();
+                    assert!(xs.len() <= 3, "{:?} {:?}: {} feet at rise {r}", rw.z, q.r, xs.len());
+                    assert!(xs.windows(2).all(|w| w[1] - w[0] >= 12), "{:?} {:?}: at rise {r} seats {xs:?} closer than a body", rw.z, q.r);
+                }
+                let facing = (0..n).any(|i| (0..n).any(|j| q.spots[i].0 < q.spots[j].0 && q.face[i] > 0 && q.face[j] < 0));
+                assert!(facing, "{:?} {:?}: nobody faces anybody ({:?})", rw.z, q.r, q.face);
+            }
+        }
+    }
+
+    /// Neighbours do not keep time together: the same loop at two seats runs at periods apart
+    /// by more than a step's slack, so no two drift into lock-step.
+    #[test]
+    fn loops_do_not_lock_step() {
+        let seeds = [seed_of("demo-lab-a1"), seed_of("web-app-b2"), seed_of("demo-lab-c3"), seed_of("web-app-d4")];
+        for base in [1.4, 2.0, 3.0, 7.5] {
+            for &s1 in &seeds { for &s2 in &seeds { for a in 0..6usize { for b in 0..6usize {
+                if a == b { continue; }
+                let (p, q) = (jper(base, s1, a, 10), jper(base, s2, b, 10));
+                assert!((p - q).abs() / base >= 0.014, "base {base}: seats {a} and {b} at {p:.3} and {q:.3}");
+            } } } }
+        }
     }
 
     /// A raised arm shows: beside the head, outside the face, it changes the silhouette (it was
