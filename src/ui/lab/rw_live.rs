@@ -586,6 +586,9 @@ pub(crate) fn live_frame(l: &mut Live, z: LiveSize, k: i32, agents: &[LiveAg], m
     for &i in &ord {
         s.rw_agent_toned(&cx, i);
     }
+    for &i in &ord {
+        s.rw_agent_props(&cx, i);
+    }
     lap.at("agents");
     // what stands in front of them, finished and lit the same way (where it drew over the rooms
     // as they were before it)
@@ -599,6 +602,10 @@ pub(crate) fn live_frame(l: &mut Live, z: LiveSize, k: i32, agents: &[LiveAg], m
         hd_finish(&mut s.cv, (rx0, ry0, rx1, ry1), Some((&g.snap, a0)));
     }
     g.light(&mut s.cv, rw, (&g.snap, a0));
+    for &i in &ord {
+        s.rw_agent_glow(&cx, i);
+    }
+    s.rw_wait_chips(&cx);
     lap.at("front+light");
     for q in &rw.rooms {
         s.rw_bulbs(q, &cx);
@@ -887,6 +894,8 @@ thread_local! { static PROF: std::cell::RefCell<Vec<(&'static str, f64, u32)>> =
 /// Prints (and forgets) where the frames' time went, by stage.
 #[cfg(test)]
 pub(crate) fn prof_dump() {
+    let (n, px) = actors_stat();
+    println!("  {:>12} {n} poses, {} KB", "sprites", px * 16 / 1024);
     PROF.with(|p| {
         for x in p.borrow_mut().drain(..) {
             println!("  {:>12} {:.3} ms", x.0, x.1 * 1000.0 / x.2 as f64);

@@ -63,8 +63,48 @@ fn roster(n: usize) -> Vec<Ag> {
 fn short(id: &str) -> &str { &id[..4] }
 
 // ---------------------------------------------------------------- the cutaway's layout (std px)
+/// What a seat is for: the furniture at it, and so how an agent sits or stands there.
+#[derive(Clone, Copy, PartialEq, Eq, Debug, Hash)]
+enum Seat {
+    /// on its feet, nothing special
+    Stand,
+    /// the porch: at the counter (front row), on the step behind (back row)
+    Counter, Step,
+    /// the periscope's eyepiece; under a pneumatic tube's mouth
+    Scope, Wire,
+    /// an armchair; at the slate; at a lectern
+    Chair, Board, Lectern,
+    /// on a tall stool at a desk (the press)
+    Stool,
+    /// at the workbench
+    Bench,
+    /// round the hive's map table
+    Table,
+    /// at a firebox door with a shovel (the engine)
+    Stoke,
+    /// the hot spring: in the water, on its rim, on a rock; a mat to nap on
+    Water, Edge, Rock, Mat,
+    /// a berth in the dorm's bunks: lower or upper
+    Bunk(bool),
+}
+impl Seat {
+    /// how well a seat suits what its agent does: 0 best
+    fn suits(self, act: Act, ac: Ac) -> u8 {
+        let idle = !matches!(act, Act::Work | Act::Wait | Act::Nap | Act::Empty);
+        match (self, act, ac) {
+            (Seat::Chair | Seat::Lectern, Act::Work, Ac::Read) | (Seat::Board, Act::Work, Ac::Think) => 0,
+            (Seat::Chair, Act::Work, Ac::Think) | (Seat::Board | Seat::Lectern, Act::Work, _) | (Seat::Chair, Act::Work, _) => 1,
+            (Seat::Mat | Seat::Bunk(_), Act::Nap, _) => 0,
+            (Seat::Water | Seat::Edge | Seat::Rock, _, _) if idle => 0,
+            (Seat::Mat, _, _) | (Seat::Water | Seat::Edge | Seat::Rock, Act::Nap, _) => 2,
+            _ => 0,
+        }
+    }
+}
+/// a room: its walls (std px), the tier's ceiling and floor, its seats (where an agent's feet
+/// go) and what each seat is for
 #[derive(Clone)]
-struct Rm4 { r: R, name: &'static str, x0: i32, x1: i32, ceil: i32, fy: i32, spots: Vec<(i32, i32)> }
+struct Rm4 { r: R, name: &'static str, x0: i32, x1: i32, ceil: i32, fy: i32, spots: Vec<(i32, i32)>, kinds: Vec<Seat> }
 #[derive(Clone)]
 struct Shaft { x: i32, top: i32, bot: i32, k: Ek }
 #[derive(Clone)]
@@ -72,35 +112,39 @@ struct Rw { w: i32, h: i32, crust: i32, gy: i32, tiers: Vec<(i32, i32)>, rooms: 
 #[derive(Clone, Copy, PartialEq, Debug)]
 enum Sz4 { Full, Mid }
 fn sp(xs: &[i32], fy: i32) -> Vec<(i32, i32)> { xs.iter().map(|&x| (x, fy)).collect() }
+/// a room from its seats: (x, rise above the floor, kind)
+fn rm4(r: R, name: &'static str, x0: i32, x1: i32, t: (i32, i32), seats: &[(i32, i32, Seat)]) -> Rm4 {
+    Rm4 { r, name, x0, x1, ceil: t.0, fy: t.1, spots: seats.iter().map(|s| (s.0, t.1 - s.1)).collect(), kinds: seats.iter().map(|s| s.2).collect() }
+}
 fn rw_full(gy: i32) -> Rw {
+    use Seat::*;
     let (a, b, c) = ((62, 98), (103, 139), (144, 180));
-    let rm = |r, name, x0, x1, t: (i32, i32), xs: &[i32]| Rm4 { r, name, x0, x1, ceil: t.0, fy: t.1, spots: sp(xs, t.1) };
     Rw { w: 400, h: 208, crust: 50, gy, tiers: vec![a, b, c],
         rooms: vec![
-            rm(R::Front, "bell porch", 0, 104, a, &[32, 48, 64, 80, 94]),
-            rm(R::Web, "periscope", 104, 172, a, &[122, 146, 160]),
-            rm(R::Study, "study", 172, 288, a, &[186, 202, 226, 248, 266]),
-            rm(R::Press, "press", 0, 92, b, &[20, 36, 52, 68, 82]),
-            rm(R::Shop, "workshop", 92, 204, b, &[110, 124, 138, 152, 166, 180]),
-            rm(R::Meet, "hive", 204, 288, b, &[218, 232, 246, 262]),
-            rm(R::Engine, "engine", 0, 112, c, &[22, 38, 54, 70, 86]),
-            rm(R::Lounge, "hot spring", 112, 204, c, &[124, 135, 146, 157, 168, 179, 190]),
-            rm(R::Dorm, "dorm", 204, 288, c, &[214, 227, 240, 253, 266, 279]),
+            rm4(R::Front, "bell porch", 0, 104, a, &[(32, 0, Counter), (48, 0, Counter), (64, 0, Counter), (80, 0, Counter), (95, 0, Counter), (40, 6, Step), (56, 6, Step), (72, 6, Step), (88, 6, Step)]),
+            rm4(R::Web, "periscope", 104, 172, a, &[(122, 3, Scope), (140, 0, Wire), (155, 0, Wire)]),
+            rm4(R::Study, "study", 172, 288, a, &[(186, 0, Chair), (226, 0, Board), (270, 0, Lectern), (205, 0, Chair), (246, 0, Board)]),
+            rm4(R::Press, "press", 0, 92, b, &[(20, 0, Stool), (36, 0, Stool), (52, 0, Stool), (68, 0, Stool), (83, 0, Stool)]),
+            rm4(R::Shop, "workshop", 92, 204, b, &[(110, 0, Bench), (124, 0, Bench), (138, 0, Bench), (152, 0, Bench), (166, 0, Bench), (180, 0, Bench)]),
+            rm4(R::Meet, "hive", 204, 288, b, &[(218, 0, Table), (232, 0, Table), (248, 0, Table), (262, 0, Table)]),
+            rm4(R::Engine, "engine", 0, 112, c, &[(18, 0, Stoke), (32, 0, Stoke), (46, 0, Stoke), (60, 0, Stoke), (74, 0, Stoke)]),
+            rm4(R::Lounge, "hot spring", 112, 204, c, &[(136, 0, Water), (184, 0, Rock), (164, 0, Edge), (124, 0, Water), (196, 0, Rock), (148, 0, Water), (173, 0, Edge)]),
+            rm4(R::Dorm, "dorm", 204, 288, c, &[(219, 0, Bunk(false)), (246, 0, Bunk(false)), (273, 0, Bunk(false)), (219, 0, Bunk(true)), (246, 0, Bunk(true)), (273, 0, Bunk(true))]),
         ],
         vault: (292, 56, 400, 185), boil: (0, 185, 400, 208),
         shafts: vec![Shaft { x: 100, top: a.1, bot: b.1, k: Ek::Climb }, Shaft { x: 282, top: a.1, bot: b.1, k: Ek::Pole }, Shaft { x: 198, top: b.1, bot: c.1, k: Ek::Climb }, Shaft { x: 8, top: b.1, bot: c.1, k: Ek::Pole }],
-        hatch: 22, trunk: 364, vent: 246, scope: 120, z: Sz4::Full }
+        hatch: 22, trunk: 364, vent: 246, scope: 111, z: Sz4::Full }
 }
 /// 120x40: two tiers, the rooms merged
 fn rw_mid(gy: i32) -> Rw {
+    use Seat::*;
     let (a, b) = ((54, 86), (91, 123));
-    let rm = |r, name, x0, x1, t: (i32, i32), xs: &[i32]| Rm4 { r, name, x0, x1, ceil: t.0, fy: t.1, spots: sp(xs, t.1) };
     Rw { w: 240, h: 148, crust: 44, gy, tiers: vec![a, b],
         rooms: vec![
-            rm(R::Front, "bell porch", 0, 56, a, &[26, 42]),
-            rm(R::Study, "study", 56, 148, a, &[70, 84, 98, 112, 126, 138]),
-            rm(R::Shop, "workshop", 0, 96, b, &[14, 27, 40, 53, 66, 79]),
-            rm(R::Lounge, "hot spring", 96, 148, b, &[106, 117, 128, 139]),
+            rm4(R::Front, "bell porch", 0, 56, a, &[(24, 0, Counter), (40, 0, Counter), (32, 6, Step), (48, 6, Step)]),
+            rm4(R::Study, "study", 56, 148, a, &[(70, 0, Chair), (100, 0, Board), (130, 0, Lectern), (85, 0, Stand), (115, 0, Stand), (140, 0, Stand)]),
+            rm4(R::Shop, "workshop", 0, 96, b, &[(14, 0, Bench), (27, 0, Bench), (40, 0, Bench), (53, 0, Bench), (66, 0, Bench), (79, 0, Bench)]),
+            rm4(R::Lounge, "hot spring", 96, 148, b, &[(108, 0, Water), (139, 0, Mat), (120, 0, Rock), (130, 0, Water)]),
         ],
         vault: (152, 46, 240, 128), boil: (0, 128, 240, 148),
         shafts: vec![Shaft { x: 92, top: a.1, bot: b.1, k: Ek::Climb }, Shaft { x: 144, top: a.1, bot: b.1, k: Ek::Pole }],
@@ -125,7 +169,7 @@ impl Rw {
         }
         let at = |lanes: &Vec<Vec<(i32, usize)>>, fy: i32, x: i32| { let t = self.tiers.iter().position(|q| q.1 == fy).unwrap(); lanes[t].iter().find(|l| l.0 == x).unwrap().1 };
         for q in &self.rooms {
-            for (i, p) in q.spots.iter().enumerate() { let n = w.node(p.0, p.1); w.nk[n] = Nk::Spot(q.r, i); let l = at(&lanes, q.fy, p.0); w.link(l, n, Ek::Walk); w.spots.insert((q.r, i), n); }
+            for (i, p) in q.spots.iter().enumerate() { let n = w.node(p.0, p.1); w.nk[n] = Nk::Spot(q.r, i); let l = at(&lanes, q.fy, p.0); w.link(l, n, Ek::Walk); w.spots.insert((q.r, i), n); w.kinds.insert((q.r, i), q.kinds[i]); }
             w.cap.insert(q.r, q.spots.len());
         }
         for s in &self.shafts { let (a, b) = (at(&lanes, s.top, s.x), at(&lanes, s.bot, s.x)); if s.k == Ek::Pole { w.one(a, b, Ek::Pole); } else { w.link(a, b, Ek::Climb); } }

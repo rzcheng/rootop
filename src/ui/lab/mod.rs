@@ -502,6 +502,11 @@ fn scientist(l: &Light, kind: Kind, pose: Pose, s: f32) -> Drawn {
 }
 
 fn face(sp: &mut Spr, cx: f32, ey: f32, asleep: bool, hd: bool) {
+    face_m(sp, cx, ey, asleep, hd, 0)
+}
+
+/// The face with a mouth: 0 a smile, 1 an open "o", 2 flat.
+fn face_m(sp: &mut Spr, cx: f32, ey: f32, asleep: bool, hd: bool, mouth: u8) {
     let catch = mix(WHITE, hx(0x6a8ab0), 0.2);
     let ey_i = ey as i32;
     if !hd {
@@ -519,6 +524,9 @@ fn face(sp: &mut Spr, cx: f32, ey: f32, asleep: bool, hd: bool) {
             sp.over(cx + ox, ey, mix(WHITE, FRAME, 0.3));
         }
         sp.over(cx - 0.5, ey + 3.0, EYE);
+        if mouth == 1 {
+            sp.over(cx - 0.5, ey + 4.0, hx(0x6a2a2a));
+        }
         return;
     }
     let (lx0, rx0) = ((cx - 6.0).round() as i32, (cx + 2.0).round() as i32);
@@ -530,7 +538,11 @@ fn face(sp: &mut Spr, cx: f32, ey: f32, asleep: bool, hd: bool) {
         }
     }
     let mo = cx.round() as i32 - 2;
-    sp.pat(mo + 1, ey_i + 6, &["E..E", ".EE."], &[('E', EYE)], true);
+    match mouth {
+        1 => sp.pat(mo + 1, ey_i + 6, &[".EE.", "EmmE", ".EE."], &[('E', EYE), ('m', hx(0x8a3a3a))], true),
+        2 => sp.pat(mo + 1, ey_i + 7, &["EEEE"], &[('E', EYE)], true),
+        _ => sp.pat(mo + 1, ey_i + 6, &["E..E", ".EE."], &[('E', EYE)], true),
+    }
     let bl = mix(hx(0xF09AB0), hx(0xffe2b0), 0.1);
     for bx in [(cx - 9.0).round() as i32, (cx + 6.0).round() as i32] {
         for ox in 0..3 {

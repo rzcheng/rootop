@@ -158,7 +158,9 @@ impl Sc {
     fn rw_surface(&mut self, cx: &Cx) {
         let rw = cx.rw; let g = rw.crust - 2; let t = self.t;
         if rw.room(R::Web).is_some() { let sx = rw.scope; self.rw_tube_v(sx, g - 12, rw.tiers[0].0, BRASS); let on = cx.lit(R::Web);
-            let face = if on > 0.5 { ((cx.clock(R::Web) * 0.15).sin() > 0.0) as i32 * 2 - 1 } else { 1 };
+            // it turns as its operator pans (or idly, with nobody at the eyepiece)
+            let op = (0..cx.ats.len()).find(|&i| { let a = &cx.ats[i]; a.st == St::Parked && a.room == R::Web && a.dact == Act::Work && cx.sim.kind(R::Web, a.spot) == Seat::Scope });
+            let face = match op { Some(i) => if scope_pan(seed_of(cx.ags[i].s.id), t) < 0 { -1 } else { 1 }, None if on > 0.5 => ((cx.clock(R::Web) * 0.15).sin() > 0.0) as i32 * 2 - 1, None => 1 };
             self.r(sx - 3, g - 17, sx + 4, g - 12, BRASS[2]); self.r(sx - 3, g - 17, sx + 4, g - 16, BRASS[3]); let lx = if face > 0 { sx + 4 } else { sx - 4 }; self.r(lx, g - 16, lx + 1, g - 13, if on > 0.5 { hx(0xa0e0ff) } else { hx(0x3a5a6a) });
             if on > 0.5 && (t * 0.7).fract() < 0.1 { self.p1(lx + face, g - 15, WHITE); } }
         // the vent from the hive, up through the study's corner and the crust

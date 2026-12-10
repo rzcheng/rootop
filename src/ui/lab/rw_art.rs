@@ -250,17 +250,24 @@ impl Sc {
                 if wide { self.r(x0 + 58, c + 3, x0 + 59, c + 14, BRASS[1]); }
                 // the counter (its top; agents stand in front of it)
                 self.r(x0 + 28, f - 10, x1 - 8, f - 9, WOOD[3]); self.r(x0 + 28, f - 9, x1 - 8, f - 8, WOOD[1]);
+                // the step the back row waits on
+                let (sx0, sx1) = (q.spots.iter().zip(&q.kinds).filter(|(_, k)| **k == Seat::Step).map(|(p, _)| p.0).min().unwrap_or(x0 + 40) - 7, x1 - 3);
+                self.r(sx0, f - 6, sx1, f, WOOD[1]); self.r(sx0, f - 6, sx1, f - 5, WOOD[3]); for j in (sx0 + 5..sx1).step_by(10) { self.p1(j, f - 2, WOOD[0]); }
                 // the lamp
                 self.r(x0 + 12, c + 3, x0 + 13, c + 8, STEEL[1]); self.ell(x0 as f32 + 12.5, c as f32 + 10.0, 3.0, 2.2, &|nx, ny, _, _, _| Some(if ny < 0.0 { BRASS[1] } else if nx < 0.0 { BRASS[3] } else { BRASS[2] }));
             }
             R::Web => {
+                // a pneumatic tube's mouth over each catcher (capsules thunk down them)
+                for (p, _) in q.spots.iter().zip(&q.kinds).filter(|(_, k)| **k == Seat::Wire) { let mx = p.0 + 5; self.rw_tube_v(mx, c - 2, f - 22, BRASS); self.r(mx - 2, f - 22, mx + 3, f - 21, BRASS[2]); self.r(mx - 2, f - 21, mx + 3, f - 20, BRASS[1]); self.p1(mx, f - 21, INK); }
                 // pages pinned to the wall
                 for i in 0..3 { let (px, py) = (x0 + 26 + i * 8, c + 5 + (i % 2) * 3); self.r(px, py, px + 6, py + 8, hx(0xd8d4c4)); self.r(px, py, px + 6, py + 1, hx(0x6a9ad0)); for j in 0..3 { self.r(px + 1, py + 3 + j * 2, px + 5 - (j % 2), py + 4 + j * 2, hx(0x8a8878)); } self.p1(px + 3, py - 1, hx(0xc0402a)); }
                 // the periscope: down from the ceiling, an elbow, the eyepiece
                 let sx = rw.scope;
-                self.rw_tube_v(sx, c - 2, f - 18, BRASS); self.r(sx - 3, f - 19, sx + 4, f - 14, BRASS[1]); self.r(sx - 2, f - 19, sx + 3, f - 18, BRASS[3]);
-                self.r(sx + 3, f - 17, sx + 7, f - 15, BRASS[2]);
-                for hx2 in [sx - 5, sx + 5] { self.r(hx2, f - 13, hx2 + 1, f - 10, STEEL[2]); }
+                // (at its operator's eye: it stands on a crate)
+                self.rw_tube_v(sx, c - 2, f - 14, BRASS); self.r(sx - 3, f - 15, sx + 4, f - 9, BRASS[1]); self.r(sx - 2, f - 15, sx + 3, f - 14, BRASS[3]);
+                self.r(sx + 3, f - 12, sx + 8, f - 10, BRASS[2]); self.r(sx + 3, f - 12, sx + 8, f - 11, BRASS[3]);
+                for hx2 in [sx - 3, sx + 4] { self.r(hx2, f - 9, hx2 + 1, f - 6, STEEL[2]); self.p1(hx2, f - 6, STEEL[3]); }
+                if let Some(op) = q.kinds.iter().position(|k| *k == Seat::Scope) { let ox = q.spots[op].0; self.r(ox - 5, f - 3, ox + 6, f, WOOD[1]); self.r(ox - 5, f - 3, ox + 6, f - 2, WOOD[3]); self.p1(ox - 3, f - 1, WOOD[0]); self.p1(ox + 3, f - 1, WOOD[0]); }
                 // a map table (the globe on it turns)
                 let tx0 = x0 + 36; self.r(tx0, f - 8, tx0 + 26, f - 7, WOOD[3]); self.r(tx0 + 1, f - 7, tx0 + 25, f - 6, WOOD[1]); for lx in [tx0 + 2, tx0 + 23] { self.r(lx, f - 6, lx + 1, f, WOOD[1]); }
                 self.r(tx0 + 2, f - 9, tx0 + 13, f - 8, hx(0xd8c8a0)); self.r(tx0 + 4, f - 9, tx0 + 7, f - 8, hx(0x5a8a5a)); self.r(tx0 + 19, f - 9, tx0 + 22, f - 8, BRASS[1]);
@@ -276,9 +283,9 @@ impl Sc {
                 // a pendulum clock (the pendulum swings)
                 let (kx, ky) = (x0 + 30, c + 5); self.r(kx - 3, ky, kx + 4, ky + 16, WOOD[1]); self.ell(kx as f32 + 0.5, ky as f32 + 3.5, 2.6, 2.6, &|_, _, d, _, _| Some(if d > 0.7 { BRASS[2] } else { hx(0xe8e0c8) }));
                 // the slate (chalked by whoever thinks)
-                let (sx0, sx1, sy0, sy1) = (x0 + 40, x0 + 74, c + 4, c + 19); self.r(sx0 - 1, sy0 - 1, sx1 + 1, sy1 + 1, WOOD[2]); self.r(sx0, sy0, sx1, sy1, SLATE); self.r(sx0, sy1, sx1, sy1 + 1, WOOD[3]);
+                let (sx0, sx1, sy0, sy1) = (x0 + 40, x0 + 74, c + 8, c + 23); self.r(sx0 - 1, sy0 - 1, sx1 + 1, sy1 + 1, WOOD[2]); self.r(sx0, sy0, sx1, sy1, SLATE); self.r(sx0, sy1, sx1, sy1 + 1, WOOD[3]);
                 // armchairs behind the readers
-                for ax in [q.spots[0].0, q.spots[1].0] { self.r(ax - 6, f - 12, ax + 7, f - 4, hx(0x3c6a58)); self.r(ax - 6, f - 12, ax + 7, f - 11, hx(0x569078)); }
+                for (p, _) in q.spots.iter().zip(&q.kinds).filter(|(_, k)| **k == Seat::Chair) { let ax = p.0; self.r(ax - 6, f - 14, ax + 7, f - 3, hx(0x3c6a58)); self.r(ax - 6, f - 14, ax + 7, f - 13, hx(0x569078)); self.r(ax - 7, f - 8, ax - 5, f - 2, hx(0x2e5446)); self.r(ax + 6, f - 8, ax + 8, f - 2, hx(0x2e5446)); self.r(ax - 7, f - 8, ax - 5, f - 7, hx(0x569078)); self.r(ax + 6, f - 8, ax + 8, f - 7, hx(0x569078)); self.r(ax - 5, f - 2, ax - 4, f, WOOD[0]); self.r(ax + 5, f - 2, ax + 6, f, WOOD[0]); }
                 // the desk and its green lamp
                 let (dx0, dx1) = (x0 + 70, x1 - 6); self.r(dx0, f - 9, dx1, f - 8, WOOD[3]); self.r(dx0, f - 8, dx1, f - 7, WOOD[1]);
                 let lx = dx1 - 4; self.r(lx, f - 14, lx + 1, f - 9, BRASS[1]); self.r(lx - 3, f - 16, lx + 3, f - 14, hx(0x2a7a4a)); self.r(lx - 3, f - 16, lx + 3, f - 15, hx(0x4aa070));
@@ -327,7 +334,9 @@ impl Sc {
                 self.ell(kx as f32 + 0.5, ky as f32 - 5.0, 5.0, 6.0, &|_, ny, d, _, _| Some(if d > 0.85 { GLASS_MID } else if ny < -0.5 { mix(GLASS_IN, WHITE, 0.15) } else { GLASS_IN }));
                 // the coal pile and the hoppers in the floor
                 self.ell((x0 + 10) as f32, (f - 1) as f32, 7.0, 4.0, &|nx, ny, _, x, y| Some(if hsh(x, y) > 0.7 { hx(0x4a4a50) } else if nx + ny < -0.3 { hx(0x2a2a2e) } else { hx(0x18181a) }));
-                for s in &q.spots { self.r(s.0 + 4, f - 1, s.0 + 10, f + 3, hx(0x0e0c0a)); self.r(s.0 + 4, f - 2, s.0 + 10, f - 1, STEEL[2]); }
+                // a firebox for each stoker: an iron face, a door, a crimson slit of fire
+                for s in &q.spots { let dx = s.0 + 6; self.r(dx - 1, f - 12, dx + 5, f - 1, hx(0x2a2622)); self.r(dx - 1, f - 12, dx + 5, f - 11, STEEL[1]); self.r(dx, f - 10, dx + 4, f - 4, hx(0x3a3430)); self.r(dx, f - 10, dx + 4, f - 9, hx(0x4a443e)); self.p1(dx + 3, f - 7, BRASS[2]);
+                    self.r(dx, f - 3, dx + 4, f - 2, hx(0x8a2a1a)); self.r(dx + 1, f - 3, dx + 3, f - 2, hx(0xc8402a)); }
             }
             R::Lounge => {
                 // a lantern, a towel rack, the spring's spout in the ceiling
@@ -338,8 +347,11 @@ impl Sc {
                 self.r(x0 + 6, f - 6, x1 - 6, f - 5, hx(0x6a7a7a));
             }
             R::Dorm => {
-                // the hooks and ropes, a mushroom night light
-                for s in &q.spots { for hx2 in [s.0 - 6, s.0 + 6] { self.r(hx2, c + 2, hx2 + 1, c + 4, STEEL[2]); } }
+                // bunks, two berths each (the sleepers bring their blankets), a mushroom night light
+                let mut xs: Vec<i32> = q.spots.iter().zip(&q.kinds).filter(|(_, k)| matches!(k, Seat::Bunk(_))).map(|(p, _)| p.0).collect(); xs.dedup();
+                for bx in xs { for px in [bx - 9, bx + 9] { self.r(px, f - 26, px + 2, f, WOOD[1]); self.r(px, f - 26, px + 1, f, WOOD[2]); self.r(px, f - 27, px + 2, f - 26, WOOD[3]); }
+                    for by in [f - 4, f - 15] { self.r(bx - 8, by, bx + 9, by + 2, hx(0xd8d0c0)); self.r(bx - 8, by + 2, bx + 9, by + 3, WOOD[1]); self.r(bx - 8, by - 1, bx - 4, by, hx(0xe8e4dc)); }
+                    for ry in (f - 14..f - 4).step_by(3) { self.p1(bx + 9, ry, WOOD[3]); } }
                 let (lx, ly) = (x0 + 6, f - 2); self.r(lx, ly - 4, lx + 2, ly, hx(0xe8e0d0)); self.ell(lx as f32 + 1.0, (ly - 6) as f32, 3.5, 2.5, &|_, ny, _, _, _| Some(if ny < 0.0 { hx(0xe06a8a) } else { hx(0xb04a6a) }));
             }
             R::Out => {}
@@ -356,13 +368,13 @@ impl Sc {
             }
             R::Web => {
                 let sx = cx.rw.scope; let on = cx.lit(R::Web);
-                self.p1(sx + 6, f - 16, if on > 0.5 { hx(0xa0e0ff) } else { hx(0x3a5a6a) });
+                self.p1(sx + 8, f - 11, if on > 0.5 { hx(0xa0e0ff) } else { hx(0x3a5a6a) });
                 let tx0 = x0 + 36; self.globe((tx0 + 20) as f32, (f - 13) as f32, 4.0, on > 0.5, cx.clock(R::Web));
             }
             R::Study => {
                 let (kx, ky) = (x0 + 30, c + 5);
                 let a = (t * 1.6).sin() as f32 * 0.35; self.ln((kx as f32 + 0.5, ky as f32 + 6.0), (kx as f32 + 0.5 + a * 8.0, ky as f32 + 13.0), BRASS[1], 0.6); self.p1(kx + (a * 8.0).round() as i32, ky + 13, BRASS[3]);
-                let (sx0, sy0) = (x0 + 40, c + 4);
+                let (sx0, sy0) = (x0 + 40, c + 8);
                 let think = cx.in_room(R::Study).iter().filter(|(i, _)| cx.ats[*i].dac == Ac::Think).count(); let n = if think > 0 { (cx.clock(R::Study) * 0.8) as i32 % 26 + 4 } else { 14 };
                 for i in 0..n.min(28) { let (lx, ly) = (sx0 + 2 + (i % 7) * 4 + (i / 7 % 2), sy0 + 2 + (i / 7) * 3); let w = 1 + (hsh(i, 80) * 3.0) as i32; self.r(lx, ly, lx + w, ly + 1, mix(SLATE, CHALK, 0.7)); }
                 self.ln(((sx0 + 20) as f32, (sy0 + 9) as f32), ((sx0 + 28) as f32, (sy0 + 5) as f32), mix(SLATE, CHALK, 0.5), 0.5);
@@ -415,15 +427,13 @@ impl Sc {
         match q.r {
             R::Front => { // the counter's front panel, low enough to see who stands behind
                 let _ = (c, t); }
-            R::Press => { for (i, s) in q.spots.iter().enumerate() { let on = cx.in_room(R::Press).iter().any(|p| p.1 == i);
-                let (dx, top) = (s.0, f - 6); self.r(dx - 6, top, dx + 7, top + 1, WOOD[3]); self.r(dx - 6, top + 1, dx + 7, top + 2, WOOD[1]); self.r(dx - 5, top + 2, dx - 4, f, WOOD[1]); self.r(dx + 5, top + 2, dx + 6, f, WOOD[1]);
-                // the typewriter, its sheet rising while someone types
-                self.r(dx - 4, top - 3, dx + 5, top, STEEL[1]); self.r(dx - 4, top - 3, dx + 5, top - 2, STEEL[2]); let pg = if on { 2 + ((cx.clock(R::Press) * 1.5 + i as f64) % 4.0) as i32 } else { 2 };
-                self.r(dx - 2, top - 3 - pg, dx + 3, top - 3, hx(0xf0ead8)); } }
+            R::Press => { for s in &q.spots { // a desk at each stool (the typist brings its typewriter)
+                let (dx, top) = (s.0, f - 6); self.r(dx - 6, top, dx + 7, top + 1, WOOD[3]); self.r(dx - 6, top + 1, dx + 7, top + 2, WOOD[1]); self.r(dx - 5, top + 2, dx - 4, f, WOOD[1]); self.r(dx + 5, top + 2, dx + 6, f, WOOD[1]); } }
             R::Shop => { // the long bench, vises, the boilers of those who spawned processes
-                self.r(x0 + 6, f - 7, x1 - 8, f - 6, WOOD[3]); self.r(x0 + 6, f - 6, x1 - 8, f - 5, WOOD[1]); for lx in (x0 + 8..x1 - 8).step_by(22) { self.r(lx, f - 5, lx + 2, f, WOOD[0]); }
-                for (i, s) in q.spots.iter().enumerate() { if i % 2 == 0 { self.r(s.0 + 5, f - 9, s.0 + 8, f - 7, STEEL[2]); } }
-                for (i, sp2) in cx.in_room(R::Shop) { let n = cx.ags[i].procs; let sx = q.spots[sp2].0; for b in 0..n.min(2) as i32 { let bx = sx - 7 - b * 4; self.r(bx, f - 10, bx + 3, f - 7, COPPER[2]); self.p1(bx + 1, f - 11, COPPER[1]); let u = ((t * 0.6 + b as f64 * 0.41 + i as f64 * 0.13).fract()) as f32; self.lna((bx as f32 + 1.5 + (u * 5.0).sin(), (f - 12) as f32 - u * 6.0), (bx as f32 + 2.0 + (u * 5.0).sin(), (f - 13) as f32 - u * 6.0), hx(0xd8e0e4), 0.7, 0.5 * (1.0 - u)); } }
+                // low, below the workers' faces: its top at f-4
+                self.r(x0 + 6, f - 4, x1 - 8, f - 3, WOOD[3]); self.r(x0 + 6, f - 3, x1 - 8, f - 2, WOOD[1]); for lx in (x0 + 8..x1 - 8).step_by(22) { self.r(lx, f - 2, lx + 2, f, WOOD[0]); }
+                for (i, s) in q.spots.iter().enumerate() { if i % 2 == 1 { self.r(s.0 - 7, f - 6, s.0 - 5, f - 4, STEEL[2]); self.p1(s.0 - 8, f - 6, STEEL[3]); } }
+                for (i, sp2) in cx.in_room(R::Shop) { let n = cx.ags[i].procs; let sx = q.spots[sp2].0; for b in 0..n.min(2) as i32 { let bx = sx - 7 - b * 4; self.r(bx, f - 7, bx + 3, f - 4, COPPER[2]); self.p1(bx + 1, f - 8, COPPER[1]); let u = ((t * 0.6 + b as f64 * 0.41 + i as f64 * 0.13).fract()) as f32; self.lna((bx as f32 + 1.5 + (u * 5.0).sin(), (f - 9) as f32 - u * 6.0), (bx as f32 + 2.0 + (u * 5.0).sin(), (f - 10) as f32 - u * 6.0), hx(0xd8e0e4), 0.7, 0.5 * (1.0 - u)); } }
             }
             R::Lounge => { // water over the soakers
                 let (px0, px1) = (x0 + 6, x1 - 6);

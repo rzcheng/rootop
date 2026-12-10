@@ -6,7 +6,7 @@ enum R { Front, Study, Press, Engine, Web, Meet, Shop, Lounge, Dorm, Out }
 #[derive(Clone, Copy, PartialEq, Debug)]
 enum Nk { Track, Spot(R, usize), Off }
 #[derive(Clone, Default)]
-struct World { n: Vec<(f32, f32)>, nk: Vec<Nk>, e: Vec<(usize, usize, Ek, bool)>, spots: std::collections::HashMap<(R, usize), usize>, cap: std::collections::HashMap<R, usize>, pours: Vec<usize>, gate: usize, bh: f32, bw: f32, pass: bool }
+struct World { n: Vec<(f32, f32)>, nk: Vec<Nk>, e: Vec<(usize, usize, Ek, bool)>, spots: std::collections::HashMap<(R, usize), usize>, /** what each seat is for (Stand where not said) */ kinds: std::collections::HashMap<(R, usize), Seat>, cap: std::collections::HashMap<R, usize>, pours: Vec<usize>, gate: usize, bh: f32, bw: f32, pass: bool }
 impl Default for Nk { fn default() -> Nk { Nk::Track } }
 const BW: f32 = 25.5;
 impl World {
@@ -81,13 +81,22 @@ impl Sim {
         (0..HORIZON).map(|s| { let t = t0 + s as f64 * DT; let mut v = vec![]; for (i, ls) in self.legs.iter().enumerate() { if i == me { continue; } let (x, y, on) = Sim::pos(&self.w, ls, self.home(i), t); if on && x > -13.0 { let x2 = Sim::pos(&self.w, ls, self.home(i), t + DT).0; let d = if (x2 - x).abs() > 0.3 { (x2 - x).signum() as i8 } else { 0 }; v.push((x, y, d)); } } v }).collect()
     }
     fn home(&self, i: usize) -> usize { Sim::start_node(&self.w, self.asg[i][0].1, self.asg[i][0].2) }
-    fn free_spot(&self, me: usize, r: R, t: f64) -> Option<usize> {
+    /// what seat `s` of room `r` is for
+    fn kind(&self, r: R, s: usize) -> Seat { self.w.kinds.get(&(r, s)).copied().unwrap_or(Seat::Stand) }
+    /// a free seat in `r`, the one that suits `act`/`ac` best (then the room's own order)
+    fn free_for(&self, me: usize, r: R, t: f64, act: Act, ac: Ac) -> Option<usize> {
         if r == R::Out { return Some(0); }
-        (0..*self.w.cap.get(&r).unwrap_or(&0)).find(|&s| { let n = self.w.spots[&(r, s)]; (0..self.q.len()).all(|i| { if i == me { return true; } let a = self.asg[i].last().unwrap(); if (a.1, a.2) == (r, s) { return false; } Sim::node_at(&self.legs[i], self.home(i), t) != n && !self.legs[i].iter().any(|l| l.t1 > t && (l.a == n || l.b == n)) }) })
+        (0..*self.w.cap.get(&r).unwrap_or(&0)).filter(|&s| self.free_spot_is(me, r, s, t)).min_by_key(|&s| (self.kind(r, s).suits(act, ac), s))
     }
-    fn assign(&self, me: usize, r: R, act: Act, t: f64) -> Option<(R, usize)> {
+    fn free_spot_is(&self, me: usize, r: R, s: usize, t: f64) -> bool { self.free_spot_at(me, r, t, Some(s)).is_some() }
+    fn free_spot(&self, me: usize, r: R, t: f64) -> Option<usize> { self.free_spot_at(me, r, t, None) }
+    fn free_spot_at(&self, me: usize, r: R, t: f64, only: Option<usize>) -> Option<usize> {
+        if r == R::Out { return Some(0); }
+        (0..*self.w.cap.get(&r).unwrap_or(&0)).filter(|&s| only.is_none_or(|o| o == s)).find(|&s| { let n = self.w.spots[&(r, s)]; (0..self.q.len()).all(|i| { if i == me { return true; } let a = self.asg[i].last().unwrap(); if (a.1, a.2) == (r, s) { return false; } Sim::node_at(&self.legs[i], self.home(i), t) != n && !self.legs[i].iter().any(|l| l.t1 > t && (l.a == n || l.b == n)) }) })
+    }
+    fn assign(&self, me: usize, r: R, act: Act, ac: Ac, t: f64) -> Option<(R, usize)> {
         let order: Vec<R> = match r { R::Front => vec![R::Front], R::Lounge => vec![R::Lounge, R::Dorm, R::Out], R::Dorm => vec![R::Dorm, R::Lounge, R::Out], R::Out => vec![R::Out], x => { let mut v = vec![x]; for q in [R::Shop, R::Press, R::Study, R::Engine, R::Web, R::Meet] { if q != x { v.push(q); } } v } };
-        let _ = act; for q in order { if let Some(s) = self.free_spot(me, q, t) { return Some((q, s)); } } None
+        for q in order { if let Some(s) = self.free_for(me, q, t, act, ac) { return Some((q, s)); } } None
     }
     fn new(w: World, q: Vec<Who>) -> Sim {
         let n = q.len(); let mut s = Sim { w, legs: vec![vec![]; n], asg: vec![], q, held: 0.0, late: 0 };
@@ -95,7 +104,7 @@ impl Sim {
         for i in 0..n { // the starting places
             let st = s.q[i].start; let r = st.room.unwrap(); let mut done = None;
             let order = match r { R::Front => vec![R::Front, R::Shop, R::Press, R::Study, R::Engine, R::Web, R::Meet, R::Out], R::Lounge => vec![R::Lounge, R::Dorm, R::Out], R::Dorm => vec![R::Dorm, R::Lounge, R::Out], R::Out => vec![R::Out], x => vec![x, R::Shop, R::Press, R::Study, R::Engine, R::Web, R::Meet, R::Out] };
-            'o: for q in order { if q == R::Out { done = Some((q, 0)); break; } for k in 0..*s.w.cap.get(&q).unwrap_or(&0) { if !s.asg[..i].iter().any(|a| (a[0].1, a[0].2) == (q, k)) { done = Some((q, k)); break 'o; } } }
+            for q in order { if q == R::Out { done = Some((q, 0)); break; } let free = (0..*s.w.cap.get(&q).unwrap_or(&0)).filter(|&k| !s.asg[..i].iter().any(|a| (a[0].1, a[0].2) == (q, k))).min_by_key(|&k| (s.kind(q, k).suits(st.act, st.ac), k)); if let Some(k) = free { done = Some((q, k)); break; } }
             let (r, k) = done.expect("a place to start"); s.asg[i].push((f64::MIN, r, k));
         }
         let mut evs: Vec<(f64, usize, Ev)> = vec![]; for (i, q) in s.q.iter().enumerate() { for e in &q.evs { evs.push((e.t, i, *e)); } } evs.sort_by(|a, b| a.0.total_cmp(&b.0).then(a.1.cmp(&b.1)));
@@ -103,10 +112,15 @@ impl Sim {
         s
     }
     fn apply(&mut self, i: usize, t: f64, e: Ev) {
-        let Some(room) = e.room else { return };
-        let (_, cr, cs) = *self.asg[i].last().unwrap();
-        if room == cr { return; }
-        let Some((r, sp)) = self.assign(i, room, e.act, t) else { self.late += 1; return };
+        let (t_at, cr, cs) = *self.asg[i].last().unwrap();
+        let (room, re) = match e.room { Some(r) if r != cr => (r, false), _ => (cr, true) };
+        let (r, sp) = if re {
+            // the same room: to a seat that suits the new work better (a short walk, from the
+            // chair to the slate), if one is free and it has sat a while
+            if cr == R::Out || t - t_at < 8.0 { return; }
+            let now = self.kind(cr, cs).suits(e.act, e.ac);
+            match self.free_for(i, cr, t, e.act, e.ac) { Some(s) if self.kind(cr, s).suits(e.act, e.ac) < now => (cr, s), _ => return }
+        } else { let Some(x) = self.assign(i, room, e.act, e.ac, t) else { self.late += 1; return }; x };
         if (r, sp) == (cr, cs) { return; }
         let to = Sim::start_node(&self.w, r, sp);
         let old = self.legs[i].clone();
