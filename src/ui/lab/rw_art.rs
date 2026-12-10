@@ -378,9 +378,9 @@ impl Sc {
                 self.r(bx0 + 14, c, bx0 + 15, by0, STEEL[2]); self.r(bx0 + 13, c + 2, bx0 + 16, c + 4, OLD_BRASS[2]);
                 // pipes and valves
                 self.r(x0 + 4, f - 22, x1 - 22, f - 20, STEEL[1]); self.r(x0 + 4, f - 22, x1 - 22, f - 21, STEEL[2]); for vx in [x0 + 40, x0 + 66] { self.r(vx - 2, f - 25, vx + 3, f - 24, hx(0x8a4a4a)); self.r(vx, f - 24, vx + 1, f - 22, STEEL[2]); }
-                // the kiln's stand and glass (its crystal glows with the GPU)
-                let (kx, ky) = (x1 - 14, f - 10); self.r(kx - 6, ky, kx + 7, f, hx(0x3a3430)); self.r(kx - 6, ky, kx + 7, ky + 1, hx(0x5a5048));
-                self.ell(kx as f32 + 0.5, ky as f32 - 5.0, 5.0, 6.0, &|_, ny, d, _, _| Some(if d > 0.85 { GLASS_MID } else if ny < -0.5 { mix(GLASS_IN, WHITE, 0.15) } else { GLASS_IN }));
+                // the flywheel's pedestal, its belt pulley on the line shaft under the ceiling
+                let (wx, wy) = flywheel(q); self.r(wx - 4, wy + 2, wx + 5, f, hx(0x3a3430)); self.r(wx - 6, f - 2, wx + 7, f, hx(0x2a2622)); self.r(wx - 4, wy + 2, wx + 5, wy + 3, hx(0x5a5048));
+                self.r(x0 + 4, c + 3, x1 - 3, c + 4, STEEL[1]); self.ell(wx as f32 + 0.5, (c + 3) as f32 + 0.5, 2.5, 2.5, &|nx, ny, _, _, _| Some(if nx + ny < -0.3 { STEEL[3] } else { STEEL[2] }));
                 // the coal pile
                 self.ell((x0 + 10) as f32, (f - 1) as f32, 7.0, 4.0, &|nx, ny, _, x, y| Some(if hsh(x, y) > 0.7 { hx(0x4a4a50) } else if nx + ny < -0.3 { hx(0x2a2a2e) } else { hx(0x18181a) }));
                 // a firebox for each stoker, on the side it faces: an iron face, a door, a crimson
@@ -489,16 +489,31 @@ impl Sc {
             R::Engine => {
                 let (bx0, by0) = (x0 + 6, c + 6); let _ = by0;
                 // the gauges either side of the catwalk (the one on it reads them)
-                self.gauge((x0 + 37) as f32, (c + 9) as f32, 4.5, cx.m.load / 20.0); self.gauge((x0 + 59) as f32, (c + 9) as f32, 4.5, cx.m.cpu);
+                self.gauge((x0 + 37) as f32, (c + 9) as f32, 4.5, cx.m.load / cx.m.cores.len().max(1) as f32); self.gauge((x0 + 59) as f32, (c + 9) as f32, 4.5, cx.m.cpu);
                 if cx.m.cpu > 0.75 { self.puffa(bx0 + 15, c + 3, 0.0, 0.8); self.puffa(bx0 + 15, c + 3, 0.33, 0.8); }
-                let (kx, ky) = (x1 - 14, f - 10); let g = cx.m.gpu;
-                let cc = mix(hx(0x6a5aa0), hx(0xd8b0ff), g); for j in 0..6 { let w = [0, 1, 2, 2, 1, 0][j]; self.r(kx - w, ky - 9 + j as i32, kx + w + 1, ky - 8 + j as i32, cc); }
-                if g > 0.1 { self.glow(kx as f32 + 0.5, ky as f32 - 6.0, 6.0 + 8.0 * g, hx(0xc8a0ff), 0.10 + 0.25 * g); }
+                // the flywheel runs on the machine (faster with the CPU), with or without anyone
+                // here: a steel rim, six spokes, its hub lilac with the GPU; the belt up to the
+                // line shaft
+                let (wx, wy) = flywheel(q); let a = (self.wheel * std::f64::consts::TAU) as f32; let g = cx.m.gpu;
+                let (fx, fy) = (wx as f32 + 0.5, wy as f32 + 0.5);
+                for s in [-1.0f32, 1.0] { self.ln((fx + s * 8.5, fy), (fx + s * 2.0, (c + 3) as f32 + 0.5), hx(0x5a5048), 0.6); }
+                // (the belt's seam runs up it)
+                let v = (self.wheel * 3.0).fract() as f32; self.fpx(fx - 8.5 + v * 6.5, fy - v * (fy - c as f32 - 3.5), hx(0x6a6058));
+                self.ell(fx, fy, 9.0, 9.0, &|nx, ny, d, _, _| {
+                    if d > 0.8 { return Some(if d > 0.95 { hx(0x2a3038) } else if nx + ny < -0.3 { hx(0xb0bcc8) } else { hx(0x7a8692) }); }
+                    if d < 0.22 { return Some(mix(hx(0x5a6470), hx(0xc8a8f0), g)); }
+                    let ang = ny.atan2(nx) - a; if (ang * 3.0).sin().abs() < 0.16 / d { Some(if nx + ny < 0.0 { hx(0x8a96a2) } else { hx(0x5a6470) }) } else { None } });
+                if g > 0.1 { self.glow(fx, fy, 3.0 + 4.0 * g, hx(0xc8a0ff), 0.08 + 0.2 * g); }
+                // the boiler's whistle lets off a wisp of steam every 5 s
+                let (_, u) = lp(t, 5.0, 7, 3); if u < 0.4 { let v = u / 0.4; self.fpa(bx0 as f32 + 14.5 + v * 2.0, (c + 1) as f32 - v * 3.0 + 3.0, hx(0xc4ccd2), 0.5 * (1.0 - v)); self.fpa(bx0 as f32 + 15.0 + v * 2.5, (c + 1) as f32 - v * 3.0 + 2.5, hx(0xc4ccd2), 0.35 * (1.0 - v)); }
             }
             R::Lounge => {
                 // the spring falls down the rocks: a 3 px column of dashes, 6 px/s, a ring at its foot
                 let (wx, wt) = (x0 + 43, c + 4); let len = f - 4 - wt;
                 for x in wx..wx + 3 { for j in 0..(len / 4 + 1) { let y = (wt as f64 + (j * 4) as f64 + t * 6.0 + (x - wx) as f64 * 1.3).rem_euclid(len as f64) as i32 + wt; self.p1(x, y, if (j + x) % 3 == 0 { hx(0xcfeae6) } else { hx(0x8ac8c0) }); self.pa1(x, y + 1, hx(0x8ac8c0), 0.45); } }
+                // steam off the pool, always: three wisps rising over 4 s (heat doubles them)
+                let n = if cx.m.heat > 1.0 { 6 } else { 3 };
+                for j in 0..n { let v = ((t / 4.0) + j as f64 / n as f64).fract() as f32; let sx = x0 as f32 + 18.0 + (j as f32 * 37.0) % (x1 - x0 - 30) as f32 + (v * 6.0).sin() * 1.5; self.fpa(sx, (f - 6) as f32 - v * 14.0, hx(0xd8e4e4), 0.15 * (1.0 - v) * 2.0); self.fpa(sx + 0.5, (f - 6) as f32 - v * 14.0 - 0.5, hx(0xd8e4e4), 0.10 * (1.0 - v) * 2.0); }
                 let u = (t * 1.2).fract() as f32; let r = 2.0 + u * 4.0;
                 for dx in [-1.0f32, 1.0] { self.pa1((wx as f32 + 1.0 + dx * r) as i32, f - 5, hx(0xcfeae6), 0.8 * (1.0 - u)); }
             }
@@ -508,6 +523,11 @@ impl Sc {
                 // glow-worms on their threads
                 for i in 0..((x1 - x0) / 5) { let gx = x0 + 4 + (hsh(i, 60) * (x1 - x0 - 8) as f32) as i32; let len = 2 + (hsh(i, 61) * 9.0) as i32; let a = (0.45 + 0.45 * ((t * 0.5 + hsh(i, 62) as f64 * 9.0).sin() * 0.5 + 0.5) as f32) * (0.4 + 0.8 * self.nf).min(1.0);
                     self.pa1(gx, c + 2 + len, hx(0x9af0d8), a); }
+                // a string of paper lanterns across the top, dim lavender, breathing slowly
+                let (sx0, sx1) = (x0 + 16, x1 - 6); let br = 0.75 + 0.25 * (t * std::f64::consts::TAU * 0.2).sin() as f32;
+                for x in sx0..sx1 { let u = (x - sx0) as f32 / (sx1 - sx0) as f32; let sag = ((u * std::f32::consts::PI * 2.0).sin().abs() * 2.5) as i32; self.pa1(x, c + 5 + sag, hx(0x4a4458), 0.5); }
+                for j in 0..6 { let u = (j as f32 + 0.5) / 6.0; let x = sx0 + (u * (sx1 - sx0) as f32) as i32; let y = c + 6 + ((u * std::f32::consts::PI * 2.0).sin().abs() * 2.5) as i32;
+                    let lc2 = mix(hx(0x6a5a88), hx(0xb8a8e0), br * (0.5 + 0.5 * self.nf)); self.r(x, y, x + 2, y + 2, lc2); self.fpx(x as f32 + 0.5, y as f32 + 0.5, mix(lc2, WHITE, 0.25)); }
             }
             R::Out => {}
         }
@@ -598,6 +618,8 @@ impl Sc {
     fn rw_tube_v(&mut self, x: i32, y0: i32, y1: i32, m: [Rgb; 4]) { self.r(x - 1, y0, x + 2, y1, m[2]); self.r(x - 1, y0, x, y1, m[3]); self.r(x + 1, y0, x + 2, y1, m[1]); let mut y = y0 + 3; while y < y1 - 1 { self.r(x - 2, y, x + 3, y + 1, m[1]); y += 9; } }
 }
 fn rw_hx(rw: &Rw) -> i32 { rw.hatch }
+/// the engine's flywheel: its middle (std px), by the right wall
+fn flywheel(q: &Rm4) -> (i32, i32) { (q.x1 - 14, q.fy - 12) }
 /// where the porch's big bell hangs: at its far end, clear of the back row's bells
 fn porch_bell_x(q: &Rm4) -> i32 { q.x1 - 9 }
 /// the workshop's gear train: in the top left, under the room's name, between its lamps

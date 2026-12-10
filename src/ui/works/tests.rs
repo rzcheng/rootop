@@ -665,7 +665,7 @@ fn night_is_another_picture() {
             let rooms = v.live.rooms();
             let cv = &v.live.cv;
             let mut tiers: Vec<Vec<[f32; 3]>> = vec![vec![]; 3];
-            for (ti, (x0, y0, x1, y1)) in rooms {
+            for (ti, _, (x0, y0, x1, y1)) in rooms {
                 for y in y0 * k..y1 * k {
                     for x in x0 * k..x1 * k {
                         tiers[ti].push(cv.px[(y * cv.w + x) as usize]);
@@ -690,6 +690,32 @@ fn night_is_another_picture() {
             assert!(red(&dusk[ti]) > red(&night[ti]), "hd={hd} tier {ti}: dusk is not rose");
         }
     }
+}
+
+/// The engine runs on the machine, not on who is there: its flywheel turns, the boiler whistles,
+/// so the room moves over two seconds whoever is in it (counted where no agent stands: from its
+/// last stoker's back to its wall). HD, at 200x53.
+#[test]
+fn the_engine_runs_on_its_own() {
+    let c = crowd(T0 + 30.0);
+    let mut v = View::default();
+    let mut frames = vec![];
+    for j in 0..8 {
+        frame(&c, &mut v, (200, 53), (true, true), 30.0 + j as f64 * 0.25);
+        frames.push(v.live.cv.px.clone());
+    }
+    let (_, _, (x0, y0, x1, y1)) = v.live.rooms().into_iter().find(|r| r.1 == "engine").expect("an engine room");
+    let (k, w) = (2, v.live.cv.w);
+    let mut moved = 0;
+    for y in y0 * k..y1 * k {
+        for x in (x1 - 26).max(x0) * k..x1 * k {
+            let o = (y * w + x) as usize;
+            if frames.windows(2).any(|f| f[0][o] != f[1][o]) {
+                moved += 1;
+            }
+        }
+    }
+    assert!(moved >= 150, "the engine's machine moved {moved} px over 2 s");
 }
 
 /// Resizing the window carries everyone with their rooms: nobody jumps to another seat.
