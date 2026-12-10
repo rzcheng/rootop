@@ -103,7 +103,7 @@ impl Sim {
         for i in 0..n { s.asg.push(vec![]); }
         for i in 0..n { // the starting places
             let st = s.q[i].start; let r = st.room.unwrap(); let mut done = None;
-            let order = match r { R::Front => vec![R::Front, R::Shop, R::Press, R::Study, R::Engine, R::Web, R::Meet, R::Out], R::Lounge => vec![R::Lounge, R::Dorm, R::Out], R::Dorm => vec![R::Dorm, R::Lounge, R::Out], R::Out => vec![R::Out], x => vec![x, R::Shop, R::Press, R::Study, R::Engine, R::Web, R::Meet, R::Out] };
+            let order = match r { R::Front => vec![R::Front, R::Out], R::Lounge => vec![R::Lounge, R::Dorm, R::Out], R::Dorm => vec![R::Dorm, R::Lounge, R::Out], R::Out => vec![R::Out], x => vec![x, R::Shop, R::Press, R::Study, R::Engine, R::Web, R::Meet, R::Out] };
             for q in order { if q == R::Out { done = Some((q, 0)); break; } let free = (0..*s.w.cap.get(&q).unwrap_or(&0)).filter(|&k| !s.asg[..i].iter().any(|a| (a[0].1, a[0].2) == (q, k))).min_by_key(|&k| (s.kind(q, k).suits(st.act, st.ac), k)); if let Some(k) = free { done = Some((q, k)); break; } }
             let (r, k) = done.expect("a place to start"); s.asg[i].push((f64::MIN, r, k));
         }
@@ -121,6 +121,11 @@ impl Sim {
             let now = self.kind(cr, cs).suits(e.act, e.ac);
             match self.free_for(i, cr, t, e.act, e.ac) { Some(s) if self.kind(cr, s).suits(e.act, e.ac) < now => (cr, s), _ => return }
         } else { let Some(x) = self.assign(i, room, e.act, e.ac, t) else { self.late += 1; return }; x };
+        self.move_to(i, t, r, sp, e.pour);
+    }
+    /// Agent `i` walks to seat `sp` of room `r` from `t` (whoever else holds it is leaving it).
+    fn move_to(&mut self, i: usize, t: f64, r: R, sp: usize, pour: bool) {
+        let (_, cr, cs) = *self.asg[i].last().unwrap();
         if (r, sp) == (cr, cs) { return; }
         let to = Sim::start_node(&self.w, r, sp);
         let old = self.legs[i].clone();
@@ -131,10 +136,10 @@ impl Sim {
         let put = matches!(self.w.nk[from], Nk::Spot(..));
         self.legs[i] = kept.clone();
         let occ = self.occ(i, t0);
-        if let Some(p) = Sim::plan(&self.w, from, t0, to, e.pour && !self.w.pours.is_empty(), put, &occ) { self.held += p.iter().filter(|l| l.w == Wh::Hold).map(|l| l.t1 - l.t0).sum::<f64>(); self.legs[i].extend(p); }
+        if let Some(p) = Sim::plan(&self.w, from, t0, to, pour && !self.w.pours.is_empty(), put, &occ) { self.held += p.iter().filter(|l| l.w == Wh::Hold).map(|l| l.t1 - l.t0).sum::<f64>(); self.legs[i].extend(p); }
         else { // no safe way to turn round: finish the old walk first
-            self.legs[i] = old; println!("NOPLAN t={t:.1} {} from {:?} {:?} to {:?} ({r:?},{sp}) pour {}; on track: {:?}", self.q[i].id, self.w.n[from], self.w.nk[from], self.w.n[to], e.pour, &occ[0]); let Some(&l) = self.legs[i].last() else { self.late += 1; return }; let t0 = l.t1; let occ = self.occ(i, t0); self.late += 1;
-            if let Some(p) = Sim::plan(&self.w, l.b, t0, to, e.pour && !self.w.pours.is_empty(), true, &occ) { self.legs[i].extend(p); } else { return; }
+            self.legs[i] = old; if std::env::var("LAB_DBG").is_ok() { println!("NOPLAN t={t:.1} {} from {:?} {:?} to {:?} ({r:?},{sp}) pour {pour}; on track: {:?}", self.q[i].id, self.w.n[from], self.w.nk[from], self.w.n[to], &occ[0]); } let Some(&l) = self.legs[i].last() else { self.late += 1; return }; let t0 = l.t1; let occ = self.occ(i, t0); self.late += 1;
+            if let Some(p) = Sim::plan(&self.w, l.b, t0, to, pour && !self.w.pours.is_empty(), true, &occ) { self.legs[i].extend(p); } else { return; }
         }
         self.asg[i].push((t, r, sp));
     }

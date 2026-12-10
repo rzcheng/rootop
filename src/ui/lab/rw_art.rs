@@ -14,7 +14,7 @@ const SOIL: [Rgb; 4] = [hx(0x3b2a1e), hx(0x31231a), hx(0x281d16), hx(0x1f1812)];
 const ROOT: [Rgb; 4] = [hx(0x2e1f14), hx(0x4a3220), hx(0x6a4a2e), hx(0x8a6640)];
 const CHALK: Rgb = hx(0xe4e8dc);
 const SLATE: Rgb = hx(0x1e2622);
-const HONEY: [Rgb; 3] = [hx(0x8a5a14), hx(0xc88a24), hx(0xf0b840)];
+const HONEY: [Rgb; 3] = [hx(0x6a5a3a), hx(0x9a8a5a), hx(0xcfc49a)];
 fn wall_rw(r: R) -> [Rgb; 3] {
     match r {
         R::Front => [hx(0x4a3628), hx(0x412f22), hx(0x37281d)], R::Web => [hx(0x1f3638), hx(0x1a2e30), hx(0x152628)],
@@ -218,7 +218,7 @@ impl Sc {
         for s in &rw.shafts { let (x, a, b) = (s.x, s.top, s.bot);
             self.r(x - 4, a, x + 5, a + 5, hx(0x120d09)); self.r(x - 4, a, x + 5, a + 1, WOOD[3]);
             if s.k == Ek::Climb { for rx in [x - 3, x + 3] { self.r(rx, a - 14, rx + 1, b, WOOD[2]); self.p1(rx, a - 14, WOOD[3]); } let mut y = a - 12; while y < b - 1 { self.r(x - 3, y, x + 4, y + 1, WOOD[3]); y += 4; } }
-            else { self.r(x, a - 20, x + 1, b, BRASS[3]); if self.k == 2 { self.r(x + 1, a - 20, x + 2, b, BRASS[1]); } self.r(x - 2, a - 21, x + 3, a - 20, BRASS[1]); } }
+            else { self.r(x, a - 20, x + 1, b, OLD_BRASS[3]); if self.k == 2 { self.r(x + 1, a - 20, x + 2, b, OLD_BRASS[1]); } self.r(x - 2, a - 21, x + 3, a - 20, OLD_BRASS[1]); } }
         // the hatch ladder, up through the crust
         let (x, a, b) = (rw.hatch, rw.crust - 2, rw.tiers[0].1);
         self.r(x - 5, a, x + 6, rw.tiers[0].0 + 3, hx(0x130e0a)); self.r(x - 6, a, x - 5, rw.tiers[0].0 + 3, WOOD[1]); self.r(x + 6, a, x + 7, rw.tiers[0].0 + 3, WOOD[1]);
@@ -227,7 +227,7 @@ impl Sc {
     /// the hatch door on the grass; open while someone is near it; a flag when anyone waits
     fn rw_hatch(&mut self, rw: &Rw, open: f32, wait: f32) {
         let (x, g) = (rw.hatch, rw.crust - 2);
-        if open < 0.5 { self.r(x - 6, g - 1, x + 7, g + 1, WOOD[2]); self.r(x - 6, g - 1, x + 7, g, WOOD[3]); self.p1(x, g, BRASS[3]); }
+        if open < 0.5 { self.r(x - 6, g - 1, x + 7, g + 1, WOOD[2]); self.r(x - 6, g - 1, x + 7, g, WOOD[3]); self.p1(x, g, OLD_BRASS[3]); }
         else { self.r(x - 7, g - 11, x - 5, g + 1, WOOD[2]); self.r(x - 7, g - 11, x - 6, g + 1, WOOD[3]); self.r(x - 5, g, x + 7, g + 1, hx(0x130e0a)); }
         // the flag: up when anyone waits (the garden's needs-you, here at the door)
         let pole = (x + 9, g - 14); self.r(pole.0, pole.1, pole.0 + 1, g + 1, STEEL[2]);
@@ -244,51 +244,52 @@ impl Sc {
                 // pigeonholes with letters
                 let wide = x1 - x0 > 80; let (px, py) = (x0 + 30, c + 4); if wide { self.r(px - 1, py - 1, px + 26, py + 12, WOOD[1]); }
                 if wide { for j in 0..2 { for i in 0..5 { let (cx2, cy) = (px + i * 5, py + j * 6); self.r(cx2, cy, cx2 + 4, cy + 5, hx(0x1e140c)); if hsh(i, j + 70) > 0.4 { self.r(cx2 + 1, cy + 2, cx2 + 3, cy + 5, hx(0xe8dcc0)); if hsh(i, j + 71) > 0.6 { self.p1(cx2 + 2, cy + 3, hx(0xc0402a)); } } } } }
-                // the number board
-                let (bx0, bx1) = porch_board(q); let (by0, by1) = (c + 1, c + 10); self.r(bx0 - 1, by0 - 1, bx1 + 1, by1 + 1, WOOD[3]); self.r(bx0, by0, bx1, by1, SLATE);
-                for i in 0..6 { self.p1(bx0 + 2 + i * 6, by1 - 1, mix(SLATE, CHALK, 0.25)); }
-                if wide { self.r(x0 + 58, c + 3, x0 + 59, c + 14, BRASS[1]); }
+                // the number board (the smaller porch says it on its beam)
+                if wide { let (bx0, bx1) = porch_board(q); let (by0, by1) = (c + 1, c + 10); self.r(bx0 - 1, by0 - 1, bx1 + 1, by1 + 1, WOOD[3]); self.r(bx0, by0, bx1, by1, SLATE);
+                    for i in 0..6 { self.p1(bx0 + 2 + i * 6, by1 - 1, mix(SLATE, CHALK, 0.25)); } }
+                // the big bell's bracket, off the top beam
+                if wide { self.r(x0 + 55, c + 2, x0 + 61, c + 3, WOOD[0]); self.r(x0 + 58, c + 2, x0 + 59, c + 4, STEEL[1]); }
                 // the counter (its top; agents stand in front of it)
                 self.r(x0 + 28, f - 10, x1 - 8, f - 9, WOOD[3]); self.r(x0 + 28, f - 9, x1 - 8, f - 8, WOOD[1]);
                 // the step the back row waits on
                 let (sx0, sx1) = (q.spots.iter().zip(&q.kinds).filter(|(_, k)| **k == Seat::Step).map(|(p, _)| p.0).min().unwrap_or(x0 + 40) - 7, x1 - 3);
-                self.r(sx0, f - 6, sx1, f, WOOD[1]); self.r(sx0, f - 6, sx1, f - 5, WOOD[3]); for j in (sx0 + 5..sx1).step_by(10) { self.p1(j, f - 2, WOOD[0]); }
+                self.r(sx0, f - 8, sx1, f, WOOD[1]); self.r(sx0, f - 8, sx1, f - 7, WOOD[3]); for j in (sx0 + 5..sx1).step_by(10) { self.p1(j, f - 2, WOOD[0]); self.p1(j + 4, f - 5, WOOD[0]); }
                 // the lamp
-                self.r(x0 + 12, c + 3, x0 + 13, c + 8, STEEL[1]); self.ell(x0 as f32 + 12.5, c as f32 + 10.0, 3.0, 2.2, &|nx, ny, _, _, _| Some(if ny < 0.0 { BRASS[1] } else if nx < 0.0 { BRASS[3] } else { BRASS[2] }));
+                self.r(x0 + 12, c + 3, x0 + 13, c + 8, STEEL[1]); self.ell(x0 as f32 + 12.5, c as f32 + 10.0, 3.0, 2.2, &|nx, ny, _, _, _| Some(if ny < 0.0 { OLD_BRASS[1] } else if nx < 0.0 { OLD_BRASS[3] } else { OLD_BRASS[2] }));
             }
             R::Web => {
                 // a pneumatic tube's mouth over each catcher (capsules thunk down them)
-                for (p, _) in q.spots.iter().zip(&q.kinds).filter(|(_, k)| **k == Seat::Wire) { let mx = p.0 + 5; self.rw_tube_v(mx, c - 2, f - 22, BRASS); self.r(mx - 2, f - 22, mx + 3, f - 21, BRASS[2]); self.r(mx - 2, f - 21, mx + 3, f - 20, BRASS[1]); self.p1(mx, f - 21, INK); }
+                for (p, _) in q.spots.iter().zip(&q.kinds).filter(|(_, k)| **k == Seat::Wire) { let mx = p.0 + 5; self.rw_tube_v(mx, c - 2, f - 22, OLD_BRASS); self.r(mx - 2, f - 22, mx + 3, f - 21, OLD_BRASS[2]); self.r(mx - 2, f - 21, mx + 3, f - 20, OLD_BRASS[1]); self.p1(mx, f - 21, INK); }
                 // pages pinned to the wall
                 for i in 0..3 { let (px, py) = (x0 + 26 + i * 8, c + 5 + (i % 2) * 3); self.r(px, py, px + 6, py + 8, hx(0xd8d4c4)); self.r(px, py, px + 6, py + 1, hx(0x6a9ad0)); for j in 0..3 { self.r(px + 1, py + 3 + j * 2, px + 5 - (j % 2), py + 4 + j * 2, hx(0x8a8878)); } self.p1(px + 3, py - 1, hx(0xc0402a)); }
                 // the periscope: down from the ceiling, an elbow, the eyepiece
                 let sx = rw.scope;
                 // (at its operator's eye: it stands on a crate)
-                self.rw_tube_v(sx, c - 2, f - 14, BRASS); self.r(sx - 3, f - 15, sx + 4, f - 9, BRASS[1]); self.r(sx - 2, f - 15, sx + 3, f - 14, BRASS[3]);
-                self.r(sx + 3, f - 12, sx + 8, f - 10, BRASS[2]); self.r(sx + 3, f - 12, sx + 8, f - 11, BRASS[3]);
+                self.rw_tube_v(sx, c - 2, f - 14, OLD_BRASS); self.r(sx - 3, f - 15, sx + 4, f - 9, OLD_BRASS[1]); self.r(sx - 2, f - 15, sx + 3, f - 14, OLD_BRASS[3]);
+                self.r(sx + 3, f - 12, sx + 8, f - 10, OLD_BRASS[2]); self.r(sx + 3, f - 12, sx + 8, f - 11, OLD_BRASS[3]);
                 for hx2 in [sx - 3, sx + 4] { self.r(hx2, f - 9, hx2 + 1, f - 6, STEEL[2]); self.p1(hx2, f - 6, STEEL[3]); }
                 if let Some(op) = q.kinds.iter().position(|k| *k == Seat::Scope) { let ox = q.spots[op].0; self.r(ox - 5, f - 3, ox + 6, f, WOOD[1]); self.r(ox - 5, f - 3, ox + 6, f - 2, WOOD[3]); self.p1(ox - 3, f - 1, WOOD[0]); self.p1(ox + 3, f - 1, WOOD[0]); }
                 // a map table (the globe on it turns)
                 let tx0 = x0 + 36; self.r(tx0, f - 8, tx0 + 26, f - 7, WOOD[3]); self.r(tx0 + 1, f - 7, tx0 + 25, f - 6, WOOD[1]); for lx in [tx0 + 2, tx0 + 23] { self.r(lx, f - 6, lx + 1, f, WOOD[1]); }
-                self.r(tx0 + 2, f - 9, tx0 + 13, f - 8, hx(0xd8c8a0)); self.r(tx0 + 4, f - 9, tx0 + 7, f - 8, hx(0x5a8a5a)); self.r(tx0 + 19, f - 9, tx0 + 22, f - 8, BRASS[1]);
+                self.r(tx0 + 2, f - 9, tx0 + 13, f - 8, hx(0xd8c8a0)); self.r(tx0 + 4, f - 9, tx0 + 7, f - 8, hx(0x5a8a5a)); self.r(tx0 + 19, f - 9, tx0 + 22, f - 8, OLD_BRASS[1]);
                 // the net's two tubes, down the right wall (capsules ride them)
                 let (xa, xb) = (x1 - 8, x1 - 5); let (ytop, ybot) = (rw.crust - 6, f);
-                for x in [xa, xb] { self.r(x - 1, ytop, x + 2, ybot, mix(GLASS_IN, INK, 0.1)); self.r(x - 1, ytop, x, ybot, GLASS_MID); self.r(x + 1, ytop, x + 2, ybot, GLASS_DARK); let mut y = ytop + 4; while y < ybot { self.r(x - 2, y, x + 3, y + 1, BRASS[1]); y += 11; } }
-                self.r(xa - 3, ytop - 3, xb + 4, ytop, BRASS[2]); self.r(xa - 3, ytop - 3, xb + 4, ytop - 2, BRASS[3]);
+                for x in [xa, xb] { self.r(x - 1, ytop, x + 2, ybot, mix(GLASS_IN, INK, 0.1)); self.r(x - 1, ytop, x, ybot, GLASS_MID); self.r(x + 1, ytop, x + 2, ybot, GLASS_DARK); let mut y = ytop + 4; while y < ybot { self.r(x - 2, y, x + 3, y + 1, OLD_BRASS[1]); y += 11; } }
+                self.r(xa - 3, ytop - 3, xb + 4, ytop, OLD_BRASS[2]); self.r(xa - 3, ytop - 3, xb + 4, ytop - 2, OLD_BRASS[3]);
             }
             R::Study => {
                 // bookcase in a root niche
                 let (bx0, bx1) = (x0 + 4, x0 + 24); self.r(bx0 - 1, c + 3, bx1 + 1, f, WOOD[0]);
                 for sy in [c + 9, c + 16, c + 23, c + 30] { if sy > f - 2 { break; } self.books(bx0, bx1, sy, 5); self.r(bx0 - 1, sy, bx1 + 1, sy + 1, WOOD[3]); }
                 // a pendulum clock (the pendulum swings)
-                let (kx, ky) = (x0 + 30, c + 5); self.r(kx - 3, ky, kx + 4, ky + 16, WOOD[1]); self.ell(kx as f32 + 0.5, ky as f32 + 3.5, 2.6, 2.6, &|_, _, d, _, _| Some(if d > 0.7 { BRASS[2] } else { hx(0xe8e0c8) }));
+                let (kx, ky) = (x0 + 30, c + 5); self.r(kx - 3, ky, kx + 4, ky + 16, WOOD[1]); self.ell(kx as f32 + 0.5, ky as f32 + 3.5, 2.6, 2.6, &|_, _, d, _, _| Some(if d > 0.7 { OLD_BRASS[2] } else { hx(0xe8e0c8) }));
                 // the slate (chalked by whoever thinks)
                 let (sx0, sx1, sy0, sy1) = (x0 + 40, x0 + 74, c + 8, c + 23); self.r(sx0 - 1, sy0 - 1, sx1 + 1, sy1 + 1, WOOD[2]); self.r(sx0, sy0, sx1, sy1, SLATE); self.r(sx0, sy1, sx1, sy1 + 1, WOOD[3]);
                 // armchairs behind the readers
                 for (p, _) in q.spots.iter().zip(&q.kinds).filter(|(_, k)| **k == Seat::Chair) { let ax = p.0; self.r(ax - 6, f - 14, ax + 7, f - 3, hx(0x3c6a58)); self.r(ax - 6, f - 14, ax + 7, f - 13, hx(0x569078)); self.r(ax - 7, f - 8, ax - 5, f - 2, hx(0x2e5446)); self.r(ax + 6, f - 8, ax + 8, f - 2, hx(0x2e5446)); self.r(ax - 7, f - 8, ax - 5, f - 7, hx(0x569078)); self.r(ax + 6, f - 8, ax + 8, f - 7, hx(0x569078)); self.r(ax - 5, f - 2, ax - 4, f, WOOD[0]); self.r(ax + 5, f - 2, ax + 6, f, WOOD[0]); }
                 // the desk and its green lamp
                 let (dx0, dx1) = (x0 + 70, x1 - 6); self.r(dx0, f - 9, dx1, f - 8, WOOD[3]); self.r(dx0, f - 8, dx1, f - 7, WOOD[1]);
-                let lx = dx1 - 4; self.r(lx, f - 14, lx + 1, f - 9, BRASS[1]); self.r(lx - 3, f - 16, lx + 3, f - 14, hx(0x2a7a4a)); self.r(lx - 3, f - 16, lx + 3, f - 15, hx(0x4aa070));
+                let lx = dx1 - 4; self.r(lx, f - 14, lx + 1, f - 9, OLD_BRASS[1]); self.r(lx - 3, f - 16, lx + 3, f - 14, hx(0x2a7a4a)); self.r(lx - 3, f - 16, lx + 3, f - 15, hx(0x4aa070));
                 self.books(dx0 + 2, dx0 + 9, f - 9, 3);
             }
             R::Press => {
@@ -308,7 +309,7 @@ impl Sc {
                     2 => { self.r(tx0, y, tx0 + 5, y + 2, STEEL[3]); for i in 0..5 { self.p1(tx0 + i, y + 2, STEEL[1]); } self.r(tx0 + 5, y, tx0 + 7, y + 3, WOOD[2]); }
                     _ => { self.ell(tx0 as f32, y as f32 + 3.0, 2.5, 2.5, &|_, _, d, _, _| if d > 0.5 { Some(COPPER[2]) } else { None }); } } }
                 // shelf with jars of screws
-                self.r(x0 + 84, c + 10, x1 - 6, c + 11, WOOD[3]); for i in 0..4 { let px = x0 + 86 + i * 5; self.r(px, c + 6, px + 4, c + 10, mix(GLASS_MID, INK, 0.3)); self.r(px + 1, c + 8, px + 3, c + 10, [COPPER[2], STEEL[2], BRASS[2], COPPER[1]][i as usize]); }
+                self.r(x0 + 84, c + 10, x1 - 6, c + 11, WOOD[3]); for i in 0..4 { let px = x0 + 86 + i * 5; self.r(px, c + 6, px + 4, c + 10, mix(GLASS_MID, INK, 0.3)); self.r(px + 1, c + 8, px + 3, c + 10, [COPPER[2], STEEL[2], OLD_BRASS[2], COPPER[1]][i as usize]); }
             }
             R::Meet => {
                 // the delegation board
@@ -320,13 +321,13 @@ impl Sc {
                 let (hx2, hy) = (x1 - 14, f - 11); self.r(hx2 - 1, hy + 6, hx2 + 1, f, WOOD[1]); self.r(hx2 - 6, hy + 5, hx2 + 7, hy + 6, WOOD[3]);
                 for j in 0..5 { let w = [3, 5, 6, 6, 5][j as usize]; self.r(hx2 - w, hy - 4 + j * 2, hx2 + w + 1, hy - 2 + j * 2, if j % 2 == 0 { HONEY[1] } else { HONEY[0] }); self.r(hx2 - w, hy - 4 + j * 2, hx2 + w + 1, hy - 3 + j * 2, HONEY[2]); }
                 self.r(hx2 - 1, hy + 3, hx2 + 2, hy + 5, hx(0x2a1a08));
-                self.rw_tube_v(x1 - 2, c - 2, hy - 2, BRASS); self.r(hx2 + 1, hy - 4, x1 - 1, hy - 2, BRASS[2]);
+                self.rw_tube_v(x1 - 2, c - 2, hy - 2, OLD_BRASS); self.r(hx2 + 1, hy - 4, x1 - 1, hy - 2, OLD_BRASS[2]);
             }
             R::Engine => {
                 // the boiler drum and its whistle pipe
                 let (bx0, by0) = (x0 + 6, c + 6); self.ell(bx0 as f32 + 14.0, by0 as f32 + 9.0, 13.0, 8.0, &|nx, ny, d, _, _| Some(if d > 0.9 { INK } else if ny < -0.5 { COPPER[3] } else if ny < 0.1 { COPPER[2] } else { COPPER[1] }));
                 for i in 0..5 { self.p1(bx0 + 4 + i * 5, by0 + 9, COPPER[0]); }
-                self.r(bx0 + 14, c, bx0 + 15, by0, STEEL[2]); self.r(bx0 + 13, c + 2, bx0 + 16, c + 4, BRASS[2]);
+                self.r(bx0 + 14, c, bx0 + 15, by0, STEEL[2]); self.r(bx0 + 13, c + 2, bx0 + 16, c + 4, OLD_BRASS[2]);
                 // pipes and valves
                 self.r(x0 + 4, f - 22, x1 - 22, f - 20, STEEL[1]); self.r(x0 + 4, f - 22, x1 - 22, f - 21, STEEL[2]); for vx in [x0 + 30, x0 + 58] { self.r(vx - 2, f - 25, vx + 3, f - 24, hx(0xc0402a)); self.r(vx, f - 24, vx + 1, f - 22, STEEL[2]); }
                 // the kiln's stand and glass (its crystal glows with the GPU)
@@ -335,14 +336,22 @@ impl Sc {
                 // the coal pile and the hoppers in the floor
                 self.ell((x0 + 10) as f32, (f - 1) as f32, 7.0, 4.0, &|nx, ny, _, x, y| Some(if hsh(x, y) > 0.7 { hx(0x4a4a50) } else if nx + ny < -0.3 { hx(0x2a2a2e) } else { hx(0x18181a) }));
                 // a firebox for each stoker: an iron face, a door, a crimson slit of fire
-                for s in &q.spots { let dx = s.0 + 6; self.r(dx - 1, f - 12, dx + 5, f - 1, hx(0x2a2622)); self.r(dx - 1, f - 12, dx + 5, f - 11, STEEL[1]); self.r(dx, f - 10, dx + 4, f - 4, hx(0x3a3430)); self.r(dx, f - 10, dx + 4, f - 9, hx(0x4a443e)); self.p1(dx + 3, f - 7, BRASS[2]);
+                for s in &q.spots { let dx = s.0 + 6; self.r(dx - 1, f - 12, dx + 5, f - 1, hx(0x2a2622)); self.r(dx - 1, f - 12, dx + 5, f - 11, STEEL[1]); self.r(dx, f - 10, dx + 4, f - 4, hx(0x3a3430)); self.r(dx, f - 10, dx + 4, f - 9, hx(0x4a443e)); self.p1(dx + 3, f - 7, OLD_BRASS[2]);
                     self.r(dx, f - 3, dx + 4, f - 2, hx(0x8a2a1a)); self.r(dx + 1, f - 3, dx + 3, f - 2, hx(0xc8402a)); }
             }
             R::Lounge => {
                 // a lantern, a towel rack, the spring's spout in the ceiling
-                self.r(x0 + 8, c + 3, x0 + 9, c + 9, STEEL[1]); self.r(x0 + 6, c + 9, x0 + 11, c + 15, hx(0xd8a060)); self.r(x0 + 7, c + 10, x0 + 10, c + 14, hx(0xffe0a0)); self.glow(x0 as f32 + 8.5, c as f32 + 12.0, 16.0, hx(0xffd090), 0.16);
-                let (rx0, ry) = (x1 - 26, c + 10); self.r(rx0, ry, rx0 + 16, ry + 1, WOOD[3]); for (i, tc) in [hx(0xe06a6a), hx(0xe8e0d0), hx(0x6aa0d8)].iter().enumerate() { let px = rx0 + 1 + i as i32 * 5; self.r(px, ry + 1, px + 4, ry + 8, *tc); self.r(px, ry + 7, px + 4, ry + 8, mix(*tc, INK, 0.3)); }
-                let fx = x1 - 30; self.r(fx - 1, c, fx + 2, c + 2, STEEL[2]);
+                self.r(x0 + 8, c + 3, x0 + 9, c + 9, STEEL[1]); self.r(x0 + 6, c + 9, x0 + 11, c + 15, hx(0xb8a888)); self.r(x0 + 7, c + 10, x0 + 10, c + 14, hx(0xfff0d0)); self.glow(x0 as f32 + 8.5, c as f32 + 12.0, 16.0, hx(0xfff0d8), 0.16);
+                // a shelf with two folded towels
+                let (sx, sy) = (x0 + 16, c + 12); self.r(sx, sy, sx + 14, sy + 1, WOOD[3]); self.r(sx + 1, sy + 1, sx + 2, sy + 3, WOOD[1]); self.r(sx + 12, sy + 1, sx + 13, sy + 3, WOOD[1]);
+                for (i, tc) in [hx(0xc87a7a), hx(0x7aa0c8)].iter().enumerate() { let px = sx + 1 + i as i32 * 6; self.r(px, sy - 3, px + 5, sy, *tc); self.r(px, sy - 3, px + 5, sy - 2, mix(*tc, WHITE, 0.3)); self.r(px, sy - 1, px + 5, sy, mix(*tc, INK, 0.25)); }
+                // the rocks the spring falls from, down the back wall (clear of the ladder), moss on them
+                let (wx, wt) = (x0 + 40, c + 5);
+                for (j, &(dx, dy, rx, ry)) in [(0.0, 0.0, 5.0, 3.0), (2.5, 5.0, 4.0, 3.0), (-1.0, 10.0, 4.5, 3.5), (2.0, 16.0, 4.0, 3.0), (0.0, f as f32 - wt as f32 - 9.0, 5.0, 3.0)].iter().enumerate() {
+                    if wt as f32 + dy + ry > (f - 6) as f32 { continue; }
+                    self.ell(wx as f32 + 4.0 + dx, wt as f32 + dy, rx, ry, &|nx, ny, _, _, _| Some(if nx + ny < -0.5 { hx(0x6a6e6a) } else if ny > 0.4 { hx(0x3a3c3a) } else { hx(0x4e524e) }));
+                    let mx = wx + 2 + dx as i32 + (j as i32 % 2) * 3; self.r(mx, wt + dy as i32 - 3, mx + 3, wt + dy as i32 - 2, hx(0x3a5a3a)); self.p1(mx + 1, wt + dy as i32 - 4, hx(0x4a6e46));
+                }
                 // the pool's back rim
                 self.r(x0 + 6, f - 6, x1 - 6, f - 5, hx(0x6a7a7a));
             }
@@ -364,7 +373,7 @@ impl Sc {
             R::Front => {
                 // the bell: rings while anyone asks
                 let ring = cx.ask > 0 && (t * 2.0).fract() < 0.6;
-                if x1 - x0 > 80 { self.bell(x0 + 58, c + 14, ring); }
+                if x1 - x0 > 80 { self.porch_bell(x0 + 58, c + 4, if cx.ask > 0 { ((t * 4.0).sin() * 1.4).round() as i32 } else { 0 }, ring); }
             }
             R::Web => {
                 let sx = cx.rw.scope; let on = cx.lit(R::Web);
@@ -373,7 +382,7 @@ impl Sc {
             }
             R::Study => {
                 let (kx, ky) = (x0 + 30, c + 5);
-                let a = (t * 1.6).sin() as f32 * 0.35; self.ln((kx as f32 + 0.5, ky as f32 + 6.0), (kx as f32 + 0.5 + a * 8.0, ky as f32 + 13.0), BRASS[1], 0.6); self.p1(kx + (a * 8.0).round() as i32, ky + 13, BRASS[3]);
+                let a = (t * 1.6).sin() as f32 * 0.35; self.ln((kx as f32 + 0.5, ky as f32 + 6.0), (kx as f32 + 0.5 + a * 8.0, ky as f32 + 13.0), OLD_BRASS[1], 0.6); self.p1(kx + (a * 8.0).round() as i32, ky + 13, OLD_BRASS[3]);
                 let (sx0, sy0) = (x0 + 40, c + 8);
                 let think = cx.in_room(R::Study).iter().filter(|(i, _)| cx.ats[*i].dac == Ac::Think).count(); let n = if think > 0 { (cx.clock(R::Study) * 0.8) as i32 % 26 + 4 } else { 14 };
                 for i in 0..n.min(28) { let (lx, ly) = (sx0 + 2 + (i % 7) * 4 + (i / 7 % 2), sy0 + 2 + (i / 7) * 3); let w = 1 + (hsh(i, 80) * 3.0) as i32; self.r(lx, ly, lx + w, ly + 1, mix(SLATE, CHALK, 0.7)); }
@@ -382,7 +391,7 @@ impl Sc {
             }
             R::Press => {
                 let (mx0, mx1) = (x0 + 24, x0 + 64); let ck = cx.clock(R::Press);
-                let pl = ((ck * 2.0).sin() * 2.0) as i32; self.r(mx0 + 6, c + 12 + pl.max(0), mx1 - 6, c + 15 + pl.max(0), STEEL[3]); self.r(mx0 + 18, c + 8, mx0 + 22, c + 12 + pl.max(0), BRASS[2]);
+                let pl = ((ck * 2.0).sin() * 2.0) as i32; self.r(mx0 + 6, c + 12 + pl.max(0), mx1 - 6, c + 15 + pl.max(0), STEEL[3]); self.r(mx0 + 18, c + 8, mx0 + 22, c + 12 + pl.max(0), OLD_BRASS[2]);
                 self.fwheel((mx1 + 6) as f32, (c + 15) as f32, 7.0, ck);
                 // printed sheets ride up a belt into the ceiling: fixed spacing, fixed speed
                 let (bx, by0, by1) = (mx1 - 8, c, c + 18);
@@ -390,8 +399,13 @@ impl Sc {
             }
             R::Shop => {
                 // a gear train, turning with the machine's load
-                let sp2 = 0.4 + cx.m.cpu as f64 * 2.4; let gx = x0 + 62;
-                for (i, (dx, dy, r)) in [(0, 6, 4.0f32), (9, 3, 3.0), (16, 7, 3.0)].iter().enumerate() { let dir = if i % 2 == 0 { 1.0 } else { -1.0 }; self.gear((gx + dx) as f32, (c + dy) as f32 + 3.0, *r, t * sp2 * dir / *r as f64 * 5.0); }
+                // (three meshing gears, 8, 6 and 5 teeth: each turns one tooth for its neighbour's
+                // one, so the train turns at the room's work, never blurring)
+                let rev = 0.3; let gx = (x0 + 60) as f32; let gy = (c + 11) as f32;
+                let tau = std::f64::consts::TAU; let th = cx.clock(R::Shop) * rev * tau;
+                self.gear(gx, gy, 6.0, 8, th);
+                self.gear(gx + 9.5, gy - 5.5, 4.0, 6, -th * 8.0 / 6.0 + tau / 12.0);
+                self.gear(gx + 16.5, gy - 0.5, 3.0, 5, th * 8.0 / 5.0);
             }
             R::Meet => {
                 let (bx0, bx1, by0, by1) = (x0 + 6, x0 + 40, c + 4, c + 19);
@@ -408,14 +422,17 @@ impl Sc {
                 if g > 0.1 { self.glow(kx as f32 + 0.5, ky as f32 - 6.0, 6.0 + 8.0 * g, hx(0xc8a0ff), 0.10 + 0.25 * g); }
             }
             R::Lounge => {
-                let fx = x1 - 30;
-                for j in 0..5 { let u = ((t * 0.9) + j as f64 / 5.0).fract() as f32; let y = c as f32 + 2.0 + u * (f - c - 6) as f32; self.pa1(fx, y as i32, hx(0xa0d8f0), 0.8); }
+                // the spring falls down the rocks: a 3 px column of dashes, 6 px/s, a ring at its foot
+                let (wx, wt) = (x0 + 43, c + 4); let len = f - 4 - wt;
+                for x in wx..wx + 3 { for j in 0..(len / 4 + 1) { let y = (wt as f64 + (j * 4) as f64 + t * 6.0 + (x - wx) as f64 * 1.3).rem_euclid(len as f64) as i32 + wt; self.p1(x, y, if (j + x) % 3 == 0 { hx(0xcfeae6) } else { hx(0x8ac8c0) }); self.pa1(x, y + 1, hx(0x8ac8c0), 0.45); } }
+                let u = (t * 1.2).fract() as f32; let r = 2.0 + u * 4.0;
+                for dx in [-1.0f32, 1.0] { self.pa1((wx as f32 + 1.0 + dx * r) as i32, f - 5, hx(0xcfeae6), 0.8 * (1.0 - u)); }
             }
             R::Dorm => {
                 let (lx, ly) = (x0 + 6, f - 2);
                 let pulse = 0.75 + 0.25 * (t * 0.5).sin() as f32; self.glow(lx as f32 + 1.0, (ly - 6) as f32, 12.0, hx(0xff9ac0), 0.18 * pulse);
                 // glow-worms on their threads
-                for i in 0..((x1 - x0) / 5) { let gx = x0 + 4 + (hsh(i, 60) * (x1 - x0 - 8) as f32) as i32; let len = 2 + (hsh(i, 61) * 9.0) as i32; let a = 0.45 + 0.45 * ((t * 0.5 + hsh(i, 62) as f64 * 9.0).sin() * 0.5 + 0.5) as f32;
+                for i in 0..((x1 - x0) / 5) { let gx = x0 + 4 + (hsh(i, 60) * (x1 - x0 - 8) as f32) as i32; let len = 2 + (hsh(i, 61) * 9.0) as i32; let a = (0.45 + 0.45 * ((t * 0.5 + hsh(i, 62) as f64 * 9.0).sin() * 0.5 + 0.5) as f32) * (0.4 + 0.8 * self.nf).min(1.0);
                     self.pa1(gx, c + 2 + len, hx(0x9af0d8), a); }
             }
             R::Out => {}
@@ -430,15 +447,15 @@ impl Sc {
             R::Press => { for s in &q.spots { // a desk at each stool (the typist brings its typewriter)
                 let (dx, top) = (s.0, f - 6); self.r(dx - 6, top, dx + 7, top + 1, WOOD[3]); self.r(dx - 6, top + 1, dx + 7, top + 2, WOOD[1]); self.r(dx - 5, top + 2, dx - 4, f, WOOD[1]); self.r(dx + 5, top + 2, dx + 6, f, WOOD[1]); } }
             R::Shop => { // the long bench, vises, the boilers of those who spawned processes
-                // low, below the workers' faces: its top at f-4
-                self.r(x0 + 6, f - 4, x1 - 8, f - 3, WOOD[3]); self.r(x0 + 6, f - 3, x1 - 8, f - 2, WOOD[1]); for lx in (x0 + 8..x1 - 8).step_by(22) { self.r(lx, f - 2, lx + 2, f, WOOD[0]); }
-                for (i, s) in q.spots.iter().enumerate() { if i % 2 == 1 { self.r(s.0 - 7, f - 6, s.0 - 5, f - 4, STEEL[2]); self.p1(s.0 - 8, f - 6, STEEL[3]); } }
-                for (i, sp2) in cx.in_room(R::Shop) { let n = cx.ags[i].procs; let sx = q.spots[sp2].0; for b in 0..n.min(2) as i32 { let bx = sx - 7 - b * 4; self.r(bx, f - 7, bx + 3, f - 4, COPPER[2]); self.p1(bx + 1, f - 8, COPPER[1]); let u = ((t * 0.6 + b as f64 * 0.41 + i as f64 * 0.13).fract()) as f32; self.lna((bx as f32 + 1.5 + (u * 5.0).sin(), (f - 9) as f32 - u * 6.0), (bx as f32 + 2.0 + (u * 5.0).sin(), (f - 10) as f32 - u * 6.0), hx(0xd8e0e4), 0.7, 0.5 * (1.0 - u)); } }
+                // low, at the workers' knees, well under their mouths: its top at f-3
+                self.r(x0 + 6, f - 3, x1 - 8, f - 2, WOOD[3]); self.r(x0 + 6, f - 2, x1 - 8, f - 1, WOOD[1]); for lx in (x0 + 8..x1 - 8).step_by(22) { self.r(lx, f - 1, lx + 2, f, WOOD[0]); }
+                for (i, s) in q.spots.iter().enumerate() { if i % 2 == 1 { self.r(s.0 - 7, f - 5, s.0 - 5, f - 3, STEEL[2]); self.p1(s.0 - 8, f - 5, STEEL[3]); } }
+                for (i, sp2) in cx.in_room(R::Shop) { let n = cx.ags[i].procs; let sx = q.spots[sp2].0; for b in 0..n.min(2) as i32 { let bx = sx - 7 - b * 4; self.r(bx, f - 6, bx + 3, f - 3, COPPER[2]); self.p1(bx + 1, f - 7, COPPER[1]); let u = ((t * 0.6 + b as f64 * 0.41 + i as f64 * 0.13).fract()) as f32; self.lna((bx as f32 + 1.5 + (u * 5.0).sin(), (f - 8) as f32 - u * 6.0), (bx as f32 + 2.0 + (u * 5.0).sin(), (f - 9) as f32 - u * 6.0), hx(0xd8e0e4), 0.7, 0.5 * (1.0 - u)); } }
             }
             R::Lounge => { // water over the soakers
                 let (px0, px1) = (x0 + 6, x1 - 6);
                 for y in f - 4..f + 3 { for x in px0..px1 { let surf = y == f - 4; let wv = ((x as f64 * 0.7 + t * 1.8).sin() * 0.5 + 0.5) as f32;
-                    if surf { self.pa1(x, y, if wv > 0.7 { hx(0xd8f4ff) } else { hx(0x7ac8d8) }, 0.85); } else { self.pa1(x, y, hx(0x2a7a8a), 0.72); } } }
+                    if surf { if self.k == 2 { self.ra(x, y, x + 1, y + 1, hx(0x2f7a7a), 0.8); self.fine(x * 2, y * 2, if wv > 0.85 { hx(0xeaf8f4) } else { hx(0x8ac8c0) }); self.fine(x * 2 + 1, y * 2, if wv > 0.85 { hx(0xeaf8f4) } else { hx(0x8ac8c0) }); } else { self.pa1(x, y, if wv > 0.85 { hx(0xeaf8f4) } else { hx(0x8ac8c0) }, 0.9); } } else { self.pa1(x, y, hx(0x2f7a7a), 0.8); } } }
                 self.r(px0 - 2, f - 6, px0, f + 3, hx(0x7a8a8a)); self.r(px1, f - 6, px1 + 2, f + 3, hx(0x7a8a8a));
                 // steam wisps, slow
                 // (more of it as the machine heats: 2 wisps calm, 6 on fire)
@@ -450,14 +467,40 @@ impl Sc {
             _ => {}
         }
     }
-    fn gear(&mut self, cx: f32, cy: f32, r: f32, a: f64) {
-        let a = a as f32; let ro = r + 1.3; let teeth = (r * 2.2).round();
-        self.ell(cx, cy, ro, ro, &|nx, ny, d, _, _| { let ang = ny.atan2(nx) - a; let rr = d * ro; let tooth = (ang * teeth).sin() > 0.0;
-            if rr > r && !tooth { None } else if rr > r - 0.9 || rr > r { Some(if nx + ny < 0.0 { BRASS[3] } else { BRASS[1] }) } else if rr < 1.0 { Some(INK) } else if rr < r * 0.55 { if (ang * 2.0).sin().abs() < 0.35 { Some(BRASS[2]) } else { Some(mix(BRASS[0], INK, 0.3)) } } else { Some(if nx + ny < 0.0 { BRASS[2] } else { BRASS[1] }) } });
+    /// The porch's big bell, hung from its bracket at (`x`, `y`): dark bronze, swinging `sw` std
+    /// px at its mouth while anyone asks; amber only on its rim and the ring's ticks, a small glow
+    /// as it rings.
+    fn porch_bell(&mut self, x: i32, y: i32, sw: i32, ring: bool) {
+        const BRONZE: [Rgb; 4] = [hx(0x3a2c1a), hx(0x5a4428), hx(0x7a5e38), hx(0x9a7c50)];
+        let rows = [1, 2, 2, 3, 3, 4];
+        for (j, w) in rows.iter().enumerate() {
+            let yy = y + j as i32; let o = (sw * j as i32) / 5;
+            self.r(x - w + o, yy, x + w + 1 + o, yy + 1, BRONZE[1]); self.r(x - w + o, yy, x - w + 1 + o, yy + 1, BRONZE[3]); self.r(x - w + 1 + o, yy, x - w + 2 + o, yy + 1, BRONZE[2]); self.r(x + w + o, yy, x + w + 1 + o, yy + 1, BRONZE[0]);
+        }
+        let (my, o) = (y + rows.len() as i32, sw);
+        self.r(x - 4 + o, my, x + 5 + o, my + 1, if ring { AMBER } else { mix(BRONZE[2], AMBER, 0.35) });
+        self.r(x - o.signum() + o, my + 1, x + 1 - o.signum() + o, my + 2, BRONZE[0]);
+        if ring {
+            self.glow(x as f32 + 0.5 + o as f32, my as f32, 6.0, AMBER, 0.15);
+            for s in [-1, 1] { for (dx, dy) in [(6, -3), (7, -1), (6, 1)] { self.p1(x + o + s * dx + if s < 0 { 1 } else { 0 }, my + dy, AMBER); } }
+        }
+    }
+    /// A steel gear of radius `r` (std px) with `n` square teeth 1 px deep, turned to angle `a`
+    /// (radians): the teeth move, the body does not blur. A top-left rim light, a dark hub with
+    /// an axle dot.
+    fn gear(&mut self, cx: f32, cy: f32, r: f32, n: u32, a: f64) {
+        const ST: [Rgb; 4] = [hx(0x2a3038), hx(0x3e4650), hx(0x5a6470), hx(0x8a96a2)];
+        let (a, ro, nf) = (a as f32, r + 1.0, n as f32);
+        self.ell(cx, cy, ro, ro, &|nx, ny, d, _, _| {
+            let rr = d * ro; let ang = ny.atan2(nx) - a;
+            let cell = (ang / std::f32::consts::TAU * nf).rem_euclid(1.0);
+            if rr > r { return (cell < 0.45).then_some(if nx + ny < -0.2 { ST[3] } else { ST[1] }); }
+            Some(if rr < 0.8 { ST[3] } else if rr < r * 0.38 { ST[0] } else if rr > r - 1.0 { if nx + ny < -0.3 { ST[3] } else if nx + ny > 0.5 { ST[1] } else { ST[2] } } else { ST[2] })
+        });
     }
     /// a dial: 0..1 sweeps the needle from left to right; red past 0.9
     fn gauge(&mut self, cx: f32, cy: f32, r: f32, v: f32) {
-        let v = v.clamp(0.0, 1.0); self.ell(cx, cy, r, r, &|nx, ny, d, _, _| Some(if d > 0.8 { BRASS[2] } else if ny < 0.2 && nx > 0.55 && d > 0.55 { hx(0xc04030) } else { hx(0xe8e4d4) }));
+        let v = v.clamp(0.0, 1.0); self.ell(cx, cy, r, r, &|nx, ny, d, _, _| Some(if d > 0.8 { OLD_BRASS[2] } else if ny < 0.2 && nx > 0.55 && d > 0.55 { hx(0xc04030) } else { hx(0xe8e4d4) }));
         let ang = std::f32::consts::PI * (1.0 + v); self.ln((cx, cy), (cx + ang.cos() * r * 0.75, cy + ang.sin() * r * 0.75), INK, 0.5);
     }
     /// a brass pipe, vertical

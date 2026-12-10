@@ -68,8 +68,9 @@ fn short(id: &str) -> &str { &id[..4] }
 enum Seat {
     /// on its feet, nothing special
     Stand,
-    /// the porch: at the counter (front row), on the step behind (back row)
-    Counter, Step,
+    /// the porch: at the counter (front row), on the step behind (back row); in the hall by the
+    /// hatch, in line, when the porch is full
+    Counter, Step, Hall,
     /// the periscope's eyepiece; under a pneumatic tube's mouth
     Scope, Wire,
     /// an armchair; at the slate; at a lectern
@@ -121,14 +122,17 @@ fn rw_full(gy: i32) -> Rw {
     let (a, b, c) = ((62, 98), (103, 139), (144, 180));
     Rw { w: 400, h: 208, crust: 50, gy, tiers: vec![a, b, c],
         rooms: vec![
-            rm4(R::Front, "bell porch", 0, 104, a, &[(32, 0, Counter), (48, 0, Counter), (64, 0, Counter), (80, 0, Counter), (95, 0, Counter), (40, 6, Step), (56, 6, Step), (72, 6, Step), (88, 6, Step)]),
+            // (the porch's seats in ticket order, left to right: the counter and the step in turn,
+            // each back face in the gap between two front heads; then the hall by the hatch)
+            rm4(R::Front, "bell porch", 0, 104, a, &[(32, 0, Counter), (40, 8, Step), (48, 0, Counter), (56, 8, Step), (64, 0, Counter), (72, 8, Step), (80, 0, Counter), (88, 8, Step), (96, 0, Counter),
+                (17, 0, Hall), (11, 0, Hall), (5, 0, Hall), (14, 3, Hall), (8, 3, Hall)]),
             rm4(R::Web, "periscope", 104, 172, a, &[(122, 3, Scope), (140, 0, Wire), (155, 0, Wire)]),
             rm4(R::Study, "study", 172, 288, a, &[(186, 0, Chair), (226, 0, Board), (270, 0, Lectern), (205, 0, Chair), (246, 0, Board)]),
             rm4(R::Press, "press", 0, 92, b, &[(20, 0, Stool), (36, 0, Stool), (52, 0, Stool), (68, 0, Stool), (83, 0, Stool)]),
             rm4(R::Shop, "workshop", 92, 204, b, &[(110, 0, Bench), (124, 0, Bench), (138, 0, Bench), (152, 0, Bench), (166, 0, Bench), (180, 0, Bench)]),
             rm4(R::Meet, "hive", 204, 288, b, &[(218, 0, Table), (232, 0, Table), (248, 0, Table), (262, 0, Table)]),
-            rm4(R::Engine, "engine", 0, 112, c, &[(18, 0, Stoke), (32, 0, Stoke), (46, 0, Stoke), (60, 0, Stoke), (74, 0, Stoke)]),
-            rm4(R::Lounge, "hot spring", 112, 204, c, &[(136, 0, Water), (184, 0, Rock), (164, 0, Edge), (124, 0, Water), (196, 0, Rock), (148, 0, Water), (173, 0, Edge)]),
+            rm4(R::Engine, "engine", 0, 112, c, &[(18, 0, Stoke), (34, 0, Stoke), (50, 0, Stoke), (66, 0, Stoke), (82, 0, Stoke)]),
+            rm4(R::Lounge, "hot spring", 112, 204, c, &[(184, 0, Rock), (136, 0, Water), (164, 0, Edge), (124, 0, Water), (196, 0, Rock), (148, 0, Water), (173, 0, Edge)]),
             rm4(R::Dorm, "dorm", 204, 288, c, &[(219, 0, Bunk(false)), (246, 0, Bunk(false)), (273, 0, Bunk(false)), (219, 0, Bunk(true)), (246, 0, Bunk(true)), (273, 0, Bunk(true))]),
         ],
         vault: (292, 56, 400, 185), boil: (0, 185, 400, 208),
@@ -141,10 +145,10 @@ fn rw_mid(gy: i32) -> Rw {
     let (a, b) = ((54, 86), (91, 123));
     Rw { w: 240, h: 148, crust: 44, gy, tiers: vec![a, b],
         rooms: vec![
-            rm4(R::Front, "bell porch", 0, 56, a, &[(24, 0, Counter), (40, 0, Counter), (32, 6, Step), (48, 6, Step)]),
+            rm4(R::Front, "bell porch", 0, 56, a, &[(24, 0, Counter), (32, 8, Step), (40, 0, Counter), (48, 8, Step), (6, 0, Hall), (17, 3, Hall)]),
             rm4(R::Study, "study", 56, 148, a, &[(70, 0, Chair), (100, 0, Board), (130, 0, Lectern), (85, 0, Stand), (115, 0, Stand), (140, 0, Stand)]),
             rm4(R::Shop, "workshop", 0, 96, b, &[(14, 0, Bench), (27, 0, Bench), (40, 0, Bench), (53, 0, Bench), (66, 0, Bench), (79, 0, Bench)]),
-            rm4(R::Lounge, "hot spring", 96, 148, b, &[(108, 0, Water), (139, 0, Mat), (120, 0, Rock), (130, 0, Water)]),
+            rm4(R::Lounge, "hot spring", 96, 148, b, &[(120, 0, Rock), (108, 0, Water), (139, 0, Mat), (130, 0, Water)]),
         ],
         vault: (152, 46, 240, 128), boil: (0, 128, 240, 148),
         shafts: vec![Shaft { x: 92, top: a.1, bot: b.1, k: Ek::Climb }, Shaft { x: 144, top: a.1, bot: b.1, k: Ek::Pole }],

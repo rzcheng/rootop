@@ -48,7 +48,7 @@ fn life(seed: u32, t: f64, hd: bool, nap: bool) -> Life {
 }
 
 /// one agent being drawn: where its feet are (std px), its clock (wall time), seed and life
-struct Sg { i: usize, kind: Kind, x: f32, y: f32, t: f64, seed: u32, lf: Life, alpha: f32, grip: f32, seat: Seat, pass: u8 }
+struct Sg { i: usize, kind: Kind, x: f32, y: f32, t: f64, seed: u32, lf: Life, alpha: f32, grip: f32, seat: Seat, pass: u8, /** in the bottom tier with the kilns at level 2 or more: it fans itself */ hot: bool }
 
 impl Sc {
     /// a px at the finest grid the mode has (std px coordinates, halves count in HD)
@@ -88,7 +88,8 @@ impl Sc {
             St::Pour | St::Out => {}
             St::Parked => {
                 let nap = a.dact == Act::Nap;
-                let g = Sg { i, kind, x: a.x, y: a.y, t: self.t, seed, lf: life(seed, self.t, k == 2, nap), alpha, grip: a.grip, seat: cx.sim.kind(a.room, a.spot), pass };
+                let hot = cx.m.heat >= 2.0 && !self.calm && cx.rw.tiers.last().is_some_and(|t| (a.y - t.1 as f32).abs() < 12.0);
+                let g = Sg { i, kind, x: a.x, y: a.y, t: self.t, seed, lf: life(seed, self.t, k == 2, nap), alpha, grip: a.grip, seat: cx.sim.kind(a.room, a.spot), pass, hot };
                 self.rw_parked(cx, &g);
             }
         }
@@ -112,8 +113,10 @@ impl Sc {
         pz.tip = (pz.tip + l.tip).clamp(-1, 1);
         if blink && l.blink { pz.shut = true; }
         if l.glance && look != 0 { pz.gaze = look; }
+        // too hot: every 6 s a hand fans the face, beside the head (4 frames)
+        if g.hot && blink { let (_, u) = lp(g.t, 6.0, g.seed, 8); let w = u * 6.0; if w < 0.5 { pz.ra = if ((w / 0.125) as i32) % 2 == 0 { -80 } else { -62 }; pz.mo = 2; } }
         if fidget { match l.fidget {
-            1 => { pz.la = 235; pz.ra = -55; pz.shut = l.fu > 0.3 && l.fu < 0.8; pz.mo = 1; }
+            1 => { pz.la = 270; pz.ra = -90; pz.shut = l.fu > 0.3 && l.fu < 0.8; pz.mo = 1; }
             2 => { pz.ra = -80; pz.gaze = 1; }
             _ => {}
         } }
@@ -173,8 +176,8 @@ impl Sc {
         let (n, u) = lp(g.t, per, g.seed, 10); let f = (u as f64 * per * 8.0) as i32;
         let ring = ask && (2..6).contains(&f);
         let mut pz = STAND; let (mut dx, mut dy) = (0.0, 0.0);
-        if ask { pz.ra = if f < 2 { -40 - 20 * f as i16 } else if ring { if f % 2 == 0 { -88 } else { -68 } } else { -62 }; if ring { pz.mo = 1; } }
-        else { pz.ra = -75; }
+        if ask { pz.ra = if f < 2 { -40 - 20 * f as i16 } else if ring { if f % 2 == 0 { -84 } else { -74 } } else { -66 }; if ring { pz.mo = 1; } }
+        else { pz.ra = if (n % 3 == 0) && f < 4 { if f % 2 == 0 { -50 } else { -62 } } else { -56 }; }
         if age < 60.0 && ((ask && ring && f % 2 == 0) || (!ask && (n % 2 == 0) && u < 0.15)) { dy = -1.0; }
         if (300.0..600.0).contains(&age) { pz.gaze = 1; pz.up = true; dx = 1.0; }
         if sit { pz.sit = true; dy = -3.0; pz.tip = 1; }
@@ -186,30 +189,45 @@ impl Sc {
         let fade = if at_porch { (g.grip * 2.0).min(1.0) } else { 1.0 };
         if g.pass == 1 {
             if sit { self.crate_box(g.x, g.y); }
-            // (the arms are short: what it holds up sits beside its head, a handle down to the hand)
-            let up = (g.x + dx + 5.0, g.y + dy - 9.0);
-            if ask { self.ln((rh.0, rh.1), (up.0 + 1.0, up.1 - 1.0), WOOD[3], 0.6); self.hand_bell(up, if ring { if f % 2 == 0 { 1 } else { -1 } } else { 0 }, c, fade); }
-            else { let bob = if (g.t * 1.2 / 1.2).fract() < 0.5 { 1.0 } else { 0.0 }; let wave = if n % 3 == 0 && f < 4 { if f % 2 == 0 { 1.0 } else { -1.0 } } else { 0.0 }; self.letter(up.0 + wave, up.1 + 4.0 - bob, c, fade); }
+            // (held up in the raised hand, beside the head: never over a face)
+            if ask { self.hand_bell(rh, if ring { if f % 2 == 0 { 1 } else { -1 } } else { 0 }, c, fade); }
+            else { let bob = if (g.t * 1.2).fract() < 0.5 { 1.0 } else { 0.0 }; self.letter(rh.0, rh.1 - bob, c, fade); }
         }
         if g.pass == 2 && ring && f % 2 == 0 {
             // the ring: three amber ticks each side of the bell, on and off
-            let (bx, by) = (g.x + dx + 6.5, g.y + dy - 7.0);
-            for s in [-1.0f32, 1.0] { for (ox, oy) in [(4.0, -2.0), (5.0, 0.0), (4.0, 2.0)] { self.fpx(bx + s * ox, by + oy, c); } }
+            let (bx, by) = (rh.0 + 0.5, rh.1 - 3.0);
+            for s in [-1.0f32, 1.0] { for (ox, oy) in [(3.5, -2.0), (4.5, 0.0), (3.5, 2.0)] { self.fpx(bx + s * ox, by + oy, c); } }
         }
     }
-    /// a hand bell hanging from its handle at `h` (std px), swinging `sh`; a 1 px amber rim
+    /// A hand bell held up in the hand at `h` (std px): a short wooden handle from the hand, the
+    /// bell over it, 5 std px wide and 4 tall, dark bronze, a 1 px amber rim at its mouth and a
+    /// clapper that swings `sh`.
     fn hand_bell(&mut self, h: (f32, f32), sh: i32, c: Rgb, fade: f32) {
-        // held up beside the head by its handle: the crown at the hand, the mouth below
-        let (hx2, hy) = (h.0.round() as i32 + 1, h.1.round() as i32); let bx = hx2 + sh;
-        self.ra(hx2, hy - 2, hx2 + 1, hy, WOOD[3], fade);
-        for (j, w) in [1, 2, 2].iter().enumerate() { let yy = hy + j as i32; self.ra(bx - w + 1, yy, bx + w, yy + 1, if j == 0 { BRASS[3] } else { BRASS[2] }, fade); self.ra(bx + w - 1, yy, bx + w, yy + 1, BRASS[1], fade); }
-        self.ra(bx - 2, hy + 3, bx + 3, hy + 4, c, fade); self.ra(bx - sh, hy + 4, bx - sh + 1, hy + 5, BRASS[0], fade);
+        const BRONZE: [Rgb; 3] = [hx(0x4a3820), hx(0x6a5030), hx(0x8a6a40)];
+        let (x, y) = (h.0.round() as i32, h.1.round() as i32 - 1);
+        // the handle, in the fist
+        self.ra(x, y - 1, x + 1, y + 1, WOOD[3], fade);
+        // the bell, mouth down over the handle: crown, shoulder, waist, the flared mouth
+        let b = y - 2; let bx = x + sh;
+        for (j, (l, r)) in [(-1, 1), (-2, 2), (-2, 2), (-3, 3)].iter().enumerate() {
+            let yy = b - 3 + j as i32;
+            self.ra(bx + l, yy, bx + r, yy + 1, BRONZE[1], fade);
+            self.ra(bx + l, yy, bx + l + 1, yy + 1, BRONZE[2], fade);
+            self.ra(bx + r - 1, yy, bx + r, yy + 1, BRONZE[0], fade);
+        }
+        self.ra(bx - 3, b + 1, bx + 3, b + 2, c, fade);
+        // the clapper, swinging under the mouth
+        self.ra(bx - sh, b + 2, bx - sh + 1, b + 3, BRONZE[0], fade);
     }
-    /// a letter held up by its corner at `h`: an envelope, its flap, an amber seal
+    /// A letter held up by its corner in the hand at `h` (std px): up and out, so it never covers
+    /// a face; an envelope 6 × 4, its flap, an amber wax seal.
     fn letter(&mut self, x: f32, y: f32, c: Rgb, fade: f32) {
-        let (lx, ly) = (x.round() as i32, y.round() as i32 - 4); self.ra(lx, ly, lx + 5, ly + 4, PAPER, fade); self.ra(lx, ly + 3, lx + 5, ly + 4, PAPER_SH, fade);
-        self.ra(lx, ly, lx + 1, ly + 1, PAPER_SH, fade); self.ra(lx + 1, ly + 1, lx + 2, ly + 2, PAPER_SH, fade); self.ra(lx + 3, ly + 1, lx + 4, ly + 2, PAPER_SH, fade); self.ra(lx + 4, ly, lx + 5, ly + 1, PAPER_SH, fade);
-        self.ra(lx + 2, ly + 2, lx + 3, ly + 3, c, fade);
+        let (lx, ly) = (x.round() as i32, y.round() as i32 - 5);
+        self.ra(lx, ly, lx + 6, ly + 4, PAPER, fade); self.ra(lx, ly + 3, lx + 6, ly + 4, PAPER_SH, fade);
+        for (dx, dy) in [(0, 0), (1, 1), (4, 1), (5, 0)] { self.ra(lx + dx, ly + dy, lx + dx + 1, ly + dy + 1, PAPER_SH, fade); }
+        self.ra(lx + 2, ly + 2, lx + 4, ly + 3, c, fade);
+        // (the corner in the fist)
+        self.ra(lx, ly + 4, lx + 1, ly + 5, PAPER_SH, fade);
     }
     /// a crate to sit on
     fn crate_box(&mut self, x: f32, y: f32) { let (x, y) = (x as i32, y as i32); self.r(x - 4, y - 3, x + 5, y, WOOD[1]); self.r(x - 4, y - 3, x + 5, y - 2, WOOD[3]); self.r(x - 4, y - 1, x + 5, y, WOOD[0]); }
@@ -222,16 +240,25 @@ impl Sc {
     fn rw_wait_chips(&mut self, cx: &Cx) {
         let tk = tickets(cx); let mid = rwz_mid();
         let mut porch: Vec<(f32, usize, f64)> = vec![];
+        let mut hall: Vec<(usize, f32, f32, f64)> = vec![];
         for (n, &i) in tk.iter().enumerate() {
             let a = &cx.ats[i]; let age = cx.wait_age(i);
-            if a.st == St::Parked && a.room == R::Front { porch.push((a.x, n + 1, age)); continue; }
+            if a.st == St::Parked && a.room == R::Front {
+                if cx.sim.kind(R::Front, a.spot) == Seat::Hall { hall.push((a.spot, a.x, a.y, age)); } else { porch.push((a.x, n + 1, age)); }
+                continue;
+            }
             let ly = ((a.y as i32 - 22).div_euclid(4)) * 4; let s = format!("{}", n + 1); let w = s.chars().count() as i32; let lx = ((a.x as i32 - w).div_euclid(2)) * 2;
             if !self.clash_n(lx, ly, w) { self.tp(lx, ly, &s, age_c(age), 0.75); }
         }
         let Some(q) = cx.rw.room(R::Front) else { return };
         porch.sort_by(|a, b| a.0.total_cmp(&b.0));
         // the rail: over the back row's sprouts, under the porch's board
-        let ly = ((q.fy - 6 - 16).div_euclid(4)) * 4;
+        let ly = ((q.fy - 26).div_euclid(4)) * 4;
+        // the hall: one chip, how many more wait in line, over the first of them
+        if let Some(&(_, x, y, age)) = hall.iter().min_by_key(|h| h.0) {
+            let s = format!("+{}", hall.len()); let hy = ((y as i32 - 18).div_euclid(4)) * 4; let lx = ((x as i32 - 2).div_euclid(2)) * 2;
+            if !self.clash_n(lx, hy, 2) { self.tp(lx, hy, &s, age_c(age), 0.75); }
+        }
         // with the ages where they all fit a cell apart, else the numbers alone (the board has
         // the oldest)
         let chip = |x: f32, s: String| { let w = s.chars().count() as i32; (((x as i32 - w).div_euclid(2)) * 2, w, s) };
@@ -262,7 +289,7 @@ impl Sc {
         let mut pz = STAND; let mut held = 0; // 1 capsule in the hand, 2 a page read, 3 pinned up
         if has_tube && w >= e - 0.5 && w < e { pz.up = true; pz.gaze = 1; }
         else if w >= e && w < e + 0.5 { pz.ra = -70; pz.up = true; pz.gaze = 1; pz.mo = 1; held = 1; }
-        else if w >= e + 0.5 && w < e + 2.2 { pz.la = 60; pz.ra = 120; pz.gaze = if ((w - e) * 2.5) as i32 % 2 == 0 { -1 } else { 1 }; held = 2; }
+        else if w >= e + 0.5 && w < e + 2.2 { pz.la = 25; pz.ra = 155; pz.gaze = if ((w - e) * 2.5) as i32 % 2 == 0 { -1 } else { 1 }; held = 2; }
         else if w >= e + 2.2 && w < e + 2.6 { pz.la = 235; pz.gaze = -1; pz.up = true; held = 3; }
         let busy = held != 0;
         let look = self.look_of(cx, g);
@@ -272,11 +299,11 @@ impl Sc {
             let mouth = (g.x + 5.0, g.y - 21.0);
             if has_tube && w >= e && w < e + 0.25 { let v = ((w - e) / 0.25) as f32; self.capsule(mouth.0, mouth.1 + v * (rh.1 - mouth.1)); }
             if held == 1 && w >= e + 0.25 { self.capsule(rh.0 - 0.5, rh.1 - 1.0); }
-            if held == 2 { let (px, py) = (g.x - 1.0, g.y - 4.0); self.r(px as i32, py as i32, px as i32 + 3, py as i32 + 4, PAPER); for j in 0..2 { self.r(px as i32, py as i32 + 1 + j * 2, px as i32 + 2, py as i32 + 2 + j * 2, INKLINE); } }
+            if held == 2 { let (px, py) = ((rh.0 + lh.0) * 0.5 - 1.5, (rh.1 + lh.1) * 0.5 - 3.0); self.r(px as i32, py as i32, px as i32 + 3, py as i32 + 4, PAPER); for j in 0..2 { self.r(px as i32, py as i32 + 1 + j * 2, px as i32 + 2, py as i32 + 2 + j * 2, INKLINE); } }
             if held == 3 { let v = ((w - e - 2.2) / 0.4) as f32; let tgt = cx.rw.room(R::Web).map_or((lh.0, lh.1 - 6.0), |q| ((q.x0 + 27) as f32 + 8.0 * (g.seed % 3) as f32, (q.ceil + 10) as f32)); let (tx, ty) = (lh.0 + (tgt.0 - lh.0) * v, lh.1 + (tgt.1 - lh.1) * v); self.r(tx as i32, ty as i32, tx as i32 + 3, ty as i32 + 3, PAPER); }
         }
     }
-    fn capsule(&mut self, x: f32, y: f32) { self.dot(x, y, BRASS[2]); self.dot(x, y + 1.0, BRASS[1]); }
+    fn capsule(&mut self, x: f32, y: f32) { self.dot(x, y, OLD_BRASS[2]); self.dot(x, y + 1.0, OLD_BRASS[1]); }
 
     // ------------------------------------------------------------ the study
     /// Reading: in an armchair or at a lectern (or standing, a book in its hands), the eyes run
@@ -285,11 +312,11 @@ impl Sc {
         let (n, u) = lp(g.t, 3.0, g.seed, 30); let w = u * 3.0;
         let (sit, dy) = match g.seat { Seat::Chair => (true, -3.0), _ => (false, 0.0) };
         let settle = (g.grip * 2.0).min(1.0); let dy = dy * settle;
-        let mut pz = Pz { la: 60, ra: 120, sit: sit && settle > 0.5, gaze: if w < 0.6 { -1 } else if w < 1.2 { 0 } else if w < 1.8 { 1 } else { 0 }, ..STAND };
+        let mut pz = Pz { la: 25, ra: 155, sit: sit && settle > 0.5, gaze: if w < 0.6 { -1 } else if w < 1.2 { 0 } else if w < 1.8 { 1 } else { 0 }, ..STAND };
         let up = n % 5 == 0 && w > 1.8; if up { pz.up = true; pz.gaze = 0; }
         pz = self.alive(g, pz, true, 0, false);
-        self.put(g, pz, 0.0, dy);
-        let (bx, by) = (g.x.round() as i32 - 2, (g.y + dy).round() as i32 - 3);
+        let (_, rh, lh) = self.put(g, pz, 0.0, dy);
+        let (bx, by) = (((rh.0 + lh.0) * 0.5).round() as i32 - 2, ((rh.1 + lh.1) * 0.5).round() as i32 - 2);
         if g.pass == 1 { self.book(bx, by); }
         if g.pass == 2 && w >= 2.8 { let v = (w - 2.8) / 0.2; let fx = bx as f32 + 4.0 - v * 3.0; self.fpx(fx, by as f32 - 1.0 - (v * 3.14).sin(), WHITE); self.fpx(fx + 0.5, by as f32 - 1.0 - (v * 3.14).sin(), WHITE); }
         let _ = cx;
@@ -304,7 +331,7 @@ impl Sc {
         let (sit, dy) = match g.seat { Seat::Chair => (true, -3.0), _ => (false, 0.0) };
         let settle = (g.grip * 2.0).min(1.0);
         let tick = board && !muse && (g.t * 8.0 / 12.0 + ah(g.seed, 41) as f64 * 12.0) as i64 % 12 < 2;
-        let mut pz = if muse { Pz { ra: -30, sit: sit && settle > 0.5, up: true, gaze: 1, ..STAND } } else { Pz { ra: if tick { -100 } else { -70 }, up: true, gaze: 1, ..STAND } };
+        let mut pz = if muse { Pz { ra: -30, sit: sit && settle > 0.5, up: true, gaze: 1, ..STAND } } else { Pz { ra: if tick { -100 } else if (g.t * 0.7 + ah(g.seed, 43) as f64).fract() < 0.5 { -80 } else { -60 }, up: true, gaze: 1, ..STAND } };
         if muse && n % 2 == 0 { pz.gaze = 0; pz.up = false; }
         pz = self.alive(g, pz, true, 0, false);
         let (_, rh, _) = self.put(g, pz, 0.0, dy * settle);
@@ -329,8 +356,8 @@ impl Sc {
         let stool = g.seat == Seat::Stool; let settle = (g.grip * 2.0).min(1.0);
         let dy = if stool { -6.0 * settle } else { 0.0 };
         let key = (g.t * 8.0 + ah(g.seed, 50) as f64 * 24.0) as i64; let col = key.rem_euclid(24); let ret = col >= 22;
-        let mut pz = if ret { Pz { la: 120, ra: 165, gaze: -1, sit: stool && settle > 0.5, ..STAND } } else { Pz { la: if key % 2 == 0 { 65 } else { 78 }, ra: if key % 2 == 0 { 112 } else { 100 }, sit: stool && settle > 0.5, ..STAND } };
-        if !stool { pz.la = 130; pz.ra = if key % 4 < 2 { 95 } else { 80 }; }
+        let mut pz = if ret { Pz { la: 120, ra: -30, gaze: -1, sit: stool && settle > 0.5, ..STAND } } else { Pz { la: if key % 2 == 0 { 30 } else { 42 }, ra: if key % 2 == 0 { 138 } else { 150 }, sit: stool && settle > 0.5, ..STAND } };
+        if !stool { pz.la = 25; pz.ra = if key % 4 < 2 { 150 } else { 140 }; }
         pz = self.alive(g, pz, true, 0, false);
         self.put(g, pz, 0.0, dy);
         let (x, f) = (g.x.round() as i32, g.y.round() as i32);
@@ -359,7 +386,7 @@ impl Sc {
     fn do_hammer(&mut self, cx: &Cx, g: &Sg) {
         let (n, u) = lp(g.t, 1.6, g.seed, 60); let f = (u * 13.0) as i32; let look = n % 3 == 0 && u > 0.55;
         let hit = f == 4;
-        let mut pz = if look { Pz { la: 215, ra: 40, gaze: -1, up: true, ..STAND } } else if (1..4).contains(&f) { Pz { ra: -40, la: 105, gaze: 1, ..STAND } } else { Pz { ra: 30, la: 105, gaze: 1, ..STAND } };
+        let mut pz = if look { Pz { la: 230, ra: 40, gaze: -1, up: true, ..STAND } } else if f == 0 { Pz { ra: -50, la: 105, gaze: 1, ..STAND } } else if (1..4).contains(&f) { Pz { ra: -110, la: 105, gaze: 1, ..STAND } } else { Pz { ra: 20, la: 105, gaze: 1, ..STAND } };
         if hit { pz.mo = 2; }
         let lk = self.look_of(cx, g);
         pz = self.alive(g, pz, !hit, if look { 0 } else { lk }, false);
@@ -368,16 +395,17 @@ impl Sc {
         let piece = (ah(g.seed, 61) * 3.0) as i32;
         if g.pass == 1 {
             // the hammer: a handle from the hand, a steel head
-            let (hx2, hy) = (rh.0, rh.1); let up = (1..4).contains(&f);
-            if up { self.ln((hx2, hy), (hx2 - 0.5, hy - 3.0), WOOD[3], 0.6); self.r(hx2 as i32 - 2, hy as i32 - 4, hx2 as i32 + 1, hy as i32 - 2, STEEL[2]); }
-            else { self.ln((hx2, hy), (hx2 + 1.0, hy - 2.5), WOOD[3], 0.6); self.r(hx2 as i32, hy as i32 - 4, hx2 as i32 + 3, hy as i32 - 2, STEEL[2]); }
+            let (hx2, hy) = (rh.0, rh.1); let up = (0..4).contains(&f) && !look;
+            // (raised: the head up behind the hand; down: on the work)
+            if up { self.ln((hx2, hy), (hx2 + 0.5, hy - 3.0), WOOD[3], 0.6); self.r(hx2 as i32 - 1, hy as i32 - 5, hx2 as i32 + 3, hy as i32 - 3, STEEL[2]); self.p1(hx2 as i32 - 1, hy as i32 - 5, STEEL[3]); }
+            else if !look { self.ln((hx2, hy), (hx2 + 2.5, hy - 0.5), WOOD[3], 0.6); self.r(hx2 as i32 + 2, hy as i32 - 3, hx2 as i32 + 4, hy as i32 + 1, STEEL[2]); self.p1(hx2 as i32 + 2, hy as i32 - 3, STEEL[3]); }
             // the work on the bench, or held up beside its head
-            let (px, py) = if look { (lh.0 as i32 - 1, lh.1 as i32 - 2) } else { (x + 4, f0 - 6 - hit as i32) };
+            let (px, py) = if look { (lh.0 as i32 - 2, lh.1 as i32 - 3) } else { (rh.0 as i32 + 3, (f0 - 5).max(rh.1 as i32 + 1) - hit as i32) };
             match piece { 0 => { self.r(px, py, px + 3, py + 2, COPPER[2]); self.p1(px + 1, py, COPPER[3]); }
                 1 => { self.r(px, py, px + 3, py + 1, STEEL[3]); self.r(px, py + 1, px + 1, py + 2, STEEL[2]); self.r(px + 2, py + 1, px + 3, py + 2, STEEL[2]); }
-                _ => { self.r(px, py, px + 2, py + 2, BRASS[2]); self.p1(px + 2, py + 1, BRASS[1]); } }
+                _ => { self.r(px, py, px + 2, py + 2, OLD_BRASS[2]); self.p1(px + 2, py + 1, OLD_BRASS[1]); } }
         }
-        if g.pass == 2 && hit { let (sx, sy) = (x as f32 + 5.5, (f0 - 7) as f32); for j in 0..3 { let a = ah(g.seed, n * 3 + j) * 3.0; self.fpx(sx + a - 1.0, sy - 1.0 - ah(g.seed, n * 5 + j) * 2.0, SPARK[(j % 2) as usize]); } }
+        if g.pass == 2 && hit { let (sx, sy) = (rh.0 + 4.0, rh.1 - 1.0); for j in 0..3 { let a = ah(g.seed, n * 3 + j) * 3.0; self.fpx(sx + a - 1.0, sy - 1.0 - ah(g.seed, n * 5 + j) * 2.0, SPARK[(j % 2) as usize]); } }
     }
 
     // ------------------------------------------------------------ the hive
@@ -387,12 +415,12 @@ impl Sc {
         let (_, u) = lp(g.t, 2.0, g.seed, 70); let up = u < 0.5;
         let bees = bees_of(&cx.ags[g.i]); let hive = hive_at(cx.rw);
         let bx = (0..bees).map(|j| bee_at(g, j, bees, hive, g.t).0).fold(g.x, |m, b| if (b - g.x).abs() > (m - g.x).abs() { b } else { m });
-        let mut pz = Pz { ra: if up { -35 } else { -10 }, la: if up { 215 } else { 190 }, gaze: if bx < g.x - 2.0 { -1 } else if bx > g.x + 2.0 { 1 } else { 0 }, up: true, ..STAND };
+        let mut pz = Pz { ra: if up { -40 } else { -20 }, la: if up { 200 } else { 220 }, gaze: if bx < g.x - 2.0 { -1 } else if bx > g.x + 2.0 { 1 } else { 0 }, up: true, ..STAND };
         pz = self.alive(g, pz, true, 0, false);
-        self.put(g, pz, 0.0, 0.0);
-        if g.pass == 1 { // the baton, beating time
-            let side = if bx < g.x { -1.0 } else { 1.0 }; let (ax, ay) = (g.x + side * 4.0, g.y - 5.0); let (tx, ty) = if up { (g.x + side * 6.0, g.y - 11.0) } else { (g.x + side * 7.5, g.y - 8.5) };
-            self.ln((ax, ay), (tx, ty), hx(0xe8e0d0), 0.5); self.fpx(ax, ay, WOOD[1]); }
+        let (_, rh, _) = self.put(g, pz, 0.0, 0.0);
+        if g.pass == 1 { // the baton, beating time from the right hand
+            let (tx, ty) = if up { (rh.0 + 2.5, rh.1 - 3.5) } else { (rh.0 + 4.0, rh.1 - 1.5) };
+            self.ln((rh.0, rh.1), (tx, ty), hx(0xe8e0d0), 0.5); self.fpx(rh.0, rh.1, WOOD[1]); }
         if g.pass == 2 { for j in 0..bees { let (x, y) = bee_at(g, j, bees, hive, g.t); self.rw_bee(x, y, g.t + j as f64 * 0.13); } }
     }
 
@@ -451,7 +479,7 @@ impl Sc {
             _ => match act {
                 Act::Juggle => {
                     let (_, u) = lp(g.t, 1.2, g.seed, 94); let lft = u < 0.5;
-                    let mut pz = Pz { sit: g.seat == Seat::Rock, la: if lft { 200 } else { 130 }, ra: if lft { 50 } else { -20 }, up: true, ..STAND };
+                    let mut pz = Pz { sit: g.seat == Seat::Rock, la: if lft { -10 } else { 15 }, ra: if lft { 165 } else { 190 }, up: true, ..STAND };
                     let top = (0..3).map(|j| ball(u + j as f32 / 3.0)).min_by(|a, b| a.1.total_cmp(&b.1)).unwrap(); pz.gaze = if top.0 < -1.0 { -1 } else if top.0 > 1.0 { 1 } else { 0 };
                     pz = self.alive(g, pz, true, 0, false);
                     let dy = if g.seat == Seat::Rock { -4.0 } else { 0.0 }; self.put(g, pz, 0.0, dy);
@@ -459,7 +487,7 @@ impl Sc {
                 }
                 Act::Plane => {
                     let (n, u) = lp(g.t, 6.0, g.seed, 95); let w = u * 6.0;
-                    let mut pz = if w < 2.0 { Pz { la: 60, ra: 120, mo: 2, ..STAND } } else if w < 2.3 { Pz { ra: -60, mo: 1, ..STAND } } else { Pz { up: true, ..STAND } };
+                    let mut pz = if w < 2.0 { Pz { la: 25, ra: 155, mo: 2, ..STAND } } else if w < 2.3 { Pz { ra: -60, mo: 1, ..STAND } } else { Pz { up: true, ..STAND } };
                     pz.sit = g.seat == Seat::Rock;
                     let q = cx.rw.room(cx.ats[g.i].room); let (x0, x1) = q.map_or((g.x - 40.0, g.x + 40.0), |q| (q.x0 as f32 + 6.0, q.x1 as f32 - 6.0));
                     let dir = if (g.x - x0) > (x1 - g.x) { -1.0 } else { 1.0 }; let span = if dir < 0.0 { g.x - x0 - 4.0 } else { x1 - g.x - 4.0 };
@@ -475,7 +503,7 @@ impl Sc {
                 _ => {
                     // a cube: four twists, then (now and then) solved, with a little hop
                     let (n, u) = lp(g.t, 2.4, g.seed, 96); let tw = (u * 4.0) as i32; let solved = n % 4 == 3 && u > 0.75;
-                    let mut pz = Pz { la: 60, ra: if tw % 2 == 0 { 120 } else { 105 }, mo: if solved { 1 } else { 2 }, sit: g.seat == Seat::Rock, ..STAND };
+                    let mut pz = Pz { la: 25, ra: if tw % 2 == 0 { 155 } else { 145 }, mo: if solved { 1 } else { 2 }, sit: g.seat == Seat::Rock, ..STAND };
                     pz = self.alive(g, pz, true, 0, false);
                     let dy = if g.seat == Seat::Rock { -4.0 } else { 0.0 } - if solved && u > 0.85 { 1.0 } else { 0.0 }; self.put(g, pz, 0.0, dy);
                     if g.pass == 1 { let cols = [hx(0xe06a6a), hx(0x6aa0d8), hx(0xe8d070), hx(0x6ac86a), hx(0xf0f0f0)]; let (cx0, cy0) = (g.x as i32 - 1, (g.y + dy) as i32 - 4);
@@ -496,6 +524,7 @@ impl Sc {
         let breath = (lp(g.t, 3.2, g.seed, 101).1) < 0.5;
         if let Seat::Bunk(upper) = g.seat {
             let berth = if upper { 15.0 } else { 4.0 }; let settle = g.grip.min(1.0); let dy = -berth * settle + 2.0;
+            if settle > 0.95 { self.lie(cx, g, berth, breath, roll); return; }
             let mut pz = Pz { sit: true, shut: true, tip: side, gaze: side, la: 100, ra: 80, ..STAND };
             pz = self.alive(g, pz, false, 0, false);
             if roll { pz.gaze = -side; }
@@ -514,6 +543,44 @@ impl Sc {
         pz = self.alive(g, pz, false, 0, false);
         self.put(g, pz, 0.0, 0.0);
         if g.pass == 2 { self.zzz(g.x + 4.0, g.y - 9.0, g.t); }
+    }
+    /// A sleeper lying in its berth (`berth` std px over the floor), facing the room: the head on
+    /// the pillow at the left with its eyes shut, its sprout flat along the pillow; the blanket a
+    /// hump over the body from the shoulder to the feet, rising with each breath (3.2 s). Rolling over, the hump
+    /// shifts and the head turns away; on a hot night (level 2 up) the blanket is kicked down to
+    /// the knees, a foot out.
+    fn lie(&mut self, cx: &Cx, g: &Sg, berth: f32, breath: bool, roll: bool) {
+        let yb = (g.y - berth).round(); let x = g.x.round();
+        let (base, ..) = body_of(g.kind);
+        let (cap, sprout) = match g.kind { Kind::Marigold => (hx(0xF08A3A), true), Kind::Flytrap => (hx(0xE8707A), true), Kind::Mushroom => (hx(0x7A70E0), false), Kind::Sundew => (hx(0xD85A6A), true) };
+        let (hx0, hy0) = (x - 4.5, yb - 4.0);
+        let hot = cx.m.heat >= 2.0 && !self.calm; let sh = if roll { 2.0 } else { 0.0 };
+        if g.pass == 0 {
+            // the body under the blanket, then the head on the pillow
+            self.ell(x + 2.0 + sh, yb - 2.2, 6.2, 2.3, &|_, ny, _, _, _| Some(if ny > 0.45 { mix(base, INK, 0.25) } else { base }));
+            if hot { self.ell(x + 8.6 + sh, yb - 1.4, 1.3, 1.1, &|_, _, _, _, _| Some(mix(base, INK, 0.15))); }
+            self.ell(hx0, hy0, 3.4, 3.1, &|nx, ny, d, _, _| Some(if d > 0.86 && nx + ny > 0.3 { mix(base, INK, 0.35) } else if nx + ny < -0.6 { mix(base, WHITE, 0.25) } else { base }));
+            // its crown, lying toward the pillow's end (the other way while it rolls)
+            let cs = if roll { 1.0 } else { -1.0 };
+            self.ell(hx0 + cs * 2.4, hy0 - 0.4, 1.5, 3.0, &|nx, _, _, _, _| (nx * cs > -0.2).then_some(cap));
+            if sprout { let sx = hx0 + cs * 3.6; for j in 0..2 { self.fpx(sx + cs * j as f32 * 0.5, hy0 - 2.6 + j as f32 * 0.5, hx(0x6aa84a)); } self.fpx(sx + cs * 1.0, hy0 - 2.8, hx(0x8acb6a)); }
+            if !roll {
+                // shut eyes: two short dashes; a blush under them
+                let ey = hy0 - 0.2;
+                for ex in [hx0 - 1.6, hx0 + 0.9] { self.fpx(ex, ey, INK); self.fpx(ex + 0.5, ey, INK); }
+                self.fpa(hx0 + 1.6, ey + 1.2, hx(0xf0a0a8), 0.7);
+            }
+        }
+        if g.pass == 1 {
+            // the blanket: a rounded hump, 3 std px over the mattress, one more on the in-breath
+            let c = BLANKET[(g.seed % 6) as usize]; let top = 4.6 + if breath { 0.5 } else { 0.0 };
+            let (b0, b1) = if hot { (x + 2.0 + sh, x + 8.0 + sh) } else { (x - 2.0 + sh, x + 8.5 + sh) };
+            let (bc, brx) = ((b0 + b1) / 2.0, (b1 - b0) / 2.0);
+            self.ell(bc, yb - 0.01, brx, top, &|nx, ny, _, _, _| (ny <= 0.0).then_some(if ny < -0.7 { mix(c, WHITE, 0.25) } else if nx < -0.8 { mix(c, INK, 0.15) } else { c }));
+            // its turned-down edge at the shoulder
+            if !hot { self.ell(b0 + 0.6, yb - 1.2, 0.8, 1.6, &|_, _, _, _, _| Some(mix(c, WHITE, 0.4))); }
+        }
+        if g.pass == 2 { self.zzz(hx0 - 2.0, yb - 6.0, g.t); }
     }
     /// Zzz rising from a sleeper
     fn zzz(&mut self, x: f32, y: f32, t: f64) {
@@ -552,7 +619,7 @@ impl Sc {
     /// Compacting: crumples a sheet into a ball (4 px down to 2 over 1.5 s) and tosses it.
     fn do_compact(&mut self, cx: &Cx, g: &Sg) {
         let (_, u) = lp(g.t, 2.0, g.seed, 130); let w = u * 2.0;
-        let mut pz = if w < 1.5 { Pz { la: 60, ra: 120, mo: 2, ..STAND } } else { Pz { ra: -40, gaze: 1, ..STAND } };
+        let mut pz = if w < 1.5 { Pz { la: 25, ra: 155, mo: 2, ..STAND } } else { Pz { ra: -40, gaze: 1, ..STAND } };
         pz = self.alive(g, pz, w < 1.5, 0, false);
         let (_, rh, _) = self.put(g, pz, 0.0, 0.0);
         if g.pass == 1 { if w < 1.5 { let s = 4 - (w / 1.5 * 2.0) as i32; let (x, y) = (g.x as i32 - s / 2, g.y as i32 - 3 - s / 2); self.r(x, y, x + s, y + s, PAPER); self.p1(x + 1, y + 1, PAPER_SH); }
@@ -648,6 +715,50 @@ mod loop_tests {
         let st = rw.room(R::Study).unwrap();
         let stand = st.kinds.iter().position(|k| *k == Seat::Stand).expect("the merged study has standing room");
         for (ac, l) in [(Ac::Web, Loop::Wire), (Ac::Deleg, Loop::Conduct), (Ac::Read, Loop::Read), (Ac::Think, Loop::Think)] { assert_eq!(loop_of(st.kinds[stand], Act::Work, ac), l); }
+    }
+
+    /// A raised arm shows: beside the head, outside the face, it changes the silhouette (it was
+    /// drawn behind the body, where no pose read).
+    #[test]
+    fn arms_show() {
+        for (k, need) in [(2, 6), (1, 2)] {
+            for kind in [Kind::Marigold, Kind::Flytrap, Kind::Mushroom, Kind::Sundew] {
+                let a = actor_s(kind, STAND, k);
+                let b = actor_s(kind, Pz { ra: -90, ..STAND }, k);
+                let m = |p: &Act2| p.pix.iter().map(|q| ((q.0, q.1), q.2)).collect::<std::collections::HashMap<_, _>>();
+                let (ma, mb) = (m(&a), m(&b));
+                // the body's centre and the face window (sprite px)
+                let s = k as f32 * 0.5; let (_, _, ry0, _) = body_of(kind);
+                let cy = -2.0 * s - ry0 * s; let fw: i16 = if k == 2 { 6 } else { 3 };
+                let diff = mb.keys().chain(ma.keys()).filter(|p| (p.1 as f32) < cy - 2.0 && p.0.abs() > fw && ma.get(p) != mb.get(p)).collect::<std::collections::HashSet<_>>().len();
+                assert!(diff >= need, "k={k} {kind:?}: a raised arm changes only {diff} px");
+                // the hand is up beside the head
+                assert!((b.hand.1 as f32) < cy - 2.0 && b.hand.0 > fw as i32, "k={k} {kind:?}: the hand at {:?}", b.hand);
+            }
+        }
+    }
+
+    /// Poses to look at (ignored): `WORKS_OUT=dir cargo test --release pose_sheet -- --ignored`
+    /// writes every loop's poses for each kind, HD and standard, 4× up.
+    #[test]
+    #[ignore]
+    fn pose_sheet() {
+        let Ok(dir) = std::env::var("WORKS_OUT") else { return };
+        let poses: Vec<Pz> = vec![STAND, Pz { ra: -80, ..STAND }, Pz { ra: -100, la: 120, ..STAND }, Pz { la: 220, ra: -40, ..STAND }, Pz { la: 200, ra: -20, ..STAND },
+            Pz { ra: -110, ..STAND }, Pz { ra: 20, ..STAND }, Pz { la: -90, ra: -90, shut: true, mo: 1, ..STAND }, Pz { la: 30, ra: 150, ..STAND }, Pz { la: 42, ra: 138, ..STAND },
+            Pz { la: 140, ra: 150, ..STAND }, Pz { la: 20, ra: -10, ..STAND }, Pz { sit: true, ..STAND }, Pz { la: 60, ra: 120, ..STAND }];
+        for k in [2, 1] {
+            let (cw, ch) = (24 * k, 30 * k);
+            let mut cv = Canvas::new(cw * poses.len() as i32, ch * 4);
+            cv.px.iter_mut().for_each(|p| *p = [60.0, 52.0, 44.0]);
+            for (j, kind) in [Kind::Marigold, Kind::Flytrap, Kind::Mushroom, Kind::Sundew].iter().enumerate() {
+                for (i, pz) in poses.iter().enumerate() { actor_s(*kind, *pz, k).blit(&mut cv, cw * i as i32 + cw / 2, ch * (j as i32 + 1) - 2 * k, 1.0); }
+            }
+            let up = 4;
+            let mut rgb = vec![];
+            for y in 0..cv.h * up { for x in 0..cv.w * up { let c = cv.px[((y / up) * cv.w + x / up) as usize]; rgb.extend(c.map(|v| v.clamp(0.0, 255.0) as u8)); } }
+            crate::render::write_png(&format!("{dir}/poses-{}.png", if k == 2 { "hd" } else { "sd" }), (cv.w * up) as usize, (cv.h * up) as usize, &rgb).unwrap();
+        }
     }
 
     /// The life layer: breath, blinks, the sprout and glances come round on every agent's own

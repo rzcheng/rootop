@@ -196,12 +196,38 @@ pub fn live_mach(s: &crate::collect::Snapshot, heat: f32) -> rw::LiveMach {
     }
 }
 
-/// A made-up machine (tests, sheets and the demo).
-pub fn demo_mach(t: f64) -> rw::LiveMach {
-    let cores = (0..12)
-        .map(|i| (i < 8, (0.35 + 0.3 * (t * 0.13 + i as f64 * 1.7).sin() as f32).clamp(0.02, 1.0)))
+/// A made-up machine (tests, sheets and the demo), acting the strain `heat` (0..3, eased): the
+/// cores' load follows the level (18%, 55%, 85%, 97%) with a jitter of their own.
+pub fn demo_mach(t: f64, heat: f32) -> rw::LiveMach {
+    let h = heat.clamp(0.0, 3.0);
+    let lv = [0.18f32, 0.55, 0.85, 0.97];
+    let (i, u) = ((h.floor() as usize).min(2), h - h.floor().min(2.0));
+    let base = lv[i] + (lv[i + 1] - lv[i]) * u;
+    let cores: Vec<(bool, f32)> = (0..12)
+        .map(|i| (i < 8, (base + (0.06 + 0.2 * (1.0 - base)) * (t * 0.13 + i as f64 * 1.7).sin() as f32).clamp(0.02, 1.0)))
         .collect();
-    rw::LiveMach { cores, cpu: 0.47, load: 5.2, mem: 24.1, mem_tot: 36.0, parts: [13.2, 4.1, 3.4, 3.4], swap: 1.2, swap_tot: 4.0, gpu: 0.31, heat: 1.0, procs: 612, ..Default::default() }
+    let cpu = cores.iter().map(|c| c.1).sum::<f32>() / cores.len() as f32;
+    rw::LiveMach {
+        cores,
+        cpu,
+        load: 1.0 + 16.0 * base,
+        mem: 18.0 + 12.0 * base,
+        mem_tot: 36.0,
+        parts: [9.0 + 9.0 * base, 4.1, 3.4, 1.5 + 1.0 * base],
+        swap: 0.6 + 2.0 * base,
+        swap_tot: 4.0,
+        gpu: 0.1 + 0.6 * base,
+        heat: h,
+        procs: 480 + (300.0 * base) as u32,
+        ..Default::default()
+    }
+}
+
+/// `--demo`: the instant the made-up crowd is drawn at: the clock, or with `ROOTOP_DEMO_AT=secs`
+/// a fixed one (the demo's epoch and so many seconds), so renders repeat.
+fn demo_now(clock: f64) -> f64 {
+    static AT: std::sync::OnceLock<Option<f64>> = std::sync::OnceLock::new();
+    AT.get_or_init(|| std::env::var("ROOTOP_DEMO_AT").ok().and_then(|v| v.parse().ok())).map_or(clock, |a| demo::EPOCH + a)
 }
 
 /// A drawer's lamp: the state it shows, since when (frame clock), the colour it fades from, and
@@ -296,8 +322,7 @@ pub fn draw(p: &mut Pen, inp: &Inputs, v: &mut View) {
         // the board, in the vault (and on to the right edge)
         let (vx0, vy0, _, vy1) = z.vault();
         let (bx, by, bw, bh) = (vx0 as u16, vy0 as u16, w - vx0 as u16, (vy1 - vy0) as u16);
-        let g = layout::geo_scene(bw, bh, z.full);
-        let pl = layout::place(&g, &b);
+        let (g, pl) = layout::fit_scene(bw, bh, z.full, &b);
         let fr = draw::Frame { b: &b, g: &g, pl: &pl, now, t: inp.t, calm: inp.calm, sel, lamps: &lamp_cols, show_cost: inp.show_cost, top: false, card: false };
         v.board_art.resize(bw as i32 * 2 * k, bh as i32 * 4 * k);
         let mut sub = Pen { buf: &mut *p.buf, area: Rect { x: p.area.x + bx, y: pic.y + by, width: bw, height: bh }, pal: p.pal, fade: p.fade };
@@ -435,9 +460,16 @@ pub fn draw_view(buf: &mut Buffer, area: Rect, app: &mut App, fade: f32) {
         crate::ui::views::garden_strip(buf, Rect { y: area.y + 1, height: rows, width: cols as u16, ..area }, app, rows);
         app.garden_rect = None;
     }
-    let now = app.m.snap.when;
-    // --demo: a made-up crowd of 30 (the summary's own two sessions are too few to show the board)
-    let crowd = app.script.as_ref().map(|_| demo::crowd(now));
+    // --demo: a made-up crowd of 30 (the summary's own two sessions are too few to show the board);
+    // ROOTOP_DEMO_WAITERS=n: exactly n of them wait on you
+    let now = if app.script.is_some() { demo_now(app.m.snap.when) } else { app.m.snap.when };
+    let crowd = app.script.as_ref().map(|_| {
+        let mut c = demo::crowd(now);
+        if let Some(n) = std::env::var("ROOTOP_DEMO_WAITERS").ok().and_then(|v| v.parse().ok()) {
+            demo::set_waiters(&mut c.0, n, now);
+        }
+        c
+    });
     let tok = &app.tok;
     let feed = match &crowd {
         Some((s, p, m, t)) => Feed { sessions: s, page: p, projects: m, total: t, now },
@@ -451,7 +483,8 @@ pub fn draw_view(buf: &mut Buffer, area: Rect, app: &mut App, fade: f32) {
         hd: app.hd(),
         show_cost: app.tok_value,
         machine: machine_line(app),
-        mach: if crowd.is_some() && app.m.snap.cores.is_empty() { demo_mach(app.t) } else { live_mach(&app.m.snap, app.heat) },
+        // (the demo acts its machine from the strain level, never the real one's)
+        mach: if crowd.is_some() { demo_mach(app.t, app.heat) } else { live_mach(&app.m.snap, app.heat) },
         garden: z.map(|_| &app.cv),
         hour: crate::ui::skyclock::hour_at(app.m.snap.when.max(1.0)),
         ground: z.map(|_| (app.hd(), app.cv.density.max(1))),

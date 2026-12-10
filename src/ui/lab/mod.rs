@@ -140,6 +140,8 @@ const GLASS_DARK: Rgb = hx(0x3d5670);
 const GLASS_IN: Rgb = hx(0x243240);
 const COPPER: [Rgb; 4] = [hx(0x5a2e1a), hx(0xa0582e), hx(0xd88a52), hx(0xf6c49a)];
 const BRASS: [Rgb; 4] = [hx(0x5a4320), hx(0x8a6a30), hx(0xC9A24A), hx(0xF0D890)];
+/// the Rootworks' brass: old and greenish, under the warm band (amber is the waiters')
+const OLD_BRASS: [Rgb; 4] = [hx(0x4a4030), hx(0x7a6c48), hx(0xa89a6a), hx(0xd8d0a8)];
 const WOOD: [Rgb; 4] = [hx(0x3a2616), hx(0x5a3c24), hx(0x7a5232), hx(0x9a6c44)];
 const STEEL: [Rgb; 4] = [hx(0x2a3038), hx(0x4a5562), hx(0x7a8898), hx(0xb8c4d0)];
 const FRAME: Rgb = hx(0xD8A64A);

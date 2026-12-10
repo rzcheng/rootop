@@ -29,7 +29,7 @@ const TICKET: Rgb = hex(0x18130d);
 const CARD: Rgb = hex(0x0e120e);
 pub const TOPBAND: Rgb = hex(0x15110c);
 const INK: Rgb = hex(0x0b0907);
-const BRASS: [Rgb; 4] = [hex(0x5a4320), hex(0x8a6a30), hex(0xC9A24A), hex(0xF0D890)];
+const BRASS: [Rgb; 4] = [hex(0x4a4030), hex(0x7a6c48), hex(0xa89a6a), hex(0xd8d0a8)];
 const WOOD: [Rgb; 3] = [hex(0x3a2616), hex(0x7a5232), hex(0x9a6c44)];
 const GLASS_IN: Rgb = hex(0x0f1412);
 const GLASS_MID: Rgb = hex(0x6f93b5);
@@ -37,7 +37,7 @@ const GLASS_DARK: Rgb = hex(0x3d5670);
 const GLASS_LIT: Rgb = hex(0xb8d4ec);
 /// the context's sap: cool green, yellow past 75%, a red top past 90%
 pub const SAP: [Rgb; 3] = [hex(0x2f6a4a), hex(0x4f9a6a), hex(0x9ad8a8)];
-pub const CTX_HI: Rgb = hex(0xd8c060);
+pub const CTX_HI: Rgb = hex(0xd0c47a);
 pub const CTX_FULL: Rgb = hex(0xe07a68);
 pub const PROB_T: Rgb = hex(0x9a948a);
 pub const CRASH_T: Rgb = hex(0xb08a88);

@@ -12,27 +12,27 @@
   │70cf138c33a77105
   │70cf138c33a77105
   │70cf138c33a77105
-                                                              net ↑0.0 ↓0.0MB/s                                                   mem 24.1/36G  │f6061f51e1191577
+                                                              net ↑0.0 ↓0.0MB/s                                                   mem 24.6/36G  │f6061f51e1191577
   │1b6f7e93016bf581
                                                                                                                                                      1 ? Split user … fetch docs.example.com        1m  │e95098ead70b0481
                                 6 need you             periscope 1                       study 5                                                     2 ? Fix login r… run python train.py --lr 3e… 43s  │005d29c5d4bc1cc8
                                 oldest 1m                                                                                                            3 ? Add search … write migrations/0042.sql    41s  │5f89713109d16116
-                                                                                                                                                       +3 more · oldest 1m  │133888d2e2a7fd13
-               4   3   1       5       6       2  │7a51cc98640faaec
+               1   2   3   4   5   6                                                                                                                   +3 more · oldest 1m  │7790471717650b18
+  │1b6f7e93016bf581
                                                                                                                                                     api-server 7 ●2  demo-lab 10 ●2   web-app 8 ●1  │6db05903d1d0b1a5
                                                                                                                                                        Paginate or…     Cache token…     Fix date fo…  │a70e54f04e962539
-                                                                                                                                                       think   75%      asks 6s          limited til…  │175101d500c20071
+                                                                                                                                                       think   75%      asks 6s          limited til…  │327e5ad4c1be0fa6
                                                                                                                                                        Fix N+1 in …     Tidy data l…  docs-site 5 ●1  │3cdd678d26d1bb24
-                                                                                                                                                       asks 35s         nap              Proofread g…  │c67010195a36b235
-                                                                                                                                                       Add health …     Port eval s…     nap  │c4b58b8c764349d9
-                                                                                                                                                       think            work             ◆479327  │ad0010badbc30dd5
-   press 5         Fix the login redirect  web-app  claude opus-5.5                                      hive 1                                        Add request…     ◆b22958          work  │641cadd4458efa68
-                   branch feat/fix-the-login   ctx 43%                                                                                                 work             done 1m          Add API ref…  │3383e1e923959dd5
-                   asks   run python train.py --lr 3e-4                                                                                                Split user …     Plot loss c…     ✗ crashed 2m  │821eecca3266c1c8
-                   last   "I need your go-ahead for the next step."                                                                                    asks 1m 78%      think   78%      Write chang…  │b39dfd1ba55dea14
-                   spend  ≈$6.89 · 1h25m running                                                                                                       Retry faile…  web-app 8 ●1        read  │c836e51128457fc8
-                   ⏎ details   esc close                                                                                                               think            Write onboa…     Add search …  │4ce9b055c20497c9
-                                                                                                                                                       Rate-limit …     helpers          asks 41s  │aca8e94761ff229d
+                                                                                                                                                       asks 35s         nap              Proofread g…  │fd71773122ee430d
+   Fix the login redirect  web-app  claude opus-5.5                                                                                                    Add health …     Port eval s…     nap  │c4b99b71d5e59289
+   branch feat/fix-the-login   ctx 43%                                                                                                                 think            work             ◆479327  │1fcbcf63f730d879
+   asks   run python train.py --lr 3e-4                                                                  hive 1                                        Add request…     ◆b22958          work  │94d6c89348a9a530
+   last   "I need your go-ahead for the next step."                                                                                                    work             done 1m          Add API ref…  │88b9581250a5641b
+   spend  ≈$6.89 · 1h25m running                                                                                                                       Split user …     Plot loss c…     ✗ crashed 2m  │1239ca6f23168565
+   ⏎ details   esc close                                                                                                                               asks 1m 78%      think   78%      Write chang…  │d0c33e3fae36d2b6
+                                                                                                                                                       Retry faile…  web-app 8 ●1        read  │8ff0a3db45daf204
+                                                                                                                                                       think            Write onboa…     Add search …  │33836fdb64687539
+                                                                                                                                                       Rate-limit …     helpers          asks 41s  │32e3155ff0a941e5
                                                                                                                                                        web     93%      Shrink bund…  │be1e7ab639f15cf7
                                                                                                                                                     demo-lab 10 ●2      read  │ecdede727bd91008
                                                                                                                                                        Write ablat…     Fix login r…  │b7d94e4291bf6f1d
@@ -40,7 +40,7 @@
                                                                                                                                                        Sweep learn…     Migrate to …  │c819f9e03f95e8d9
                                                                                                                                                        write            work  │f405ef14bd326af1
                                                                                                                                                        Profile tra…     Add billing…  │c819f9e03f95e8d9
-                                                                                                                                                       run              write   76%  │60051fd7cfd0eee1
+                                                                                                                                                       run              write   76%  │f352e2fb0066d3a0
                                                                                                                                                        Fix flaky s…     Dark mode f…  │c819f9e03f95e8d9
                                                                                                                                                        write            read    93%  │ef4445def18d4813
                                                                                                                                                        Add checkpo…     Speed up se…  │c819f9e03f95e8d9
@@ -50,5 +50,5 @@
                                                                                                                                                     api-server $28    demo-lab $30  │59f631a952ab9129
                                                                                                                                                     web-app $32       docs-site $14  │975acac57c359ba5
   │70cf138c33a77105
- swap 1.2/4G           cpu 47% · load 5.2 · 612 procs  8P 4E  │c1b86efd9e7290ad
-art 400x208 at 0,1 200x52 cells: d03d737adf5c8623
+ swap 1.7/4G           cpu 54% · load 9.8 · 645 procs  8P 4E  │c1b86efd9e7290ad
+art 400x208 at 0,1 200x52 cells: df8f938a4cb49175

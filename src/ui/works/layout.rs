@@ -79,6 +79,34 @@ pub fn geo_scene(w: u16, h: u16, full: bool) -> Geo {
     Geo { mode, w, h, bar_y, rail_y, rail_rows, cab_y, cab_bot: h, cols, cw, dh, name_w, proj_w: 0 }
 }
 
+/// The scene's board for these agents: as `geo_scene`, but when everyone fits in fewer columns
+/// than the width allows, fewer and wider ones (longer titles), so no column stands empty.
+pub fn fit_scene(w: u16, h: u16, full: bool, b: &Board) -> (Geo, Place) {
+    let g = geo_scene(w, h, full);
+    let pl = place(&g, b);
+    if pl.more.is_some() {
+        return (g, pl);
+    }
+    let used = |g: &Geo, pl: &Place| g.cols.iter().filter(|&&cx| pl.drawers.iter().flatten().any(|d| d.0 == cx) || pl.heads.iter().any(|h| h.0 == cx)).count();
+    let mut best = (g, pl);
+    loop {
+        let n = best.0.cols.len();
+        if n <= 2 || used(&best.0, &best.1) == n {
+            return best;
+        }
+        let mut g2 = best.0.clone();
+        let cw = (w.saturating_sub(1) / (n as u16 - 1)).max(1);
+        g2.name_w += cw.saturating_sub(g2.cw);
+        g2.cw = cw;
+        g2.cols = (0..n as u16 - 1).map(|c| 1 + c * cw).collect();
+        let p2 = place(&g2, b);
+        if p2.more.is_some() || p2.drawers.iter().flatten().count() < best.1.drawers.iter().flatten().count() {
+            return best;
+        }
+        best = (g2, p2);
+    }
+}
+
 /// Which slot each drawer took.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Place {

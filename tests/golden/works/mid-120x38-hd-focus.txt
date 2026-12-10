@@ -10,23 +10,23 @@
   │30df71d32d437145
   │30df71d32d437145
   │30df71d32d437145
-                                                            mem 24.1/36G  │a8595909a93579e5
+  │30df71d32d437145
   │77e53412dda315dd
                                                                                1 ? Split use… fetch docs.example.c… 1m  │1053a771d604aa6b
    Add request tracing  api-server  codex gpt-6.1                              2 ? Fix login… run python train.py… 43s  │994b1f015a9d9013
    branch feat/add-request-tracing   ctx 74%                                     +4 more · oldest 1m  │c6d5bfcbac8e5f33
    now    work  │0f8c9ceb9b1f85a5
    last   "Two files left to update."                                         api-server 7 ●2      demo-lab 10 ●2  │34bcd8bfccf5023a
-   spend  ≈$0.37 · 48m running                                                   Paginate o… 75%      Tidy data … 28%  │e7903e3e11f9c6b6
+   spend  ≈$0.37 · 48m running                                                   Paginate o… 75%      Tidy data … 28%  │da238b57f733f6cb
    ⏎ details   esc close                                                         Fix N+1 in… 35s      Port eval … 42%  │9cf7717c40828d26
                                                                                  Add health… 59%      ◆b22958      1m  │ba1b9b52fb9aecb7
-                                                                                 Add reques… 74%      Plot loss … 78%  │7c7735dad965f25e
+                                                                                 Add reques… 74%      Plot loss … 78%  │277de31a1bbed1cd
                                                                                  Split user … 1m   web-app 8 ●1  │f30f2f4a28e29a44
                                                                                  Retry fail… 19%      Write onbo… 30%  │fa7b75a31b246a49
    workshop 6                                      hot spring 3                  Rate-limit… 93%      Shrink bun… 61%  │87dd40feb012ded6
                                                                               demo-lab 10 ●2          Fix login … 43s  │a67d9c6439f40733
                                                                                  Write abla… 6m…      Migrate to… 56%  │26998246a2c80833
-                                                                                 Sweep lear… 67%      Add billin… 76%  │fb4504b48bdc1f52
+                                                                                 Sweep lear… 67%      Add billin… 76%  │787e2ff634ca6b61
                                                                                  Profile tr… 34%      Dark mode … 93%  │401d8f7c52c0f91e
                                                                                  Fix flaky … 47%      Speed up s… 19%  │fa7b75a31b246a49
                                                                                  Add checkp… 37%      +6 more  │fb9e26a54fd65d87
@@ -35,5 +35,5 @@
                                                                               17.5M tokens $104 today  │2430a8db29fe7695
   │30df71d32d437145
   │30df71d32d437145
- swap 1.2/4G     cpu 47% · load 5.2 · 612 procs  8P 4E  │cfd06979fd62d2f5
-art 480x296 at 0,1 120x37 cells: da7a327fbbfffe3c
+ swap 1.7/4G     cpu 54% · load 9.8 · 645 procs  8P 4E  │cfd06979fd62d2f5
+art 480x296 at 0,1 120x37 cells: 92e791e34b384d9f
