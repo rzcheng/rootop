@@ -60,9 +60,7 @@ fn rw_frame(s: &mut Sc, rw: &Rw, sim: &Sim, ags: &[Ag], m: &Mach, gcv: &Canvas, 
     // room names, small, on each room's top beam
     for q in &rw.rooms { if q.r == R::Front { continue; } let ly = ((q.ceil + 2 + 3) / 4) * 4; let n = ats.iter().filter(|a| a.st == St::Parked && a.room == q.r).count(); let mut lx = q.x0 + 6 + (q.x0 + 6) % 2; for sh in &rw.shafts { if sh.bot >= q.fy && sh.top < q.fy && sh.x + 5 >= lx && sh.x - 5 <= lx + 2 * q.name.chars().count() as i32 + 4 { lx = (sh.x + 7 + 1) / 2 * 2; } } if s.clash_n(lx, ly, q.name.chars().count() as i32 + 3) { continue; } s.tp(lx, ly, q.name, mix(DIM_T, wall_rw(q.r)[0], 0.15), 0.5); if n > 0 { s.tp(lx + 2 * q.name.chars().count() as i32 + 2, ly, &n.to_string(), SEC, 0.5); } }
     // the porch's board
-    if let Some(q) = rw.room(R::Front) { let (bx, by) = (porch_board(q).0 + 2, q.ceil + 4); let n = ask + turn;
-        if n > 0 { s.tb(bx, by - 2, &format!("{n} need you"), AMBER, 0.0); s.tp(bx, by + 2, &format!("oldest {}", age_s(cx.oldest)), age_c(cx.oldest), 0.0); }
-        else { s.tp(bx, by - 2, "all clear", hx(0x8acb6a), 0.0); s.tp(bx, by + 2, "no one waits", DIM_T, 0.0); } }
+    s.porch_line(rw, ask + turn, cx.oldest);
     if let Some(f) = FOCUS.with(|c| c.get()) { if f < ags.len() { s.rw_focus(&cx, f); } }
     // header and legend
     let cols = s.cols; let mut x = s.pt(1, 0, "rootop", LEAF_T) + 2; x = s.pt(x, 0, "lab", MINT) + 3;

@@ -13,15 +13,15 @@
   │30df71d32d437145
                                                             mem 24.6/36G  │576d46ba052117fd
                                                                                1 ? Split use… fetch docs.example.c… 1m  │a70e007fd4d0d553
-   6 need you · 1m             study 6                                         2 ? Fix login… run python train.py… 43s  │25238ec79dc7f853
-           1   2   3   4                                                         +4 more · oldest 1m  │150fbed489f4e675
+          6 need you · 1m      study 5                                         2 ? Fix login… run python train.py… 43s  │f6d616c181d44af3
+                                                                                 +4 more · oldest 1m  │3994812c7d07f157
   │77e53412dda315dd
-  +2                                                                          api-server 7 ●2      demo-lab 10 ●2  │2cf421f4a13ec6d4
+                                                                              api-server 7 ●2      demo-lab 10 ●2  │59104eb3dc072150
                                                                                  Paginate o… 75%      Tidy data … 28%  │f95c1a8b82727dff
-                                                                                 Fix N+1 in… 35s      Port eval … 42%  │6201cf5cd47e2616
+             4      5                                                            Fix N+1 in… 35s      Port eval … 42%  │1706ad560daad256
                                                                                  Add health… 59%      ◆b22958      1m  │529d4853584347ef
                                                                                  Add reques… 74%      Plot loss … 78%  │787e2ff634ca6b61
-                                                                                 Split user … 1m   web-app 8 ●1  │f30f2f4a28e29a44
+  +1      1      2      3                                                        Split user … 1m   web-app 8 ●1  │0ea5459181e73e6d
                                                                                  Retry fail… 19%      Write onbo… 30%  │fa7b75a31b246a49
    workshop 6                                      hot spring 3                  Rate-limit… 93%      Shrink bun… 61%  │87dd40feb012ded6
                                                                               demo-lab 10 ●2          Fix login … 43s  │a67d9c6439f40733
@@ -36,4 +36,4 @@
   │30df71d32d437145
   │30df71d32d437145
  swap 1.7/4G     cpu 54% · load 9.8 · 645 procs  8P 4E  │cfd06979fd62d2f5
-art 240x148 at 0,1 120x37 cells: a26f520e2dc6b827
+art 240x148 at 0,1 120x37 cells: cb630bde249cf55e

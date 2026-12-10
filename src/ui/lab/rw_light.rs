@@ -5,7 +5,7 @@
 struct Lt { x: f32, y: f32, r: f32, c: Rgb, s: f32 }
 const LAMB: Rgb = [0.38, 0.40, 0.50];
 /// the rooms' ambient at night (it lerps from LAMB over dusk)
-const LAMB_N: Rgb = [0.15, 0.17, 0.30];
+const LAMB_N: Rgb = [0.10, 0.12, 0.24];
 fn lc(h: u32, s: f32) -> Rgb { let c = hx(h); [c[0] / 255.0 * s, c[1] / 255.0 * s, c[2] / 255.0 * s] }
 fn sstep(u: f32) -> f32 { let u = u.clamp(0.0, 1.0); u * u * (3.0 - 2.0 * u) }
 impl Cx<'_> {
@@ -35,11 +35,8 @@ impl Sc {
         self.r(x - 2, y - 1, x + 3, y, shade); self.r(x - 3, y, x + 4, y + 1, mix(shade, hx(0xffffff), 0.12));
     }
     fn rw_room_lamps(&mut self, q: &Rm4) {
-        let (_, shade, hang) = Sc::seat_light(q.r);
-        if hang == 0.0 || q.r == R::Front { return; }
-        // (the hive's hang short, above its board's frame)
-        let drop = |fy: i32| if q.r == R::Meet { q.ceil + 2 } else { fy - 24 };
-        for &(sx, fy) in &q.spots { self.pendant(sx, q.ceil + 2, drop(fy), shade); }
+        let (_, shade, _) = Sc::seat_light(q.r);
+        for (x, y, _) in lamps(q) { self.pendant(x, q.ceil + 2, y, shade); }
     }
     /// A room's light: its rect (std px), the ambient and the lamps' pools, every strength
     /// quantised (so a cache can tell when it changed: nothing pops, a step is 1/12 of a lamp).
@@ -48,9 +45,16 @@ impl Sc {
         let on = qz(cx.lit(q.r));
         let (col, _, hang) = Sc::seat_light(q.r);
         let mut ls: Vec<Lt> = vec![];
+        // a lamp over each station: its pool as bright as the nearest of its seats is taken; at
+        // night a lamp over empty seats goes out and the pools draw in (the lamps are the key)
+        let nq = qz(self.nf);
+        for (lx, ly, seats) in lamps(q) {
+            let n = seats.iter().map(|&i| qz(cx.near(q.spots[i].0, q.spots[i].1))).fold(0.0, f32::max);
+            ls.push(Lt { x: lx as f32 + 0.5, y: (ly + 3) as f32, r: 26.0 - 10.0 * nq, c: col, s: 0.2 * (1.0 - nq) + 0.85 * n });
+        }
         for &(sx, fy) in &q.spots {
             let n = qz(cx.near(sx, fy));
-            if hang > 0.0 && q.r != R::Front { ls.push(Lt { x: sx as f32 + 0.5, y: if q.r == R::Meet { (q.ceil + 5) as f32 } else { (fy - 21) as f32 }, r: 26.0, c: col, s: 0.2 + 0.85 * n }); ls.push(Lt { x: sx as f32 + 0.5, y: (fy - 1) as f32, r: 9.0, c: col, s: 0.45 * n }); }
+            if hang > 0.0 && q.r != R::Front { ls.push(Lt { x: sx as f32 + 0.5, y: (fy - 1) as f32, r: 9.0, c: col, s: 0.45 * n }); }
             else if q.r == R::Lounge { ls.push(Lt { x: sx as f32 + 0.5, y: (fy - 1) as f32, r: 16.0, c: col, s: 0.35 + 0.5 * n }); }
             else if q.r == R::Dorm { ls.push(Lt { x: sx as f32 + 0.5, y: (fy - 14) as f32, r: 12.0, c: col, s: 0.6 * n }); }
         }
@@ -70,8 +74,13 @@ impl Sc {
         // at night the soil is darker and the lamps count for more: the underground glows under a dark garden
         // (all of it eased over dusk and dawn, in twelfths, as the garden's sky turns)
         // (at night the walls fall into blue shadow and the lamps' pools become the key light)
-        let nf = qz(self.nf); for l in ls.iter_mut() { l.s *= 0.85 + 0.45 * nf; }
+        // (lamps hold their strength into the night, a little warmer; the ambient falls away
+        // under them, so the pools are the picture)
+        let nf = qz(self.nf); for l in ls.iter_mut() { l.s *= 0.85 + 0.1 * nf; }
         let la = mix(LAMB, LAMB_N, nf);
+        // (dusk and dawn tint the rooms rose, as they do the soil)
+        let dk = qz(self.dusk) * (1.0 - nf);
+        let la = [la[0] + 0.06 * dk, la[1] - 0.01 * dk, la[2] - 0.03 * dk];
         let mut amb = [la[0] + 0.10 * on, la[1] + 0.09 * on, la[2] + 0.05 * on];
         // the heat: the bottom tier warms from level 1 to 2 (the kilns under it); on fire every
         // tier, the top one most (the garden burns over it); the porch keeps a cool counter-light
@@ -108,11 +117,11 @@ impl Sc {
     }
     /// bulbs over the seats, drawn after the light (they give light, so they are not lit)
     fn rw_bulbs(&mut self, q: &Rm4, cx: &Cx) {
-        let (col, _, hang) = Sc::seat_light(q.r);
-        if hang == 0.0 || q.r == R::Front { return; }
-        for &(sx, fy) in &q.spots { let n = cx.near(sx, fy); let y = if q.r == R::Meet { q.ceil + 2 } else { fy - 24 };
+        let (col, _, _) = Sc::seat_light(q.r);
+        for (sx, y, seats) in lamps(q) { let n = seats.iter().map(|&i| cx.near(q.spots[i].0, q.spots[i].1)).fold(0.0, f32::max);
             let c = [col[0] * 255.0, col[1] * 255.0, col[2] * 255.0].map(|v| v.min(255.0));
-            self.ra(sx - 1, y + 1, sx + 2, y + 2, c, 0.3 + 0.7 * n); self.ra(sx, y + 1, sx + 1, y + 2, hx(0xfff8e8), 0.2 + 0.8 * n); if n > 0.05 { self.glow(sx as f32 + 0.5, y as f32 + 1.5, 4.0, c, 0.35 * n); } }
+            // (out at night over empty seats: the bulb dark glass)
+            let o = 1.0 - self.nf; self.ra(sx - 1, y + 1, sx + 2, y + 2, c, 0.3 * o + 0.7 * n); self.ra(sx, y + 1, sx + 1, y + 2, hx(0xfff8e8), 0.2 * o + 0.8 * n); if n > 0.05 { self.glow(sx as f32 + 0.5, y as f32 + 1.5, 4.0, c, 0.35 * n); } }
     }
 }
 
@@ -131,11 +140,33 @@ impl Sc {
             self.cv.px[i2] = [((l + (p[0] - l) * sat) * dark).clamp(0.0, 255.0), ((l + (p[1] - l) * sat) * dark).clamp(0.0, 255.0), ((l + (p[2] - l) * sat) * dark).clamp(0.0, 255.0)]; } }
     }
     /// what an agent handles (bells, books, hammers), over every agent's sprite, in its own colour
-    fn rw_agent_props(&mut self, cx: &Cx, i: usize) { self.rw_agent(cx, i, 1); }
+    fn rw_agent_props(&mut self, cx: &Cx, i: usize) { if !BARE.with(|b| b.get()) { self.rw_agent(cx, i, 1); } }
     /// what gives light round an agent (sparks, rings, Zzz, bees): over everything in its room
-    fn rw_agent_glow(&mut self, cx: &Cx, i: usize) { self.rw_agent(cx, i, 2); }
+    fn rw_agent_glow(&mut self, cx: &Cx, i: usize) { if !BARE.with(|b| b.get()) { self.rw_agent(cx, i, 2); } }
 }
+thread_local! { static BARE: std::cell::Cell<bool> = const { std::cell::Cell::new(false) }; }
+/// Draws the agents bare, without what they handle or what glows round them (for the test that
+/// no prop covers a face).
+#[cfg(test)]
+pub(crate) fn bare_agents(on: bool) { BARE.with(|b| b.set(on)); }
 
+/// A room's lamps, one over each station rather than one per seat: (x, where its shade hangs,
+/// the seats it lights; std px). Seats up a ladder or a catwalk, and the press's (under its
+/// machine), have none of their own; seats closer than a body's width share one. The study's
+/// and the hive's hang short (over the slate, over the board).
+fn lamps(q: &Rm4) -> Vec<(i32, i32, Vec<usize>)> {
+    let (_, _, hang) = Sc::seat_light(q.r);
+    if hang == 0.0 || q.r == R::Front { return vec![]; }
+    let mut idx: Vec<usize> = (0..q.spots.len()).filter(|&i| q.rise(i) < 8 && q.kinds[i] != Seat::PressBar).collect();
+    idx.sort_by_key(|&i| q.spots[i].0);
+    let mut out: Vec<(i32, i32, Vec<usize>)> = vec![];
+    let mut cur: Vec<usize> = vec![];
+    let y = match q.r { R::Meet => q.ceil + 2, R::Study => q.ceil + 5, _ => q.fy - 24 };
+    let push = |cur: &Vec<usize>, out: &mut Vec<(i32, i32, Vec<usize>)>| { if cur.is_empty() { return; } let x = cur.iter().map(|&i| q.spots[i].0).sum::<i32>() / cur.len() as i32; out.push((x, y, cur.clone())); };
+    for i in idx { if cur.first().is_some_and(|&a| q.spots[i].0 - q.spots[a].0 > 18) { push(&cur, &mut out); cur.clear(); } cur.push(i); }
+    push(&cur, &mut out);
+    out
+}
 /// A light key: what a room's light is computed from (it is recomputed only when this changes).
 fn light_key(r: (i32, i32, i32, i32), amb: Rgb, ls: &[Lt]) -> u64 {
     use std::hash::{Hash, Hasher};

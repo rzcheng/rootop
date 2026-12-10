@@ -15,16 +15,16 @@
                                                               net ↑0.0 ↓0.0MB/s                                                   mem 24.6/36G  │f6061f51e1191577
   │1b6f7e93016bf581
                                                                                                                                                      1 ? Split user … fetch docs.example.com        1m  │e95098ead70b0481
-                                6 need you             periscope 1                       study 5                                                     2 ? Fix login r… run python train.py --lr 3e… 43s  │5bc893c4ebcf25b4
-                                oldest 1m                                                                                                            3 ? Add search … write migrations/0042.sql    41s  │5f89713109d16116
-               1   2   3   4   5   6                                                                                                                   +3 more · oldest 1m  │7790471717650b18
+               6 need you · oldest 1m                  periscope 1                       study 5                                                     2 ? Fix login r… run python train.py --lr 3e… 43s  │2f6a62be0efc4ce2
+                                                                                                                                                     3 ? Add search … write migrations/0042.sql    41s  │d3352809f85fbe24
+                                                                                                                                                       +3 more · oldest 1m  │133888d2e2a7fd13
   │1b6f7e93016bf581
                                                                                                                                                     api-server 7 ●2  demo-lab 10 ●2   web-app 8 ●1  │6db05903d1d0b1a5
                                                                                                                                                        Paginate or…     Cache token…     Fix date fo…  │a70e54f04e962539
-                                                                                                                                                       think   75%      asks 6s          limited til…  │327e5ad4c1be0fa6
+                  6                                                                                                                                    think   75%      asks 6s          limited til…  │d13b71e249e211bc
                                                                                                                                                        Fix N+1 in …     Tidy data l…  docs-site 5 ●1  │3cdd678d26d1bb24
                                                                                                                                                        asks 35s         nap              Proofread g…  │c67010195a36b235
-                                                                                                                                                       Add health …     Port eval s…     nap  │c4b58b8c764349d9
+               1      2       3      4       5                                                                                                         Add health …     Port eval s…     nap  │085af193c4b5f3c6
                                                                                                                                                        think            work             ◆479327  │1caf7550b294a8fd
    press 5                                            workshop 6                                         hive 1                                        Add request…     ◆b22958          work  │954676d5bd47013c
                                                                                                                                                        work             done 1m          Add API ref…  │0b02c2332578b889
@@ -51,4 +51,4 @@
                                                                                                                                                     web-app $32       docs-site $14  │975acac57c359ba5
   │70cf138c33a77105
  swap 1.7/4G           cpu 54% · load 9.8 · 645 procs  8P 4E  │c1b86efd9e7290ad
-art 800x416 at 0,1 200x52 cells: 2dec4568f0a6db85
+art 800x416 at 0,1 200x52 cells: 1608cf32353400a3

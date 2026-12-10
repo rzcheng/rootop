@@ -246,11 +246,14 @@ pub const EPOCH: f64 = 1_790_000_000.0;
 /// who waited goes back to work, then `n` of the working agents, spread over the roster, wait,
 /// asking and finished turns alternating, the first the oldest.
 pub fn set_waiters(s: &mut [SessTok], n: usize, t: f64) {
-    for x in s.iter_mut() {
+    for (i, x) in s.iter_mut().enumerate() {
         if matches!(x.state, AgentState::Waiting | AgentState::YourTurn) {
             x.state = AgentState::Working;
             x.state_since = t - 90.0;
-            x.activity = if x.agent == "claude" { Activity::Thinking } else { Activity::None };
+            // back to what it was doing before it waited (its script's last working step), not
+            // all to thinking: the rooms keep their mix
+            let before = (1..120).map(|k| script(i, t - 5.0 * k as f64)).find(|w| w.0 == AgentState::Working).map_or(Activity::Thinking, |w| w.2);
+            x.activity = if x.agent == "claude" { before } else { Activity::None };
             x.last_ts = t - 3.0;
             x.log_ts = x.last_ts;
         }
@@ -280,6 +283,17 @@ pub fn set_waiters(s: &mut [SessTok], n: usize, t: f64) {
             q.ask = ask.then(|| self::ask(i, act));
             q.fail = None;
             x.peek = Some(Arc::new(q));
+        }
+    }
+    // the engine is never cold for want of a stoker: two running, at least
+    let run = |s: &[SessTok]| s.iter().filter(|x| x.state == AgentState::Working && x.activity == Activity::Running).count();
+    for i in (0..s.len()).rev() {
+        if run(s) >= 2 {
+            break;
+        }
+        let x = &mut s[i];
+        if x.state == AgentState::Working && x.agent == "claude" && i != 5 && x.activity == Activity::Thinking {
+            x.activity = Activity::Running;
         }
     }
 }

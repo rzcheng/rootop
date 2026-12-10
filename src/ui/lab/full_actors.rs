@@ -1,13 +1,14 @@
 // ---------------------------------------------------------------- the scientists at twice the band's size
 /// A pose. Life (the Rootworks): `sq` squashes the body by that many sprite px (breath), `tip`
 /// sways the sprout a px either way, `up` lifts the eyes a px, `mo` is the mouth (0 a smile, 1
-/// an open "o", 2 flat).
+/// an open "o", 2 flat). `turn` turns the body (`gaze` only the eyes): -1 a three-quarter view
+/// to the left, 1 to the right. `hi`: the right hand held up over the head (a bell rung overhead).
 #[derive(Clone, Copy, PartialEq, Eq, Hash)]
-struct Pz { la: i16, ra: i16, fl: (i8, i8), fr: (i8, i8), shut: bool, gaze: i8, sit: bool, sq: i8, tip: i8, up: bool, mo: u8 }
-const STAND: Pz = Pz { la: 120, ra: 60, fl: (0, 0), fr: (0, 0), shut: false, gaze: 0, sit: false, sq: 0, tip: 0, up: false, mo: 0 };
-/// A drawn pose: its px (baked: x, y, colour, the face's over the body's), where its head's top
-/// and its hands are (sprite px from its feet).
-struct Act2 { spr: Spr, pix: Vec<(i16, i16, [u8; 3])>, head: i32, hand: (i32, i32), lhand: (i32, i32) }
+struct Pz { la: i16, ra: i16, fl: (i8, i8), fr: (i8, i8), shut: bool, gaze: i8, sit: bool, sq: i8, tip: i8, up: bool, mo: u8, turn: i8, hi: bool }
+const STAND: Pz = Pz { la: 120, ra: 60, fl: (0, 0), fr: (0, 0), shut: false, gaze: 0, sit: false, sq: 0, tip: 0, up: false, mo: 0, turn: 0, hi: false };
+/// A drawn pose: its px (baked: x, y, colour, the face's over the body's), where its head's top,
+/// its hands and its eyes' middle are (sprite px from its feet).
+struct Act2 { spr: Spr, pix: Vec<(i16, i16, [u8; 3])>, head: i32, hand: (i32, i32), lhand: (i32, i32), eye: (i32, i32) }
 impl Act2 {
     /// draw at `x`, `y` (canvas px of its feet), `alpha` < 1 fades it in
     fn blit(&self, cv: &mut Canvas, x: i32, y: i32, alpha: f32) {
@@ -46,7 +47,8 @@ fn actor_draw(kind: Kind, pz: Pz, k: i32, s: f32) -> Act2 {
     let l = &light();
     let mut sp = Spr::new();
     let (base, rx0, ry0, p) = body_of(kind);
-    let sq = pz.sq as f32; let tip = pz.tip as f32;
+    // (turned, the sprout leans away from where it faces)
+    let sq = pz.sq as f32; let tip = (pz.tip - pz.turn).clamp(-1, 1) as f32; let turn = pz.turn.signum() as f32;
     let (rx, ry) = (rx0 * s + sq * 0.5, ry0 * s - sq * 0.5);
     let bottom = if pz.sit { 0.0 } else { -2.0 * s };
     let (cx, cy) = (0.0f32, bottom - ry);
@@ -81,7 +83,8 @@ fn actor_draw(kind: Kind, pz: Pz, k: i32, s: f32) -> Act2 {
         let front = sa < -0.2 || side * ca < 0.3;
         let (sx0, sy0) = (cx + side * rx * 0.85, cy + 1.5 * s);
         // (raised, a little longer, so the hand clears the body's outline)
-        let seg = if sa < -0.5 { if hdq { 1.35 * s } else { 1.7 * s } } else { 1.15 * s };
+        let hi = pz.hi && side > 0.0;
+        let seg = if hi { if hdq { 2.5 * s } else { 3.0 * s } } else if sa < -0.5 { if hdq { 1.35 * s } else { 1.7 * s } } else { 1.15 * s };
         let mut px: Vec<(i32, i32, Rgb)> = vec![];
         let mut tip = (0.0f32, 0.0f32);
         let steps = if hdq { 6 } else { 7 };
@@ -90,6 +93,8 @@ fn actor_draw(kind: Kind, pz: Pz, k: i32, s: f32) -> Act2 {
             let (mut ax, ay) = (sx0 + ca * d, sy0 + sa * d);
             // (up beside the body and the head, just outside its outline: never over the face)
             if ay < sy0 - 0.5 { let lim = face_hw.max(rx + 1.5 * s); let u = ((sy0 - ay) / (2.0 * s)).min(1.0); let lim = side * (sx0 - cx) + (lim - side * (sx0 - cx)) * u; if side * (ax - cx) < lim { ax = cx + side * lim; } }
+            // (held up over the head: past the top of the head the hand comes in over it)
+            if hi { let top = cy - ry - 1.0; if ay < top { let v = ((top - ay) / (4.0 * s)).min(1.0); ax += (cx + 3.0 * s - ax) * v; } }
             tip = (ax, ay);
             if hdq {
                 for (ox, oy) in [(0, 0), (1, 0), (0, 1), (1, 1)] { px.push(((ax - 0.5).round() as i32 + ox, (ay - 0.5).round() as i32 + oy, if oy == 0 { alt } else { amd })); }
@@ -108,6 +113,8 @@ fn actor_draw(kind: Kind, pz: Pz, k: i32, s: f32) -> Act2 {
         for (fx, (dx, up)) in [(-5.0f32, pz.fl), (2.0, pz.fr)] { for x in 0..3 * k { for y in 0..2 * k + 1 + up as i32 * 0 { sp.p(fx * s + (dx as i32 * k + x) as f32, (-y - up as i32 * k) as f32, if y >= k { fcl } else { fc }); } } }
     }
     blob(&mut sp, l, (cx, cy, rx, ry), base, p, &[], base);
+    // turned: the far third of the body (and what is behind it) in shade
+    if turn != 0.0 { for (&(x, _), c) in sp.px.iter_mut() { if (x as f32 + 0.5 - cx) * -turn > rx * 0.4 { *c = [c[0] * 0.85, c[1] * 0.85, c[2] * 0.85]; } } }
     let top = cy - ry;
     let head = match kind {
         // (standard: a straight 3 px stem and a 2×1 leaf each side, only the leaves sway, by a
@@ -157,12 +164,13 @@ fn actor_draw(kind: Kind, pz: Pz, k: i32, s: f32) -> Act2 {
     }
     outline(&mut sp);
     let mut ey = (cy - 4.0 * s).round(); if kind == Kind::Mushroom { ey += (1.5 * s).round(); } if pz.up { ey -= 1.0; }
-    let fxo = (pz.gaze as f32 * s).round();
-    if s < 0.75 { face_m(&mut sp, cx + fxo, ey, pz.shut, false, pz.mo); } else if s < 1.5 { face_m(&mut sp, cx + fxo, ey, pz.shut, true, pz.mo); } else { face2(&mut sp, cx + fxo, ey, pz.shut); }
+    // (turned, the face moves toward where it faces: 2 device px in HD, 1 in standard)
+    let fxo = (pz.gaze as f32 * s).round() + turn * if hdq { 2.0 } else { 1.0 };
+    if s < 0.75 { face_mt(&mut sp, cx + fxo, ey, pz.shut, false, pz.mo, pz.turn); } else if s < 1.5 { face_mt(&mut sp, cx + fxo, ey, pz.shut, true, pz.mo, pz.turn); } else { face2(&mut sp, cx + fxo, ey, pz.shut); }
     // (the dew under a raised hand: the hand stays in front)
     let arm_at: std::collections::HashSet<(i32, i32)> = fronts.iter().flatten().map(|p| (p.0, p.1)).collect();
     for (tx, ty) in dew { let r = if s >= 2.0 { 2 } else { 0 }; for a in -r..=r.max(1) { for b in -r..=r.max(1) { if r > 0 && a * a + b * b > 5 { continue; } if arm_at.contains(&((tx + a as f32).round() as i32, (ty + b as f32).round() as i32)) { continue; } sp.over((tx + a as f32).round(), (ty + b as f32).round(), if a + b < -1 { hx(0xFFF4F4) } else if a + b < 1 { hx(0xF0A0A8) } else { hx(0xC85060) }); } } }
-    Act2 { spr: sp, pix: vec![], head: head.floor() as i32 - 1, hand, lhand }
+    Act2 { spr: sp, pix: vec![], head: head.floor() as i32 - 1, hand, lhand, eye: ((cx + fxo).round() as i32, ey as i32) }
 }
 /// the face at four times the band's pixels: eyes, glasses, a smile, a blush
 fn face2(sp: &mut Spr, cx: f32, ey: f32, shut: bool) {
