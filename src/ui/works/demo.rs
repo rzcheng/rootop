@@ -238,6 +238,52 @@ pub fn crowd(t: f64) -> (Vec<SessTok>, Page, HashMap<String, ProjTok>, ProjTok) 
     (sessions, page, projects, total)
 }
 
+/// A fixed instant for reproducible demo renders (`ROOTOP_DEMO_AT` counts from here) and the
+/// tests: a weekday afternoon.
+pub const EPOCH: f64 = 1_790_000_000.0;
+
+/// Exactly `n` agents waiting on you, for checks (`ROOTOP_DEMO_WAITERS`, the tests): everyone
+/// who waited goes back to work, then `n` of the working agents, spread over the roster, wait,
+/// asking and finished turns alternating, the first the oldest.
+pub fn set_waiters(s: &mut [SessTok], n: usize, t: f64) {
+    for x in s.iter_mut() {
+        if matches!(x.state, AgentState::Waiting | AgentState::YourTurn) {
+            x.state = AgentState::Working;
+            x.state_since = t - 90.0;
+            x.activity = if x.agent == "claude" { Activity::Thinking } else { Activity::None };
+            x.last_ts = t - 3.0;
+            x.log_ts = x.last_ts;
+        }
+    }
+    // (working, not the quiet one: it stays quiet)
+    let cand: Vec<usize> = (0..s.len()).filter(|&i| s[i].state == AgentState::Working && i != 5).collect();
+    if cand.is_empty() {
+        return;
+    }
+    let n = n.min(cand.len());
+    // spread over the roster: every 7th, wrapping
+    let mut order: Vec<usize> = (0..cand.len()).collect();
+    order.sort_by_key(|&k| ((k * 7) % cand.len(), k));
+    let pick: Vec<usize> = order.iter().take(n).map(|&k| cand[k]).collect();
+    for (k, &i) in pick.iter().enumerate() {
+        let ask = k % 2 == 0;
+        let x = &mut s[i];
+        x.state = if ask { AgentState::Waiting } else { AgentState::YourTurn };
+        x.state_since = t - 20.0 - 45.0 * (n - k) as f64;
+        x.last_ts = x.state_since;
+        x.log_ts = x.last_ts;
+        x.rate = 0.0;
+        let act = if ask { [Activity::Running, Activity::Writing, Activity::Web][k % 3] } else { Activity::Thinking };
+        x.activity = act;
+        if let Some(p) = &x.peek {
+            let mut q = (**p).clone();
+            q.ask = ask.then(|| self::ask(i, act));
+            q.fail = None;
+            x.peek = Some(Arc::new(q));
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

@@ -5,7 +5,7 @@ use crate::tokens::{ProjTok, SessTok};
 use crate::ui::color::Palette;
 
 /// A fixed instant (a weekday afternoon).
-const T0: f64 = 1_790_000_000.0;
+const T0: f64 = demo::EPOCH;
 
 struct Crowd {
     s: Vec<SessTok>,
@@ -28,7 +28,7 @@ fn inputs<'a>(c: &'a Crowd, now: f64, (graphics, hd): (bool, bool), t: f64) -> I
         hd,
         show_cost: true,
         machine: "cpu 47% · mem 24.1/36G · swap 1.2G · load 5.2".into(),
-        mach: super::demo_mach(t),
+        mach: super::demo_mach(t, 1.0),
         // (no Sky Garden in the tests: the soil starts under an empty sky)
         garden: None,
         hour: 13.6,
@@ -140,26 +140,45 @@ fn works_sheet() {
     }
 }
 
-/// Frames of the rooms in motion (the picture only), for a GIF:
-/// `WORKS_OUT=dir [WORKS_AT=s WORKS_FOR=s WORKS_HD=1] cargo test --release works_motion -- --ignored`
+/// Frames of the rooms in motion (the picture only), for a GIF or a contact strip:
+/// `WORKS_OUT=dir [WORKS_AT=s WORKS_FOR=s WORKS_STEP=s WORKS_HD=1 WORKS_SIZE=200x53 WORKS_HEAT=0..3
+/// WORKS_HEAT_TO=0..3 WORKS_HOUR=h WORKS_WAITERS=n WORKS_GARDEN=1 WORKS_CALM=1] cargo test --release
+/// works_motion -- --ignored` (`WORKS_HEAT_TO`: the strain moves there over the run, eased as live)
 #[test]
 #[ignore]
 fn works_motion() {
     let Ok(dir) = std::env::var("WORKS_OUT") else { return };
     std::fs::create_dir_all(&dir).unwrap();
     let num = |k: &str, d: f64| std::env::var(k).ok().and_then(|v| v.parse().ok()).unwrap_or(d);
-    let (at, dur) = (num("WORKS_AT", 30.0), num("WORKS_FOR", 20.0));
+    let (at, dur, step) = (num("WORKS_AT", 30.0), num("WORKS_FOR", 20.0), num("WORKS_STEP", 0.125));
     let hd = std::env::var("WORKS_HD").is_ok();
+    let size = std::env::var("WORKS_SIZE").ok().and_then(|v| v.split_once('x').and_then(|(a, b)| Some((a.parse().ok()?, b.parse().ok()?)))).unwrap_or((200u16, 53u16));
+    let (h0, h1) = (num("WORKS_HEAT", 1.0) as f32, num("WORKS_HEAT_TO", num("WORKS_HEAT", 1.0)) as f32);
+    let waiters = std::env::var("WORKS_WAITERS").ok().and_then(|v| v.parse().ok());
+    let g = if std::env::var("WORKS_GARDEN").is_ok() { sky(size.0, size.1, hd) } else { None };
+    let pal = Palette { truecolor: true, light: false };
+    let area = Rect { x: 0, y: 0, width: size.0, height: size.1 };
     let mut v = View::default();
     let mut i = 0;
     let mut t = at;
     while t < at + dur {
-        let c = crowd(T0 + t);
-        frame(&c, &mut v, (200, 53), (true, hd), t);
+        let mut c = crowd(T0 + t);
+        if let Some(n) = waiters {
+            demo::set_waiters(&mut c.s, n, T0 + at);
+        }
+        let mut buf = Buffer::empty(area);
+        let mut inp = inputs(&c, T0 + t, (true, hd), t);
+        inp.hour = num("WORKS_HOUR", 13.6);
+        inp.calm = std::env::var("WORKS_CALM").is_ok();
+        inp.garden = g.as_ref();
+        inp.ground = g.as_ref().map(|_| (hd, 1));
+        inp.mach = super::demo_mach(t, if t - at < 0.5 { h0 } else { h1 });
+        let mut p = Pen { buf: &mut buf, area, pal: &pal, fade: 1.0 };
+        draw(&mut p, &inp, &mut v);
         let rgb: Vec<u8> = v.art.px.iter().flat_map(|p| p.map(|x| x.clamp(0.0, 255.0) as u8)).collect();
         crate::render::write_png(&format!("{dir}/f{i:04}.png"), v.art.w as usize, v.art.h as usize, &rgb).unwrap();
         i += 1;
-        t += 0.125;
+        t += step;
     }
 }
 
@@ -330,22 +349,59 @@ fn the_text_board_fits_small_windows() {
     }
 }
 
-/// Frame cost at 200×53 and 120×38, standard and HD, and 240×66 HD (ignored; run with --release).
+/// A made-up Sky Garden strip for a scene of `w` × `h` cells: a flat sky over a grass line where
+/// the garden would put its ground (what the scene's turf takes its colour from).
+fn sky(w: u16, h: u16, hd: bool) -> Option<Canvas> {
+    let z = super::scene_size(w, h)?;
+    let k = if hd { 2 } else { 1 };
+    let gh = z.garden_rows() * 4;
+    let mut cv = Canvas::new(w as i32 * 2 * k, gh * k);
+    let gy = super::garden_ground(gh, hd, 1);
+    for y in 0..cv.h {
+        let c = if y / k < gy { [70.0, 110.0, 170.0] } else { [70.0, 120.0, 50.0] };
+        for x in 0..cv.w {
+            cv.set(x, y, c);
+        }
+    }
+    Some(cv)
+}
+
+/// One frame with a garden canvas over the scene and the machine at strain `heat`.
+fn frame_full(c: &Crowd, v: &mut View, (w, h): (u16, u16), hd: bool, t: f64, garden: Option<&Canvas>, heat: f32) -> Buffer {
+    let pal = Palette { truecolor: true, light: false };
+    let area = Rect { x: 0, y: 0, width: w, height: h };
+    let mut buf = Buffer::empty(area);
+    let mut inp = inputs(c, T0 + t, (true, hd), t);
+    inp.garden = garden;
+    inp.ground = garden.map(|_| (hd, 1));
+    inp.mach = super::demo_mach(t, heat);
+    let mut p = Pen { buf: &mut buf, area, pal: &pal, fade: 1.0 };
+    draw(&mut p, &inp, v);
+    buf
+}
+
+/// Frame cost at 200×53 and 120×38, standard and HD, and 240×66 HD (ignored; run with --release);
+/// then the same with a Sky Garden canvas over the scene and the machine on fire (heat 3: the
+/// turf's colour, the underglow, cracks and embers are drawn every frame).
 #[test]
 #[ignore]
 fn works_bench() {
     let c = crowd(T0 + 30.0);
-    for (size, hd) in [((200u16, 53u16), false), ((200, 53), true), ((120, 38), false), ((120, 38), true), ((240, 66), true)] {
-        let mut v = View::default();
-        frame(&c, &mut v, size, (true, hd), 30.0);
-        let n = 200;
-        let t0 = std::time::Instant::now();
-        for k in 0..n {
-            frame(&c, &mut v, size, (true, hd), 30.0 + k as f64 / 8.0);
+    let cases = [((200u16, 53u16), false), ((200, 53), true), ((120, 38), false), ((120, 38), true), ((240, 66), true)];
+    for (garden, heat) in [(false, 1.0f32), (true, 3.0)] {
+        for (size, hd) in cases {
+            let g = if garden { sky(size.0, size.1, hd) } else { None };
+            let mut v = View::default();
+            frame_full(&c, &mut v, size, hd, 30.0, g.as_ref(), heat);
+            let n = 200;
+            let t0 = std::time::Instant::now();
+            for k in 0..n {
+                frame_full(&c, &mut v, size, hd, 30.0 + k as f64 / 8.0, g.as_ref(), heat);
+            }
+            let ms = t0.elapsed().as_secs_f64() * 1000.0 / n as f64;
+            println!("BENCH works {}x{} {}{}: {ms:.2} ms/frame", size.0, size.1, if hd { "HD" } else { "std" }, if garden { " +garden heat 3" } else { "" });
+            crate::ui::lab::rw::prof_dump();
         }
-        let ms = t0.elapsed().as_secs_f64() * 1000.0 / n as f64;
-        println!("BENCH works {}x{} {}: {ms:.2} ms/frame", size.0, size.1, if hd { "HD" } else { "std" });
-        crate::ui::lab::rw::prof_dump();
     }
 }
 
@@ -475,6 +531,105 @@ fn every_agent_moves() {
             let busy = |c: &Vec<bool>| c.iter().filter(|x| **x).count() > 56;
             if w[0].0 == w[1].0 && !busy(&w[0].2) && !busy(&w[1].2) {
                 assert_ne!(w[0].2, w[1].2, "hd={hd}: neighbours at {:?} and {:?} move in step", (w[0].1, w[0].0), (w[1].1, w[1].0));
+            }
+        }
+    }
+}
+
+/// The porch is a queue: its waiters stand in ticket order, left to right (number 1 at the
+/// counter's left end), the overflow in the hall by the hatch; and nobody waiting is anywhere
+/// but the porch. 1, 5, 9 and 12 waiting, full size and small.
+#[test]
+fn porch_is_in_ticket_order() {
+    for (size, seats) in [((200u16, 53u16), 9usize), ((120, 38), 4)] {
+        for n in [1usize, 5, 9, 12] {
+            let mut c = crowd(T0 + 30.0);
+            demo::set_waiters(&mut c.s, n, T0 + 30.0);
+            let mut v = View::default();
+            for j in 0..3 {
+                frame(&c, &mut v, size, (true, true), 30.0 + j as f64 * 0.125);
+            }
+            let t = 30.25;
+            let ids = ticket_ids(&v);
+            let xs: Vec<f32> = ids.iter().take(n.min(seats)).map(|id| v.live.sprite(id, t).unwrap_or_else(|| panic!("{size:?} {n} waiting: {id} of {ids:?} is not in the scene")).0).collect();
+            assert!(xs.windows(2).all(|w| w[0] < w[1]), "{size:?} {n} waiting: porch x by ticket {xs:?}");
+            // (the rest wait in the hall, left of number 1)
+            for id in ids.iter().skip(seats) {
+                if let Some((x, _, _)) = v.live.sprite(id, t) {
+                    assert!(x < xs[0], "{size:?} {n} waiting: {id} in the hall at {x}, number 1 at {}", xs[0]);
+                }
+            }
+        }
+    }
+}
+
+/// Resizing the window carries everyone with their rooms: nobody jumps to another seat.
+#[test]
+fn a_resize_moves_nobody_to_another_seat() {
+    let c = crowd(T0 + 30.0);
+    let mut v = View::default();
+    for j in 0..3 {
+        frame(&c, &mut v, (200, 53), (true, true), 30.0 + j as f64 * 0.125);
+    }
+    let before: Vec<(String, f32)> = v.cabinet.clone().into_iter().filter_map(|id| v.live.sprite(&id, 30.25).map(|p| (id, p.0))).collect();
+    for size in [(200u16, 56u16), (240, 66), (200, 53)] {
+        frame(&c, &mut v, size, (true, true), 30.375);
+        for (id, x0) in &before {
+            // (the rooms keep their x at the same layout; the crust moves them only down)
+            if let Some((x, _, _)) = v.live.sprite(id, 30.375)
+                && size.0 == 200
+            {
+                assert!((x - x0).abs() < 0.01, "{size:?}: {id} moved from x {x0} to {x}");
+            }
+        }
+    }
+}
+
+/// saturated warm (amber, gold, orange): hue 28°–52°, saturation ≥ 0.55, value ≥ 0.5
+fn warm_px(p: [f32; 3]) -> bool {
+    let (r, g, b) = (p[0] / 255.0, p[1] / 255.0, p[2] / 255.0);
+    let (mx, mn) = (r.max(g).max(b), r.min(g).min(b));
+    if mx < 0.5 || mx <= 0.0 || (mx - mn) / mx < 0.55 {
+        return false;
+    }
+    let d = mx - mn;
+    let h = if mx == r { 60.0 * (((g - b) / d).rem_euclid(6.0)) } else if mx == g { 60.0 * ((b - r) / d + 2.0) } else { 60.0 * ((r - g) / d + 4.0) };
+    (28.0..=52.0).contains(&h)
+}
+
+/// The warm budget over the whole picture: with no one waiting, at levels 0 and 3, by day and
+/// by night, standard and HD, nothing in the scene is saturated amber or gold (a few edge px
+/// of blending at most); with people waiting, only the porch and its chips are.
+#[test]
+fn warm_is_for_waiting_over_the_whole_scene() {
+    let mut c = crowd(T0 + 30.0);
+    demo::set_waiters(&mut c.s, 0, T0 + 30.0);
+    for hd in [true, false] {
+        for heat in [0.0f32, 3.0] {
+            for hour in [13.0, 23.0] {
+                let pal = Palette { truecolor: true, light: false };
+                let area = Rect { x: 0, y: 0, width: 200, height: 53 };
+                let mut v = View::default();
+                for j in 0..2 {
+                    let t = 30.0 + j as f64 * 0.125;
+                    let mut buf = Buffer::empty(area);
+                    let mut inp = inputs(&c, T0 + t, (true, hd), t);
+                    inp.mach = super::demo_mach(t, heat);
+                    inp.hour = hour;
+                    let mut p = Pen { buf: &mut buf, area, pal: &pal, fade: 1.0 };
+                    draw(&mut p, &inp, &mut v);
+                }
+                let hot: Vec<(i32, i32)> = v.art.px.iter().enumerate().filter(|(_, p)| warm_px(**p)).map(|(i, _)| (i as i32 % v.art.w, i as i32 / v.art.w)).collect();
+                let (x0, x1) = hot.iter().fold((i32::MAX, i32::MIN), |a, p| (a.0.min(p.0), a.1.max(p.0)));
+                let (y0, y1) = hot.iter().fold((i32::MAX, i32::MIN), |a, p| (a.0.min(p.1), a.1.max(p.1)));
+                eprintln!("hd={hd} heat={heat} hour={hour}: {} warm px in x {x0}..{x1} y {y0}..{y1}", hot.len());
+                let mut cols: Vec<((i32, i32), [u8; 3])> = vec![];
+                for &(x, y) in &hot {
+                    let p = v.art.px[(y * v.art.w + x) as usize];
+                    let c = [p[0] as u8, p[1] as u8, p[2] as u8];
+                    if !cols.iter().any(|q| q.1 == c) && cols.len() < 12 { cols.push(((x, y), c)); }
+                }
+                assert!(hot.len() <= 20, "hd={hd} heat={heat} hour={hour}: {} warm px, e.g. {cols:?}", hot.len());
             }
         }
     }

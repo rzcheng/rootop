@@ -5,7 +5,7 @@
 struct Lt { x: f32, y: f32, r: f32, c: Rgb, s: f32 }
 const LAMB: Rgb = [0.38, 0.40, 0.50];
 /// the rooms' ambient at night (it lerps from LAMB over dusk)
-const LAMB_N: Rgb = [0.30, 0.32, 0.46];
+const LAMB_N: Rgb = [0.15, 0.17, 0.30];
 fn lc(h: u32, s: f32) -> Rgb { let c = hx(h); [c[0] / 255.0 * s, c[1] / 255.0 * s, c[2] / 255.0 * s] }
 fn sstep(u: f32) -> f32 { let u = u.clamp(0.0, 1.0); u * u * (3.0 - 2.0 * u) }
 impl Cx<'_> {
@@ -23,7 +23,7 @@ impl Sc {
             R::Study => (lc(0xffd890, 1.05), hx(0x2f5a3a), 1.0),
             R::Press => (lc(0xfff0c8, 0.95), hx(0x4a4a50), 1.0),
             R::Shop => (lc(0xffcf88, 1.0), hx(0x5a4a3a), 1.0),
-            R::Meet => (lc(0xffc048, 1.1), hx(0x7a5a1a), 1.0),
+            R::Meet => (lc(0xffdca8, 1.1), hx(0x5a5040), 1.0),
             R::Engine => (lc(0xff9a50, 1.05), hx(0x3a3a40), 0.0),
             R::Lounge => (lc(0x80e8d8, 0.9), hx(0x2a5a5a), 0.0),
             _ => (lc(0xa898f0, 0.55), hx(0x3a3050), 0.0),
@@ -69,9 +69,19 @@ impl Sc {
         }
         // at night the soil is darker and the lamps count for more: the underground glows under a dark garden
         // (all of it eased over dusk and dawn, in twelfths, as the garden's sky turns)
-        let nf = qz(self.nf); for l in ls.iter_mut() { l.s *= 0.85 + 0.35 * nf; }
+        // (at night the walls fall into blue shadow and the lamps' pools become the key light)
+        let nf = qz(self.nf); for l in ls.iter_mut() { l.s *= 0.85 + 0.45 * nf; }
         let la = mix(LAMB, LAMB_N, nf);
-        let amb = [la[0] + 0.10 * on, la[1] + 0.09 * on, la[2] + 0.05 * on];
+        let mut amb = [la[0] + 0.10 * on, la[1] + 0.09 * on, la[2] + 0.05 * on];
+        // the heat: the bottom tier warms from level 1 to 2 (the kilns under it); on fire every
+        // tier, the top one most (the garden burns over it); the porch keeps a cool counter-light
+        let h = cx.m.heat; let q24 = |v: f32| (v * 24.0).round() / 24.0;
+        let nt = cx.rw.tiers.len(); let ti = cx.rw.tiers.iter().position(|t| t.1 == q.fy).unwrap_or(0);
+        let (u2, u3) = (q24(((h - 1.0).clamp(0.0, 1.0))), q24((h - 2.0).clamp(0.0, 1.0)));
+        let from_bottom = (nt - ti) as f32 / nt as f32;
+        let bottom = if ti + 1 == nt { u2 } else { 0.0 };
+        amb = [amb[0] + 0.10 * bottom + 0.12 * u3 * from_bottom, amb[1], amb[2] + 0.04 * bottom + 0.05 * u3 * from_bottom];
+        if q.r == R::Front && u3 > 0.0 { ls.push(Lt { x: (x0 + x1) as f32 * 0.5, y: c as f32 + 8.0, r: (x1 - x0) as f32 * 0.6, c: lc(0xa8c0ff, 1.0), s: 0.15 * u3 }); }
         ((x0 + 3, c + 3, x1 - 3, f), amb, ls)
     }
     /// light one room: multiply what is drawn by ambient + the lamps' pools (the mock's way: every

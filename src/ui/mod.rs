@@ -1800,7 +1800,8 @@ pub fn snapshot_png(cfg: Config, view: usize, cols: u16, rows: u16, path: &str) 
     app.tree_tick();
     app.attention_tick();
     app.started_popin = true;
-    app.t = 30.0;
+    // ROOTOP_SNAP_T=secs: the frame clock (30 s unless set: several values make motion frames)
+    app.t = std::env::var("ROOTOP_SNAP_T").ok().and_then(|v| v.parse().ok()).unwrap_or(30.0);
     app.cpu_s = app.m.snap.machine;
     for _ in 0..200 {
         app.ease(0.05);

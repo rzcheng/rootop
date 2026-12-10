@@ -65,16 +65,43 @@ fn actor_draw(kind: Kind, pz: Pz, k: i32, s: f32) -> Act2 {
             let st = (ln * 2.0) as i32; for j in 0..st { let u = j as f32 / st as f32; for o in 0..k { sp.p(sx + ca * ln * u + o as f32, sy + sa * ln * u, if u > 0.5 { st2 } else { st1 }); } }
             let tip = (sx + ca * ln, sy + sa * ln); crown = crown.min(tip.1); dew.push(tip); }
     }
+    // The arms: a shoulder at the body's rim, 7 sprite px (s) long, 2 device px thick in HD
+    // (1 in standard), a mitten at the hand. An arm that hangs out at its side goes behind the
+    // body; one raised over the shoulder, or reaching across the body, is drawn in front of it
+    // (after the head), with a dark edge where it lies over the body, so every pose reads. A raised
+    // hand stays beside the head, never over the eyes.
     let arm_base = if kind == Kind::Mushroom { hx(0xEFE2C8) } else { base };
-    let [_, amd, alt, _] = l.ramp4(arm_base);
+    let [ash, amd, alt, ahi] = l.ramp4(arm_base);
+    let hdq = s >= 0.75;
+    let face_hw = if hdq { 7.0 } else { 4.0 } * (s / if hdq { 1.0 } else { 0.5 });
     let (mut hand, mut lhand) = ((0, 0), (0, 0));
+    let mut fronts: Vec<Vec<(i32, i32, Rgb)>> = vec![];
     for (side, a) in [(-1.0f32, pz.la as f32), (1.0, pz.ra as f32)] {
         let (sa, ca) = a.to_radians().sin_cos();
-        let (sx0, sy0) = (cx + side * (rx - 1.5 * s), cy + 2.0 * s);
-        let n = (6.0 * s) as i32;
-        for q in 0..n { let (ax, ay) = (sx0 + ca * q as f32 * 0.85, sy0 + sa * q as f32 * 0.85);
-            for oy in 0..2 * k { for ox in 0..2 * k { sp.p(ax + ox as f32 - s * 0.5, ay + oy as f32 - s * 0.5, if oy >= k { amd } else { alt }); } }
-            if q == n - 1 { let tip = (ax.round() as i32, ay.round() as i32); if side > 0.0 { hand = tip } else { lhand = tip } } }
+        let front = sa < -0.2 || side * ca < 0.3;
+        let (sx0, sy0) = (cx + side * rx * 0.85, cy + 1.5 * s);
+        // (raised, a little longer, so the hand clears the body's outline)
+        let seg = if sa < -0.5 { if hdq { 1.35 * s } else { 1.7 * s } } else { 1.15 * s };
+        let mut px: Vec<(i32, i32, Rgb)> = vec![];
+        let mut tip = (0.0f32, 0.0f32);
+        let steps = if hdq { 6 } else { 7 };
+        for q in 0..=steps {
+            let d = q as f32 * seg * 6.0 / steps as f32;
+            let (mut ax, ay) = (sx0 + ca * d, sy0 + sa * d);
+            // (up beside the body and the head, just outside its outline: never over the face)
+            if ay < sy0 - 0.5 { let lim = face_hw.max(rx + 1.5 * s); let u = ((sy0 - ay) / (2.0 * s)).min(1.0); let lim = side * (sx0 - cx) + (lim - side * (sx0 - cx)) * u; if side * (ax - cx) < lim { ax = cx + side * lim; } }
+            tip = (ax, ay);
+            if hdq {
+                for (ox, oy) in [(0, 0), (1, 0), (0, 1), (1, 1)] { px.push(((ax - 0.5).round() as i32 + ox, (ay - 0.5).round() as i32 + oy, if oy == 0 { alt } else { amd })); }
+            } else { px.push((ax.round() as i32, ay.round() as i32, alt)); }
+        }
+        // the mitten
+        let (hx0, hy0) = ((tip.0).round() as i32, (tip.1).round() as i32);
+        if hdq {
+            for (ox, oy, c) in [(-1, -1, alt), (0, -1, ahi), (1, -1, alt), (-1, 0, alt), (0, 0, alt), (1, 0, amd), (0, 1, amd), (-1, 1, amd)] { px.push((hx0 + ox, hy0 + oy, c)); }
+        } else { px.push((hx0, hy0, ahi)); }
+        if side > 0.0 { hand = (hx0, hy0) } else { lhand = (hx0, hy0) }
+        if front { fronts.push(px); } else { for (x, y, c) in px { sp.p(x as f32, y as f32, c); } }
     }
     if !pz.sit {
         let fc = l.tone(mix(base, hx(0x2e2a24), 0.55), 0.4, None); let fcl = l.tone(mix(base, hx(0x2e2a24), 0.4), 0.8, None);
@@ -83,6 +110,13 @@ fn actor_draw(kind: Kind, pz: Pz, k: i32, s: f32) -> Act2 {
     blob(&mut sp, l, (cx, cy, rx, ry), base, p, &[], base);
     let top = cy - ry;
     let head = match kind {
+        // (standard: a straight 3 px stem and a 2×1 leaf each side, only the leaves sway, by a
+        // whole px: no diagonal 1 px lines to alias into dashes)
+        Kind::Marigold if s < 0.75 => { let sx = cx.round();
+            for j in 0..3 { sp.p(sx, top - j as f32, g1); }
+            let (ly, o) = (top - 3.0, tip.signum());
+            for (dx, c) in [(-2.0, g1), (-1.0, g2), (1.0, g2), (2.0, g1)] { sp.p(sx + dx + o, ly, c); }
+            sp.p(sx, ly, g2); top - 4.0 }
         Kind::Marigold => { let n = 2 * k; for j in 0..n { sp.p(cx + (tip * j as f32 / n as f32).round(), top - j as f32, g1); }
             let o = (cx + tip, top - s + 1.0); petal(&mut sp, o, -60.0 + tip * 16.0, 4.5 * s + 1.0, 3.0 * s + 1.0, g1, g2, false); petal(&mut sp, o, -130.0 + tip * 16.0, 3.0 * s + 1.0, 2.4 * s + 1.0, g1, g2, false); top - 5.0 * s }
         Kind::Flytrap => {
@@ -114,11 +148,20 @@ fn actor_draw(kind: Kind, pz: Pz, k: i32, s: f32) -> Act2 {
         }
         Kind::Sundew => crown - 1.0,
     };
+    // the arms in front: over the body, a dark edge on the side away from the light
+    let edge = mix(ash, hx(0x1a2216), 0.35);
+    for px in &fronts {
+        let mine: std::collections::HashSet<(i32, i32)> = px.iter().map(|p| (p.0, p.1)).collect();
+        for &(x, y, _) in px { for (dx, dy) in [(0, 1), (1, 0)] { let q = (x + dx, y + dy); if !mine.contains(&q) && sp.has(q.0, q.1) { sp.p(q.0 as f32, q.1 as f32, edge); } } }
+        for &(x, y, c) in px { sp.p(x as f32, y as f32, c); }
+    }
     outline(&mut sp);
     let mut ey = (cy - 4.0 * s).round(); if kind == Kind::Mushroom { ey += (1.5 * s).round(); } if pz.up { ey -= 1.0; }
     let fxo = (pz.gaze as f32 * s).round();
     if s < 0.75 { face_m(&mut sp, cx + fxo, ey, pz.shut, false, pz.mo); } else if s < 1.5 { face_m(&mut sp, cx + fxo, ey, pz.shut, true, pz.mo); } else { face2(&mut sp, cx + fxo, ey, pz.shut); }
-    for (tx, ty) in dew { let r = if s >= 2.0 { 2 } else { 0 }; for a in -r..=r.max(1) { for b in -r..=r.max(1) { if r > 0 && a * a + b * b > 5 { continue; } sp.over((tx + a as f32).round(), (ty + b as f32).round(), if a + b < -1 { hx(0xFFF4F4) } else if a + b < 1 { hx(0xF0A0A8) } else { hx(0xC85060) }); } } }
+    // (the dew under a raised hand: the hand stays in front)
+    let arm_at: std::collections::HashSet<(i32, i32)> = fronts.iter().flatten().map(|p| (p.0, p.1)).collect();
+    for (tx, ty) in dew { let r = if s >= 2.0 { 2 } else { 0 }; for a in -r..=r.max(1) { for b in -r..=r.max(1) { if r > 0 && a * a + b * b > 5 { continue; } if arm_at.contains(&((tx + a as f32).round() as i32, (ty + b as f32).round() as i32)) { continue; } sp.over((tx + a as f32).round(), (ty + b as f32).round(), if a + b < -1 { hx(0xFFF4F4) } else if a + b < 1 { hx(0xF0A0A8) } else { hx(0xC85060) }); } } }
     Act2 { spr: sp, pix: vec![], head: head.floor() as i32 - 1, hand, lhand }
 }
 /// the face at four times the band's pixels: eyes, glasses, a smile, a blush

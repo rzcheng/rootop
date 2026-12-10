@@ -189,8 +189,10 @@ pub(crate) struct Live {
     tidy_t: f64,
     /// the still picture under the agents, painted once per layout and lit per room
     ground: Ground,
-    /// the CPU strain level, eased (2.5 s), and when it was last eased
+    /// the CPU strain level, eased (up 2.5 s, down 6 s), and when it was last eased
     heat: (f32, f64),
+    /// the last cooling beat: when the eased strain fell through 2.5 or 1.5 (frame clock)
+    cool: f64,
     /// calm: what the last frame showed (it is drawn again only when that changes)
     calm_sig: u64,
     /// the frame: the picture, and the words over it
@@ -202,7 +204,7 @@ pub(crate) struct Live {
 
 impl Default for Live {
     fn default() -> Live {
-        Live { z: None, k: 0, rw: None, sim: None, ids: vec![], ags: vec![], pace: vec![], tidy_t: 0.0, ground: Ground::default(), heat: (0.0, f64::NAN), calm_sig: 0, cv: Canvas::new(1, 1), tx: vec![], moving: false }
+        Live { z: None, k: 0, rw: None, sim: None, ids: vec![], ags: vec![], pace: vec![], tidy_t: 0.0, ground: Ground::default(), heat: (0.0, f64::NAN), cool: f64::NEG_INFINITY, calm_sig: 0, cv: Canvas::new(1, 1), tx: vec![], moving: false }
     }
 }
 
@@ -311,8 +313,8 @@ impl Live {
         Some((a.x, a.y, top))
     }
     /// Start the walking world over, everyone in their place (where they already are, if they
-    /// were placed before: nobody jumps).
-    fn rebuild(&mut self, t: f64) {
+    /// were placed before: nobody jumps; `snap`, calm: the porch straight into ticket order).
+    fn rebuild(&mut self, t: f64, snap: bool) {
         let rw = self.rw.as_ref().unwrap();
         let z = rw.z;
         let old = self.sim.take();
@@ -349,7 +351,54 @@ impl Live {
                 sim.asg[i] = vec![(f64::MIN, if free.is_some() { r } else { R::Out }, free.unwrap_or(0))];
             }
         }
+        // the porch in ticket order, straight away for whoever had no place yet
+        let order = self.porch_rank();
+        for (r, &i) in order.iter().enumerate() {
+            // (a waiter the porch had no room for when it was seated in order waits outside:
+            // it may take a place its ticket earns)
+            if (keep[i].is_some() && !snap) || !matches!(sim.asg[i][0].1, R::Front | R::Out) || r >= *sim.w.cap.get(&R::Front).unwrap_or(&0) {
+                continue;
+            }
+            if let Some(j) = (0..sim.q.len()).find(|&j| j != i && (sim.asg[j][0].1, sim.asg[j][0].2) == (R::Front, r)) {
+                if (keep[j].is_some() && !snap) || !order.contains(&j) {
+                    continue;
+                }
+                // (a swap: the other is placed by rank as well)
+                (sim.asg[j][0].1, sim.asg[j][0].2) = (sim.asg[i][0].1, sim.asg[i][0].2);
+            }
+            (sim.asg[i][0].1, sim.asg[i][0].2) = (R::Front, r);
+        }
         self.sim = Some(sim);
+    }
+
+    /// Who waits at the porch (or is on the way there), in ticket order: asking first, then the
+    /// oldest wait.
+    fn porch_rank(&self) -> Vec<usize> {
+        let at_porch = |i: usize| self.sim.as_ref().is_none_or(|s| s.asg[i].last().is_some_and(|a| a.1 == R::Front));
+        let mut w: Vec<usize> = (0..self.ids.len()).filter(|&i| self.pace[i].act == Act::Wait && at_porch(i)).collect();
+        w.sort_by(|&a, &b| (self.ags[a].wk != Wk::Ask).cmp(&(self.ags[b].wk != Wk::Ask)).then(self.ags[a].wt.total_cmp(&self.ags[b].wt)).then(self.ids[a].cmp(&self.ids[b])));
+        w
+    }
+
+    /// The porch keeps ticket order: seat n holds ticket n (the counter and the step in turn,
+    /// left to right, then the hall). When the order changes (someone answered, someone new
+    /// asks), each one out of place walks to its seat, those going furthest left first, 0.15 s
+    /// apart.
+    fn porch_order(&mut self, t: f64) {
+        let order = self.porch_rank();
+        let sim = self.sim.as_mut().unwrap();
+        let cap = *sim.w.cap.get(&R::Front).unwrap_or(&0);
+        let mut moves: Vec<(i32, usize, usize)> = vec![];
+        for (r, &i) in order.iter().enumerate().take(cap) {
+            let a = *sim.asg[i].last().unwrap();
+            if a.2 != r {
+                moves.push((sim.w.n[sim.w.spots[&(R::Front, r)]].0 as i32, i, r));
+            }
+        }
+        moves.sort();
+        for (j, &(_, i, r)) in moves.iter().enumerate() {
+            sim.move_to(i, t + 0.15 * j as f64, R::Front, r, false);
+        }
     }
 
     /// One change for agent `i` at `t`: it does `act`/`ac` now, and goes to `room` (None: stays).
@@ -442,9 +491,17 @@ pub(crate) fn live_frame(l: &mut Live, z: LiveSize, k: i32, agents: &[LiveAg], m
     if l.z != Some(z) || l.k != k {
         l.z = Some(z);
         l.k = k;
-        l.rw = Some(rw_of(z));
-        l.sim = None;
+        let rw = rw_of(z);
+        // (the same set of rooms, only moved: everyone keeps their seat, carried with the rooms;
+        // a different set starts the world over)
+        let carry = l.sim.is_some() && l.rw.as_ref().is_some_and(|o| o.z == rw.z && o.rooms.len() == rw.rooms.len());
+        l.rw = Some(rw);
         l.ground = Ground::paint(l.rw.as_ref().unwrap(), z, k);
+        if carry {
+            l.rebuild(t, calm);
+        } else {
+            l.sim = None;
+        }
     }
     // who is here: new agents come in by the hatch, gone ones leave by it
     let fresh = l.sim.is_none();
@@ -488,7 +545,7 @@ pub(crate) fn live_frame(l: &mut Live, z: LiveSize, k: i32, agents: &[LiveAg], m
                 }
             }
         }
-        l.rebuild(t);
+        l.rebuild(t, calm);
     } else {
         for a in agents {
             let i = l.ids.iter().position(|x| *x == a.id).unwrap();
@@ -501,6 +558,7 @@ pub(crate) fn live_frame(l: &mut Live, z: LiveSize, k: i32, agents: &[LiveAg], m
                 l.ags[i].s.act = Act::Empty;
             }
         }
+        l.porch_order(t);
     }
     // now and then: forget the gone, start the world over from where everyone sits
     let sim = l.sim.as_ref().unwrap();
@@ -517,7 +575,7 @@ pub(crate) fn live_frame(l: &mut Live, z: LiveSize, k: i32, agents: &[LiveAg], m
             l.pace.retain(|_| (keep[j], j += 1).0);
         }
         if l.ids.len() != l.sim.as_ref().unwrap().q.len() || l.sim.as_ref().unwrap().legs.iter().any(|g| !g.is_empty()) {
-            l.rebuild(t);
+            l.rebuild(t, false);
         }
     }
     lap.at("pre");
@@ -531,8 +589,15 @@ pub(crate) fn live_frame(l: &mut Live, z: LiveSize, k: i32, agents: &[LiveAg], m
     let mut s = Sc::new(1, 1, k, nf > 0.5, t);
     s.nf = nf;
     // the strain level, eased as the garden's fire is (never a step)
-    l.heat.0 = if l.heat.1.is_nan() || calm { m.heat } else { l.heat.0 + (m.heat - l.heat.0) * (1.0 - (-((t - l.heat.1).clamp(0.0, 1.0)) as f32 / 2.5).exp()) };
+    // (it rises over 2.5 s and falls over 6: the garden clears first, then the ground cools)
+    let h0 = l.heat.0;
+    let tau = if m.heat > h0 { 2.5 } else { 6.0 };
+    l.heat.0 = if l.heat.1.is_nan() || calm { m.heat } else { h0 + (m.heat - h0) * (1.0 - (-((t - l.heat.1).clamp(0.0, 1.0)) as f32 / tau).exp()) };
     l.heat.1 = t;
+    if !calm && [2.5f32, 1.5].iter().any(|&x| h0 > x && l.heat.0 <= x) {
+        l.cool = t;
+    }
+    (s.heat, s.cool, s.calm) = (l.heat.0, l.cool, calm);
     // (the last frame's canvas, drawn over: no new 4 MB a frame)
     let (cw, ch) = (cols * 2 * k, rows * 4 * k);
     s.cv = std::mem::replace(&mut l.cv, Canvas::new(1, 1));
@@ -591,7 +656,8 @@ pub(crate) fn live_frame(l: &mut Live, z: LiveSize, k: i32, agents: &[LiveAg], m
     if k == 2 {
         hd_finish(&mut s.cv, (rx0, ry0, rx1, ry1), Some((&g.lit, 0)));
     }
-    g.light(&mut s.cv, rw, (&g.lit, 0));
+    g.light(&mut s.cv, rw, (&g.lit, 0), false);
+    s.rw_hatch_beam(rw);
     s.rw_artery(&cx);
     lap.at("anim");
     // the agents (not lit: they are the brightest things in their rooms)
@@ -615,7 +681,7 @@ pub(crate) fn live_frame(l: &mut Live, z: LiveSize, k: i32, agents: &[LiveAg], m
     if k == 2 {
         hd_finish(&mut s.cv, (rx0, ry0, rx1, ry1), Some((&g.snap, a0)));
     }
-    g.light(&mut s.cv, rw, (&g.snap, a0));
+    g.light(&mut s.cv, rw, (&g.snap, a0), true);
     for &i in &ord {
         s.rw_agent_glow(&cx, i);
     }
@@ -634,6 +700,13 @@ pub(crate) fn live_frame(l: &mut Live, z: LiveSize, k: i32, agents: &[LiveAg], m
     s.rw_flask(&cx);
     s.rw_vein(&cx);
     s.rw_surface(&cx);
+    // the sky and the fire on the ground between the rooms, then what glows through it
+    let w4 = crate::ui::hd::rig::weights(hour);
+    let tint = soil_tint(hour);
+    let vio = sstep(((l.heat.0 - 2.0) / 0.9).clamp(0.0, 1.0));
+    let tint = [tint[0] * (1.0 - 0.14 * vio), tint[1] * (1.0 - 0.26 * vio), tint[2] * (1.0 - 0.02 * vio)];
+    l.ground.shade(&mut s.cv, tint, 0.25 * (w4[1] + w4[3]));
+    s.rw_fire_down(&cx, &l.ground.cracks);
     lap.at("flaskvein");
     let open = ats.iter().any(|a| a.st == St::Walk && (a.x - rw.hatch as f32).abs() < 2.0 && a.y < rw.tiers[0].0 as f32 + 4.0);
     s.rw_hatch(rw, if open { 1.0 } else { 0.0 }, sim.wait_lit(t));
@@ -658,11 +731,16 @@ pub(crate) fn live_frame(l: &mut Live, z: LiveSize, k: i32, agents: &[LiveAg], m
             s.tp(lx + 2 * q.name.chars().count() as i32 + 2, ly, &n.to_string(), SEC, 0.5);
         }
     }
-    // the porch's board
+    // the porch's board (the smaller layout: one line on its top beam, so the chips have the
+    // room under the ceiling)
     if let Some(q) = rw.room(R::Front) {
         let (bx, by) = (porch_board(q).0 + 2, q.ceil + 4);
         let n = ask + turn;
-        if n > 0 {
+        if rw.z == Sz4::Mid {
+            let ly = ((q.ceil + 2 + 3) / 4) * 4; let lx = q.x0 + 6 + (q.x0 + 6) % 2;
+            if n > 0 { s.tb(lx, ly, &format!("{n} need you"), AMBER, 0.0); s.tp(lx + 2 * (format!("{n} need you").chars().count() as i32 + 1), ly, &format!("· {}", age_s(cx.oldest)), age_c(cx.oldest), 0.0); }
+            else { s.tp(lx, ly, "all clear", hx(0x8acb6a), 0.0); }
+        } else if n > 0 {
             s.tb(bx, by - 2, &format!("{n} need you"), AMBER, 0.0);
             s.tp(bx, by + 2, &format!("oldest {}", age_s(cx.oldest)), age_c(cx.oldest), 0.0);
         } else {
@@ -676,33 +754,100 @@ pub(crate) fn live_frame(l: &mut Live, z: LiveSize, k: i32, agents: &[LiveAg], m
     l.cv = s.cv;
 }
 
+/// a piecewise-linear ramp through (x, y) points (flat past the ends)
+fn ramp(x: f32, pts: &[(f32, f32)]) -> f32 {
+    if x <= pts[0].0 { return pts[0].1; }
+    for w in pts.windows(2) { if x <= w[1].0 { let u = (x - w[0].0) / (w[1].0 - w[0].0).max(1e-6); return w[0].1 + (w[1].1 - w[0].1) * u; } }
+    pts[pts.len() - 1].1
+}
+
 impl Sc {
-    /// Heat comes up from the fire (the eased strain level, 0..3): from level 1 a crimson-violet
-    /// underglow rises off the kilns, up to the bottom tier's floor by level 2; on fire, embers
-    /// sift down through the soil from the burning garden to the top tier's ceiling.
+    /// Heat comes up from the kilns (the eased strain, 0..3): a crimson underglow over the
+    /// boiler band and the bottom tier's floor from level 1 (alpha 0.14), up to the bottom tier's
+    /// mid-height by level 2 (0.22 at the floor, falling off as (1-d)²), to its ceiling on fire.
     fn rw_heat(&mut self, cx: &Cx) {
-        let (rw, k, heat) = (cx.rw, self.k, cx.m.heat);
-        if heat > 0.5 {
-            let u = ((heat - 0.5) / 1.5).clamp(0.0, 1.0); let reach = 16.0 + 24.0 * u; let a0 = 0.06 + 0.06 * u;
-            let (y1, x1) = (rw.boil.1 as f32, rw.vault.0);
-            let c = hx(0xb03050);
-            for y in ((y1 - reach) * k as f32) as i32..(y1 * k as f32) as i32 {
-                let a = a0 * (1.0 - (y1 * k as f32 - y as f32) / (reach * k as f32)).powf(1.5);
-                if a < 0.004 { continue; }
-                for x in 0..x1 * k { let p = self.cv.get(x, y); self.cv.set(x, y, [p[0] + (c[0] - p[0]) * a * 0.6 + c[0] * a * 0.25, p[1] + (c[1] - p[1]) * a * 0.6, p[2] + (c[2] - p[2]) * a * 0.6]); }
+        let (rw, k, h) = (cx.rw, self.k, cx.m.heat);
+        let a0 = ramp(h, &[(0.5, 0.0), (1.0, 0.14), (2.0, 0.22), (3.0, 0.26)]);
+        if a0 < 0.004 || self.cv.px.is_empty() { return; }
+        let &(c, f) = rw.tiers.last().unwrap();
+        let reach = ramp(h, &[(1.0, 0.5), (2.0, (f - c) as f32 * 0.5), (3.0, (f - c) as f32)]);
+        let col = hx(0xc8405a); let kf = k as f32;
+        let x1 = (rw.vault.0 * k).min(self.cv.w);
+        let ytop = ((f as f32 - reach) * kf) as i32;
+        for y in ytop.max(0)..(rw.boil.3 * k).min(self.cv.h) {
+            let ys = (y as f32 + 0.5) / kf;
+            let a = if ys >= f as f32 { a0 * if ys >= rw.boil.1 as f32 { 0.85 } else { 1.0 } } else { let d = (f as f32 - ys) / reach.max(0.01); a0 * (1.0 - d).max(0.0).powi(2) };
+            if a < 0.004 { continue; }
+            let o = (y * self.cv.w) as usize;
+            for p in &mut self.cv.px[o..o + x1 as usize] { *p = [p[0] + (col[0] - p[0]) * a * 0.6 + col[0] * a * 0.25, p[1] + (col[1] - p[1]) * a * 0.6, p[2] + (col[2] - p[2]) * a * 0.6]; }
+        }
+    }
+
+    /// The burning garden comes down through the soil (from level 2½): glowing cracks from the
+    /// turf to the top tier's ceiling, breathing (never on and off), fading left to right as it
+    /// cools; embers sifting down; and at each cooling beat, white steam off every kiln's flue
+    /// and the hot spring. Calm: the cracks alone, still.
+    fn rw_fire_down(&mut self, cx: &Cx, cracks: &[Vec<(f32, f32)>]) {
+        let (rw, k, h, t) = (cx.rw, self.k, cx.m.heat, self.t);
+        let on = sstep(((h - 2.2) / 0.8).clamp(0.0, 1.0));
+        let kf = k as f32;
+        // (the memory vein's own band: the cracks pass behind it)
+        let vein = |x: f32, y: f32| { let o = ((x * 0.031).sin() * 1.6 + (x * 0.083 + 1.3).sin() * 0.7).round(); let y0 = (rw.crust + 6) as f32 + o; y >= y0 - 1.0 && y < y0 + 4.0 && x < (rw.vault.0 + 6) as f32 };
+        if on > 0.01 {
+            let breath = if self.calm { 1.0 } else { 0.8 + 0.2 * (t * std::f64::consts::TAU * 0.25).sin() as f32 };
+            let since = t - self.cool; let wave = if since >= 0.0 && since < 3.0 && h < 2.6 { since as f32 / 3.0 } else { -1.0 };
+            let crack = hx(0xc8405a); let core = hx(0xff8a90);
+            for (ci, c) in cracks.iter().enumerate() {
+                let x0 = c[0].0 / rw.vault.0 as f32;
+                let fade = if wave >= 0.0 { (1.0 - (wave * 1.4 - x0) * 4.0).clamp(0.0, 1.0) } else { 1.0 };
+                let a = 0.7 * on * breath * fade * (0.8 + 0.2 * hsh(ci as i32, 77));
+                if a < 0.01 { continue; }
+                for w in c.windows(2) {
+                    let n = (((w[1].0 - w[0].0).abs().max((w[1].1 - w[0].1).abs())) * kf * 1.5).ceil().max(1.0) as i32;
+                    for j in 0..=n { let u = j as f32 / n as f32; let (x, y) = (w[0].0 + (w[1].0 - w[0].0) * u, w[0].1 + (w[1].1 - w[0].1) * u);
+                        if vein(x, y) { continue; }
+                        let (px, py) = ((x * kf) as i32, (y * kf) as i32);
+                        self.cv.blend(px, py, if k == 2 { core } else { crack }, a);
+                        if k == 2 { self.cv.blend(px + 1, py, crack, a * 0.6); self.cv.blend(px - 1, py, crack, a * 0.25); } }
+                }
             }
         }
-        if heat > 2.2 && !self.cv.px.is_empty() {
-            // (1 std px each: ash grey, a crimson core; 4–6 s down)
-            let n = 3 + ((heat - 2.2) * 3.0) as i32; let (y0, y1) = (rw.crust as f32 + 2.0, rw.tiers[0].0 as f32 - 1.0);
-            for i in 0..n.min(5) {
-                let per = 4.0 + 2.0 * hsh(i, 901) as f64; let u = ((self.t / per) + hsh(i, 902) as f64).fract() as f32;
-                let x = 8.0 + hsh(i, 903 + ((self.t / per + hsh(i, 902) as f64).floor() as i32 % 50)) * (rw.vault.0 as f32 - 16.0) + (u * 9.0).sin() * 1.5;
-                let y = y0 + (y1 - y0) * u; let a = (1.0 - u).min(u * 6.0).min(1.0) * ((heat - 2.2) / 0.8).min(1.0);
-                self.pa1(x as i32, y as i32, hx(0x8a8488), a);
-                if k == 2 { self.cv.blend((x * 2.0) as i32, (y * 2.0) as i32, hx(0xe0405a), a); }
+        if self.calm { return; }
+        // embers: ash with a crimson heart, a faint glow, 4–6 s down through the soil
+        if h > 2.2 {
+            let n = 6 + ((h - 2.2) * 2.6) as i32; let (y0, y1) = (rw.crust as f32 + 2.0, rw.tiers[0].0 as f32 - 1.0);
+            for i in 0..n.min(8) {
+                let per = 4.0 + 2.0 * hsh(i, 901) as f64; let u = ((t / per) + hsh(i, 902) as f64).fract() as f32;
+                let x = 8.0 + hsh(i, 903 + ((t / per + hsh(i, 902) as f64).floor() as i32 % 50)) * (rw.vault.0 as f32 - 16.0) + (u * 9.0).sin() * 1.5;
+                let y = y0 + (y1 - y0) * u; let a = (1.0 - u).min(u * 6.0).min(1.0) * ((h - 2.2) / 0.8).min(1.0);
+                self.glow(x + 0.5, y + 0.5, 3.0, hx(0xe0505a), 0.2 * a);
+                self.ra(x as i32, y as i32, x as i32 + 2, y as i32 + 2, hx(0x8a8488), a);
+                if k == 2 { self.cv.blend((x * 2.0) as i32 + 1, (y * 2.0) as i32 + 1, hx(0xe0505a), a); } else { self.cv.blend(x as i32, y as i32, hx(0xe0505a), a * 0.8); }
             }
         }
+        // the cooling beat: three puffs of white steam off each flue and the spring, 1.2 s
+        let since = t - self.cool;
+        if (0.0..1.7).contains(&since) {
+            let mut src: Vec<(f32, f32)> = kiln_spots(rw, cx.m).iter().map(|&(x, w)| ((x + w / 2) as f32, rw.boil.1 as f32 - 1.0)).collect();
+            if let Some(q) = rw.room(R::Lounge) { for j in 0..3 { src.push((q.x0 as f32 + 20.0 + j as f32 * 22.0, q.fy as f32 - 6.0)); } }
+            for (si, (sx, sy)) in src.into_iter().enumerate() {
+                for j in 0..3 { let u = ((since - j as f64 * 0.2) / 1.2) as f32; if !(0.0..1.0).contains(&u) { continue; }
+                    let (px, py) = (sx + (u * 5.0 + si as f32).sin() * 1.2, sy - u * 7.0); let r = 1.0 + 2.0 * u;
+                    for yy in ((py - r) * kf) as i32..=((py + r) * kf) as i32 { for xx in ((px - r) * kf) as i32..=((px + r) * kf) as i32 {
+                        let d = ((xx as f32 + 0.5) / kf - px).hypot((yy as f32 + 0.5) / kf - py) / r; if d < 1.0 { self.cv.blend(xx, yy, hx(0xf0f4f8), 0.55 * (1.0 - u) * (1.0 - d * d)); } } }
+                }
+            }
+        }
+    }
+
+    /// The light down the hatch: a cool moon beam at night, faint warm daylight by day, from the
+    /// crust down the ladder to the porch floor.
+    fn rw_hatch_beam(&mut self, rw: &Rw) {
+        let nf = self.nf; let (x, y0, y1) = (rw.hatch as f32 + 0.5, rw.crust as f32, rw.tiers[0].1 as f32);
+        let (c, a) = (mix(hx(0xfff2c8), hx(0xb8c8ff), nf), 0.07 + 0.11 * nf);
+        let k = self.k; let kf = k as f32;
+        for y in (y0 * kf) as i32..(y1 * kf) as i32 { let u = ((y as f32 / kf) - y0) / (y1 - y0); let hw = 3.0 + 4.0 * u;
+            for xx in ((x - hw) * kf) as i32..((x + hw) * kf) as i32 { let d = (((xx as f32 + 0.5) / kf - x) / hw).abs(); self.cv.blend(xx, y, c, a * (1.0 - d * d) * (1.0 - 0.4 * u)); } }
     }
 }
 
@@ -713,7 +858,7 @@ fn night_of(hour: f64) -> f32 { let w = crate::ui::hd::rig::weights(hour); w[0] 
 /// blue at night.
 fn soil_tint(hour: f64) -> Rgb {
     let w = crate::ui::hd::rig::weights(hour);
-    let ph = [[0.64, 0.7, 0.88], [1.0, 0.9, 0.88], [1.0, 1.0, 1.0], [0.98, 0.84, 0.95]];
+    let ph = [[0.64, 0.70, 0.92], [0.98, 0.86, 0.90], [1.0, 1.0, 1.0], [0.96, 0.84, 0.90]];
     let mut t = [0.0; 3];
     for (p, wi) in ph.iter().zip(w) { for c in 0..3 { t[c] += p[c] * wi; } }
     t
@@ -736,6 +881,12 @@ struct Ground {
     snap: Vec<Rgb>,
     /// the turf's px (index, and its shade against the turf's mean)
     turf: Vec<(u32, f32)>,
+    /// the ground between the rooms, in runs of px (first, how many, how much of the sky's tint:
+    /// 1 under the turf, 0.55 at the kilns); the top tier's beams' top edge (first, how many)
+    shade: Vec<(u32, u32, f32)>,
+    rim: Vec<(u32, u32)>,
+    /// glowing cracks in the soil band when the garden burns (std px polylines)
+    cracks: Vec<Vec<(f32, f32)>>,
     w: i32,
     k: i32,
 }
@@ -760,13 +911,21 @@ impl Ground {
                 *p = [p[0] + (t[0] - p[0]) * 0.6, p[1] + (t[1] - p[1]) * 0.6, p[2] + (t[2] - p[2]) * 0.6];
             }
         }
-        let tint = soil_tint(hour);
+        let _ = (k, hour);
+    }
+    /// The sky and the fire on the ground between the rooms (the soil band, the frames, beams and
+    /// shafts), at the end of the frame, over the pipes and roots: `tint` multiplied in, fading
+    /// with depth (full under the turf, 55% at the kilns); `rim`, a rose light on the top tier's
+    /// beams at dusk and dawn.
+    fn shade(&self, cv: &mut Canvas, tint: Rgb, rim: f32) {
         if tint != [1.0; 3] {
-            for d in 0..12 * k {
-                let f = 1.0 - d as f32 / (12 * k) as f32; let m = [1.0 + (tint[0] - 1.0) * f, 1.0 + (tint[1] - 1.0) * f, 1.0 + (tint[2] - 1.0) * f];
-                let y = crust + d; if y >= cv.h as usize { break; }
-                for p in &mut cv.px[y * w..y * w + w] { *p = [p[0] * m[0], p[1] * m[1], p[2] * m[2]]; }
+            for &(i0, n, fade) in &self.shade {
+                let m = [1.0 + (tint[0] - 1.0) * fade, 1.0 + (tint[1] - 1.0) * fade, 1.0 + (tint[2] - 1.0) * fade];
+                for p in &mut cv.px[i0 as usize..(i0 + n) as usize] { *p = [p[0] * m[0], p[1] * m[1], p[2] * m[2]]; }
             }
+        }
+        if rim > 0.004 {
+            for &(i0, n) in &self.rim { for p in &mut cv.px[i0 as usize..(i0 + n) as usize] { *p = mix(*p, hx(0xe8a0b0), rim); } }
         }
     }
     fn paint(rw: &Rw, z: LiveSize, k: i32) -> Ground {
@@ -786,7 +945,7 @@ impl Ground {
         let rows = (rw.crust * k) as usize..((rw.crust + 9) * k) as usize;
         let green: Vec<u32> = rows.flat_map(|y| (0..w).map(move |x| (y * w + x) as u32)).filter(|&i| { let c = s.cv.px[i as usize]; c[0] >= 0.0 && c[1] > c[0] * 1.08 && c[1] > c[2] * 1.15 }).collect();
         let mean = if green.is_empty() { 1.0 } else { green.iter().map(|&i| lum(s.cv.px[i as usize])).sum::<f32>() / green.len() as f32 };
-        let turf = green.iter().map(|&i| (i, lum(s.cv.px[i as usize]) / mean.max(1.0))).collect();
+        let turf: Vec<(u32, f32)> = green.iter().map(|&i| (i, lum(s.cv.px[i as usize]) / mean.max(1.0))).collect();
         for q in &rw.rooms {
             s.rw_room_static(q, rw);
             s.rw_room_lamps(q);
@@ -796,7 +955,40 @@ impl Ground {
             hd_finish(&mut s.cv, (0, rw.tiers[0].0, rw.vault.0, rw.boil.1), None);
         }
         let n = s.cv.px.len();
-        Ground { lit: s.cv.px.clone(), flat: s.cv.px, lmap: vec![[1.0; 3]; n], keys: vec![u64::MAX; rw.rooms.len()], snap: vec![], turf, w: s.cv.w, k }
+        for p in s.cv.px.iter_mut() {
+            *p = tame(*p);
+        }
+        // the ground between the rooms: runs of px outside every room's lit inside, off the turf
+        let wi = s.cv.w;
+        let turf_at: std::collections::HashSet<u32> = turf.iter().map(|t: &(u32, f32)| t.0).collect();
+        let mut shade = vec![];
+        let (y0, y1) = (rw.crust * k, rw.boil.1 * k);
+        for y in y0..y1 {
+            let ys = y / k;
+            let fade = 1.0 - 0.45 * (ys - rw.crust) as f32 / (rw.boil.1 - rw.crust).max(1) as f32;
+            let xe = if ys < rw.vault.1 { wi } else { (rw.vault.0 * k).min(wi) };
+            let inside = |x: i32| rw.rooms.iter().any(|q| ys >= q.ceil + 3 && ys < q.fy && x / k >= q.x0 + 3 && x / k < q.x1 - 3);
+            let mut x = 0;
+            while x < xe {
+                let i = (y * wi + x) as u32;
+                if inside(x) || turf_at.contains(&i) || s.cv.px[i as usize][0] < 0.0 { x += 1; continue; }
+                let mut e = x + 1;
+                while e < xe && !inside(e) && !turf_at.contains(&((y * wi + e) as u32)) && s.cv.px[(y * wi + e) as usize][0] >= 0.0 { e += 1; }
+                shade.push((i, (e - x) as u32, fade));
+                x = e;
+            }
+        }
+        let rim = rw.rooms.iter().filter(|q| q.fy == rw.tiers[0].1).map(|q| (((q.ceil * k) * wi + q.x0 * k) as u32, ((q.x1 - q.x0) * k) as u32)).collect();
+        // the cracks: 6–10, from under the turf down to the top tier's ceiling, zigzagging
+        let (ca, cb) = (rw.crust as f32 + 3.0, rw.tiers[0].0 as f32);
+        let nc = (rw.vault.0 / 28).clamp(6, 10);
+        let cracks = (0..nc).map(|i| {
+            let mut x = (i as f32 + 0.3 + 0.4 * hsh(i, 301)) * rw.vault.0 as f32 / nc as f32;
+            let mut y = ca; let mut pts = vec![(x, y)];
+            while y < cb { y = (y + 1.2 + hsh(i, 302 + y as i32) * 1.6).min(cb); x += (hsh(i, 340 + y as i32) - 0.5) * 2.6; pts.push((x, y)); }
+            pts
+        }).collect();
+        Ground { lit: s.cv.px.clone(), flat: s.cv.px, lmap: vec![[1.0; 3]; n], keys: vec![u64::MAX; rw.rooms.len()], snap: vec![], turf, shade, rim, cracks, w: s.cv.w, k }
     }
     /// Each room's light, again where it changed.
     fn relight(&mut self, s: &Sc, cx: &Cx) {
@@ -813,14 +1005,16 @@ impl Ground {
                 let o = (y * w) as usize;
                 for i in o + (r.0 * k) as usize..o + (r.2 * k) as usize {
                     let (p, l) = (self.flat[i], self.lmap[i]);
-                    self.lit[i] = [(p[0] * l[0]).min(255.0), (p[1] * l[1]).min(255.0), (p[2] * l[2]).min(255.0)];
+                    self.lit[i] = tame([(p[0] * l[0]).min(255.0), (p[1] * l[1]).min(255.0), (p[2] * l[2]).min(255.0)]);
                 }
             }
         }
     }
     /// Light what was drawn in the rooms this frame: where it differs from `under` (what was
     /// there before it was drawn; its first px is px `off` of the canvas).
-    fn light(&self, cv: &mut Canvas, rw: &Rw, (under, off): (&[Rgb], usize)) {
+    /// (`keep_warm`: the porch keeps its amber, the waiters' bells and letters; every other
+    /// room's colours are held under the warm budget)
+    fn light(&self, cv: &mut Canvas, rw: &Rw, (under, off): (&[Rgb], usize), keep_warm: bool) {
         let (w, k) = (self.w, self.k);
         for q in &rw.rooms {
             let (x0, y0, x1, y1) = (q.x0 + 3, q.ceil + 3, q.x1 - 3, q.fy);
@@ -830,12 +1024,30 @@ impl Ground {
                     let p = cv.px[i];
                     if p != under[i - off] {
                         let l = self.lmap[i];
-                        cv.px[i] = [(p[0] * l[0]).min(255.0), (p[1] * l[1]).min(255.0), (p[2] * l[2]).min(255.0)];
+                        let c = [(p[0] * l[0]).min(255.0), (p[1] * l[1]).min(255.0), (p[2] * l[2]).min(255.0)];
+                        cv.px[i] = if keep_warm && q.r == R::Front { c } else { tame(c) };
                     }
                 }
             }
         }
     }
+}
+
+/// The warm budget: amber and gold (hue 22°–58°) are the waiters' alone, so the rooms' own
+/// colours, lit, are held under saturation 0.5 there (hue and value kept).
+fn tame(p: Rgb) -> Rgb {
+    let mx = p[0].max(p[1]).max(p[2]);
+    let mn = p[0].min(p[1]).min(p[2]);
+    if mx < 110.0 || mx - mn <= 0.5 * mx || p[0] != mx || p[2] != mn {
+        return p;
+    }
+    let h = 60.0 * (p[1] - p[2]) / (mx - mn);
+    if !(22.0..=58.0).contains(&h) {
+        return p;
+    }
+    // (scale the distance from the top down so that saturation is 0.5)
+    let f = 0.5 * mx / (mx - mn);
+    [mx - (mx - p[0]) * f, mx - (mx - p[1]) * f, mx - (mx - p[2]) * f]
 }
 
 /// HD finish for art drawn on the standard grid (each standard px a flat 2×2 block): a rim one

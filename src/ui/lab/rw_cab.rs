@@ -37,14 +37,14 @@ impl Sc {
     fn rw_board(&mut self, cx: &Cx) {
         let b = board(cx.rw); let t = self.t;
         // ---- the rail: a brass bar, tickets hanging on clips
-        let ry = b.rail[0] - 3; self.r(b.x0, ry, b.x1, ry + 1, BRASS[1]); self.r(b.x0, ry + 1, b.x1, ry + 2, BRASS[3]);
+        let ry = b.rail[0] - 3; self.r(b.x0, ry, b.x1, ry + 1, OLD_BRASS[1]); self.r(b.x0, ry + 1, b.x1, ry + 2, OLD_BRASS[3]);
         let tk = tickets(cx); let nrow = b.rail.len();
         let show = if tk.len() > nrow { nrow - 1 } else { tk.len() };
         for (j, &i) in tk.iter().take(show).enumerate() { let y = b.rail[j]; let ag = &cx.ags[i]; let age = cx.wait_age(i); let ac = age_c(age);
             // a fresh ticket swings in on its clip, then hangs still
             let since = cx.ats[i].since; let sw = if since < 1.2 { ((since * 9.0).sin() * (1.0 - since / 1.2) * 2.0) as i32 } else { 0 };
             self.r(b.x0, y, b.x1, y + 4, hx(0x17130e)); self.r(b.x0, y, b.x1, y + 1, hx(0x241c14));
-            self.r(b.x0, y, b.x0 + 1, y + 4, ac); self.r(b.x0 + 5 + sw, ry + 2, b.x0 + 6 + sw, y, BRASS[2]);
+            self.r(b.x0, y, b.x0 + 1, y + 4, ac); self.r(b.x0 + 5 + sw, ry + 2, b.x0 + 6 + sw, y, OLD_BRASS[2]);
             let ask = ag.wk == Wk::Ask; let line = line_of(i, ag); let fail = line.contains('✗');
             self.tb(b.x0 + 2, y, &format!("{}", j + 1), ac, 0.0);
             self.tb(b.x0 + 6, y, if ask { "?" } else if fail { "✗" } else { "✉" }, ac, 0.0);
@@ -63,7 +63,7 @@ impl Sc {
         let used: std::collections::HashSet<(i32, i32)> = ds.iter().cloned().collect();
         for &c in &b.cols { let mut y = b.top; while y + b.dh <= b.bot { if !used.contains(&(c, y)) && !heads.iter().any(|h| h.0 == c && h.1 == y) { self.rw_drawer_empty(c, y, b.cw, b.dh); } y += 4; } }
         for (c, y, p) in &heads { let n = cx.ags.iter().filter(|a| a.s.project == *p).count(); let w = cx.ags.iter().enumerate().filter(|(i, a)| a.s.project == *p && cx.ats[*i].act == Act::Wait).count();
-            self.r(*c, *y, c + b.cw, y + 4, hx(0x2a2014)); self.r(*c, y + 3, c + b.cw, y + 4, BRASS[3]);
+            self.r(*c, *y, c + b.cw, y + 4, hx(0x2a2014)); self.r(*c, y + 3, c + b.cw, y + 4, OLD_BRASS[3]);
             let s = format!("{p} {n}"); self.tb(*c + 2, *y, &s, SEC, 0.0); if w > 0 { self.tb(*c + 2 + 2 * (s.chars().count() as i32 + 1), *y, &format!("●{w}"), AMBER, 0.0); } }
         let tk_of = |i: usize| tk.iter().position(|&j| j == i);
         let mut hidden = 0; let mut last = (b.cols[0], b.top);
@@ -157,7 +157,7 @@ impl Sc {
           let rate: f32 = cx.ags.iter().enumerate().filter(|(i, _)| cx.ats[*i].act == Act::Work && cx.ats[*i].st != St::Out).map(|(_, a)| a.s.rate).sum();
           if rate > 0.0 { let sz = bead_sz(rate / 8.0); let (l1, l2) = ((vy1 - vy0) as f64, (fx - vx) as f64); let l = l1 + l2; let mut j = 0.0;
             while j < l { let u = (j + self.t * 9.0).rem_euclid(l); let (px, py) = if u < l1 { (vx as f32 + 0.5, (vy0 as f64 + u) as f32) } else { ((vx as f64 + u - l1) as f32, vy1 as f32 + 0.5) };
-              let k = self.k as f32; let r = (0.35 + sz * 0.9) * k * 0.5; let c = mix(GOLD[1], GOLD[2], sz) ; for yy in ((py * k) - r - 1.0) as i32..=((py * k) + r + 1.0) as i32 { for xx in ((px * k) - r - 1.0) as i32..=((px * k) + r + 1.0) as i32 { if (xx as f32 + 0.5 - px * k).hypot(yy as f32 + 0.5 - py * k) <= r.max(0.5) { self.cv.set(xx, yy, mix(c, INK, 0.25)); } } }
+              let k = self.k as f32; let r = (0.35 + sz * 0.9) * k * 0.5; let c = mix(hx(0x4a9a7a), hx(0x9ae0bc), sz); for yy in ((py * k) - r - 1.0) as i32..=((py * k) + r + 1.0) as i32 { for xx in ((px * k) - r - 1.0) as i32..=((px * k) + r + 1.0) as i32 { if (xx as f32 + 0.5 - px * k).hypot(yy as f32 + 0.5 - py * k) <= r.max(0.5) { self.cv.set(xx, yy, mix(c, INK, 0.25)); } } }
               j += 8.0; } } }
     }
 }
