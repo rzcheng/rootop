@@ -390,6 +390,9 @@ impl Sc {
         let mut pz = Pz { ra: if up { -35 } else { -10 }, la: if up { 215 } else { 190 }, gaze: if bx < g.x - 2.0 { -1 } else if bx > g.x + 2.0 { 1 } else { 0 }, up: true, ..STAND };
         pz = self.alive(g, pz, true, 0, false);
         self.put(g, pz, 0.0, 0.0);
+        if g.pass == 1 { // the baton, beating time
+            let side = if bx < g.x { -1.0 } else { 1.0 }; let (ax, ay) = (g.x + side * 4.0, g.y - 5.0); let (tx, ty) = if up { (g.x + side * 6.0, g.y - 11.0) } else { (g.x + side * 7.5, g.y - 8.5) };
+            self.ln((ax, ay), (tx, ty), hx(0xe8e0d0), 0.5); self.fpx(ax, ay, WOOD[1]); }
         if g.pass == 2 { for j in 0..bees { let (x, y) = bee_at(g, j, bees, hive, g.t); self.rw_bee(x, y, g.t + j as f64 * 0.13); } }
     }
 

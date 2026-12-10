@@ -441,7 +441,9 @@ impl Sc {
                     if surf { self.pa1(x, y, if wv > 0.7 { hx(0xd8f4ff) } else { hx(0x7ac8d8) }, 0.85); } else { self.pa1(x, y, hx(0x2a7a8a), 0.72); } } }
                 self.r(px0 - 2, f - 6, px0, f + 3, hx(0x7a8a8a)); self.r(px1, f - 6, px1 + 2, f + 3, hx(0x7a8a8a));
                 // steam wisps, slow
-                for j in 0..4 { let u = ((t * 0.18) + j as f64 * 0.25).fract() as f32; let x = px0 as f32 + 10.0 + j as f32 * 18.0 + (u * 6.0).sin() * 2.0; let y = (f - 6) as f32 - u * 16.0; self.lna((x, y), (x + 1.0, y - 2.0), hx(0xe0f0f4), 0.8, 0.3 * (1.0 - u)); }
+                // (more of it as the machine heats: 2 wisps calm, 6 on fire)
+                let n = 2 + (cx.m.heat.clamp(0.0, 3.0) * 4.0 / 3.0).round() as i32; let sp = (px1 - px0 - 20) as f32 / n as f32;
+                for j in 0..n { let u = ((t * 0.18) + j as f64 / n as f64 + hsh(j, 77) as f64 * 0.3).fract() as f32; let x = px0 as f32 + 10.0 + j as f32 * sp + (u * 6.0).sin() * 2.0; let y = (f - 6) as f32 - u * 16.0; self.lna((x, y), (x + 1.0, y - 2.0), hx(0xe0f0f4), 0.8, 0.3 * (1.0 - u)); }
                 // a rubber duck that drifts
                 let dx = px0 as f32 + 4.0 + ((t * 0.05).sin() * 0.5 + 0.5) as f32 * (px1 - px0 - 10) as f32; self.r(dx as i32, f - 7, dx as i32 + 3, f - 5, hx(0xf0c840)); self.p1(dx as i32 + 2, f - 8, hx(0xf0c840)); self.p1(dx as i32 + 3, f - 8, hx(0xe07020)); }
             R::Engine => { let _ = c; }

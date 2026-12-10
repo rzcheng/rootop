@@ -508,7 +508,8 @@ fn drawer(p: &mut Pen, px: Option<&mut Px>, f: &Frame, i: usize, a: &Agent, (x, 
         if let Some(c) = a.ctx {
             let pc = format!("{:.0}%", c * 100.0);
             let n = pc.chars().count();
-            let show = c >= 0.75 && a.prob != Prob::Compacting && !gone && s2.chars().count() + 1 + n <= tw;
+            // (the % sits at the drawer's right end: clear of the status by a cell)
+            let show = c >= 0.75 && a.prob != Prob::Compacting && !gone && tx as usize + s2.chars().count() + 1 + n < (x + dw) as usize;
             if show {
                 p.put_bg(x + dw - 1 - n as u16, y + 1, &pc, ctx_c(c), face, false);
             }
