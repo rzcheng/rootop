@@ -55,7 +55,7 @@ fn rate_s(r: f32) -> String {
 }
 
 struct Tx { x: i32, y: i32, s: String, c: Rgb, pill: f32, bold: bool }
-struct Sc { cv: Canvas, k: i32, t: f64, night: bool, /** how far into the night, 0..1, smooth over dusk and dawn */ nf: f32, /** how much of the sky is dusk or dawn, 0..1 */ dusk: f32, /** the Rootworks: the strain, eased (0..3); the last cooling beat (frame clock); calm (no drift, no puffs) */ heat: f32, cool: f64, calm: bool, cache: LabCache, tx: Vec<Tx>, cols: i32, rows: i32, top: i32, mile: f32, crown_names: bool, strip: i32, low: bool, walk: Vec<(f32, f32)> }
+struct Sc { cv: Canvas, k: i32, t: f64, night: bool, /** how far into the night, 0..1, smooth over dusk and dawn */ nf: f32, /** how much of the sky is dusk or dawn, 0..1 */ dusk: f32, /** the engine's flywheel, in turns */ wheel: f64, /** the Rootworks: the strain, eased (0..3); the last cooling beat (frame clock); calm (no drift, no puffs) */ heat: f32, cool: f64, calm: bool, cache: LabCache, tx: Vec<Tx>, cols: i32, rows: i32, top: i32, mile: f32, crown_names: bool, strip: i32, low: bool, walk: Vec<(f32, f32)> }
 
 /// small deterministic hash 0..1
 fn hsh(a: i32, b: i32) -> f32 {
@@ -67,7 +67,7 @@ fn hsh(a: i32, b: i32) -> f32 {
 impl Sc {
     /// cols x rows of page; the scene takes `sr` rows from row `top`.
     fn new(cols: i32, sr: i32, k: i32, night: bool, t: f64) -> Sc {
-        Sc { cv: Canvas::new(cols * 2 * k, sr * 4 * k), k, t, night, nf: night as i32 as f32, dusk: 0.0, heat: 0.0, cool: f64::NEG_INFINITY, calm: false, cache: LabCache::default(), tx: vec![], cols, rows: sr, top: 1, mile: -1.0, crown_names: false, strip: 9, low: false, walk: vec![] }
+        Sc { cv: Canvas::new(cols * 2 * k, sr * 4 * k), k, t, night, nf: night as i32 as f32, dusk: 0.0, wheel: 0.0, heat: 0.0, cool: f64::NEG_INFINITY, calm: false, cache: LabCache::default(), tx: vec![], cols, rows: sr, top: 1, mile: -1.0, crown_names: false, strip: 9, low: false, walk: vec![] }
     }
     fn w(&self) -> i32 { self.cv.w / self.k }
     fn h(&self) -> i32 { self.cv.h / self.k }

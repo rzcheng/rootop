@@ -193,6 +193,9 @@ pub(crate) struct Live {
     heat: (f32, f64),
     /// the last cooling beat: when the eased strain fell through 2.5 or 1.5 (frame clock)
     cool: f64,
+    /// the engine's flywheel: its turns so far, and when it last turned (it speeds up with the
+    /// CPU without a jump)
+    wheel: (f64, f64),
     /// calm: what the last frame showed (it is drawn again only when that changes)
     calm_sig: u64,
     /// the frame: the picture, and the words over it
@@ -204,7 +207,7 @@ pub(crate) struct Live {
 
 impl Default for Live {
     fn default() -> Live {
-        Live { z: None, k: 0, rw: None, sim: None, ids: vec![], ags: vec![], pace: vec![], tidy_t: 0.0, ground: Ground::default(), heat: (0.0, f64::NAN), cool: f64::NEG_INFINITY, calm_sig: 0, cv: Canvas::new(1, 1), tx: vec![], moving: false }
+        Live { z: None, k: 0, rw: None, sim: None, ids: vec![], ags: vec![], pace: vec![], tidy_t: 0.0, ground: Ground::default(), heat: (0.0, f64::NAN), cool: f64::NEG_INFINITY, wheel: (0.0, f64::NAN), calm_sig: 0, cv: Canvas::new(1, 1), tx: vec![], moving: false }
     }
 }
 
@@ -309,9 +312,9 @@ impl Live {
     }
     /// Each room's inside (std px: x0, ceiling, x1, floor) and which tier it is in, top first
     #[cfg(test)]
-    pub fn rooms(&self) -> Vec<(usize, (i32, i32, i32, i32))> {
+    pub fn rooms(&self) -> Vec<(usize, &'static str, (i32, i32, i32, i32))> {
         let Some(rw) = self.rw.as_ref() else { return vec![] };
-        rw.rooms.iter().map(|q| (rw.tiers.iter().position(|t| t.1 == q.fy).unwrap_or(0), (q.x0 + 3, q.ceil + 3, q.x1 - 3, q.fy))).collect()
+        rw.rooms.iter().map(|q| (rw.tiers.iter().position(|t| t.1 == q.fy).unwrap_or(0), q.name, (q.x0 + 3, q.ceil + 3, q.x1 - 3, q.fy))).collect()
     }
     /// Where agent `id` stands (standard px of the scene: its feet) and the top of the tier it
     /// stands in; None when it is out of sight (up the hatch, or not drawn yet).
@@ -612,6 +615,9 @@ pub(crate) fn live_frame(l: &mut Live, z: LiveSize, k: i32, agents: &[LiveAg], m
         l.cool = t;
     }
     (s.heat, s.cool, s.calm) = (l.heat.0, l.cool, calm);
+    // (0.2 turns a second idle, 1 at full CPU; calm: still)
+    if !calm { l.wheel.0 += if l.wheel.1.is_nan() { 0.0 } else { (t - l.wheel.1).clamp(0.0, 0.5) * (0.2 + 0.8 * m.cpu.clamp(0.0, 1.0) as f64) }; }
+    l.wheel.1 = t; s.wheel = l.wheel.0;
     // (the last frame's canvas, drawn over: no new 4 MB a frame)
     let (cw, ch) = (cols * 2 * k, rows * 4 * k);
     s.cv = std::mem::replace(&mut l.cv, Canvas::new(1, 1));
@@ -855,10 +861,13 @@ impl Sc {
     /// crust down the ladder to the porch floor.
     fn rw_hatch_beam(&mut self, rw: &Rw) {
         let nf = self.nf; let (x, y0, y1) = (rw.hatch as f32 + 0.5, rw.crust as f32, rw.tiers[0].1 as f32);
-        let (c, a) = (mix(hx(0xfff2c8), hx(0xb8c8ff), nf), 0.07 + 0.11 * nf);
+        // (by night the moon comes down it, a brighter core, and lies on the porch floor)
+        let (c, a) = (mix(hx(0xfff2c8), hx(0xb8c8ff), nf), 0.06 + 0.24 * nf);
         let k = self.k; let kf = k as f32;
         for y in (y0 * kf) as i32..(y1 * kf) as i32 { let u = ((y as f32 / kf) - y0) / (y1 - y0); let hw = 3.0 + 4.0 * u;
-            for xx in ((x - hw) * kf) as i32..((x + hw) * kf) as i32 { let d = (((xx as f32 + 0.5) / kf - x) / hw).abs(); self.cv.blend(xx, y, c, a * (1.0 - d * d) * (1.0 - 0.4 * u)); } }
+            for xx in ((x - hw) * kf) as i32..((x + hw) * kf) as i32 { let fx = (xx as f32 + 0.5) / kf - x; let d = (fx / hw).abs(); let core = if fx.abs() < 1.0 { 1.0 + 0.6 * nf } else { 1.0 }; self.cv.blend(xx, y, c, (a * core * (1.0 - d * d) * (1.0 - 0.4 * u)).min(0.6)); } }
+        if nf > 0.02 { let fy = y1 - 1.0; for yy in ((fy - 1.0) * kf) as i32..((fy + 1.0) * kf) as i32 { for xx in ((x - 7.0) * kf) as i32..((x + 7.0) * kf) as i32 {
+            let (dx, dy) = (((xx as f32 + 0.5) / kf - x) / 7.0, ((yy as f32 + 0.5) / kf - fy) / 1.0); let d = dx * dx + dy * dy; if d < 1.0 { self.cv.blend(xx, yy, hx(0xb8c8ff), 0.30 * nf * (1.0 - d)); } } } }
     }
 }
 
