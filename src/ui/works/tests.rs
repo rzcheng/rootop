@@ -355,12 +355,14 @@ fn works_bench() {
 #[test]
 fn the_scene_fills_any_window_and_shows_everyone() {
     let c = crowd(T0 + 30.0);
-    for (w, h, all) in [(200u16, 53u16, true), (240, 66, true), (200, 60, true), (130, 42, false), (160, 50, true), (120, 38, false), (199, 70, true)] {
+    // (and a 200x53 and a 120x38 terminal: the view under the tab bar)
+    for (w, h, all) in [(200u16, 53u16, true), (200, 52, true), (240, 66, true), (200, 60, true), (130, 42, false), (160, 50, true), (120, 38, false), (120, 37, false), (199, 70, true)] {
         for hd in [false, true] {
             let mut v = View::default();
             frame(&c, &mut v, (w, h), (true, hd), 30.0);
             let k = if hd { 2 } else { 1 };
             let r = v.art_at.expect("a scene");
+            assert_eq!(super::scene_size(w, h).unwrap().full, w >= 200, "{w}x{h}: the full layout from 200 columns");
             assert_eq!((r.width, r.height), (w, h - 1), "{w}x{h}: the picture covers the window under the top line");
             assert_eq!((v.art.w, v.art.h), (w as i32 * 2 * k, (h as i32 - 1) * 4 * k));
             // no dark band: under the sky (the tests have no Sky Garden) the right edge is painted

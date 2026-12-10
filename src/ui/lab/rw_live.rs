@@ -83,9 +83,14 @@ pub(crate) struct LiveSize {
 }
 
 impl LiveSize {
-    /// the design's sizes: 200 × 52 and 120 × 37
-    pub const FULL: LiveSize = LiveSize { full: true, cols: 200, rows: 52, crust: None };
-    pub const MID: LiveSize = LiveSize { full: false, cols: 120, rows: 37, crust: None };
+    /// the smallest each layout takes: 200 × 50 and 120 × 35 (a 200x53 and a 120x38 terminal,
+    /// less the tab bar, the view's top line and its keys)
+    pub const FULL: LiveSize = LiveSize { full: true, cols: 200, rows: 50, crust: None };
+    pub const MID: LiveSize = LiveSize { full: false, cols: 120, rows: 35, crust: None };
+    /// the design's sizes, 200 × 52 and 120 × 37: below them the Sky Garden gives up its rows
+    /// (the rooms never do)
+    const DESIGN_FULL: i32 = 52;
+    const DESIGN_MID: i32 = 37;
     /// The layout for `cols` × `rows` cells of scene, if one fits: the full one from 200 columns
     /// (its rooms take 146, the board's three columns 54), the smaller one from 120.
     pub fn fit(cols: i32, rows: i32) -> Option<LiveSize> {
@@ -106,7 +111,7 @@ impl LiveSize {
         LiveSize { crust, ..self }
     }
     fn base(self) -> LiveSize {
-        if self.full { Self::FULL } else { Self::MID }
+        if self.full { LiveSize { rows: Self::DESIGN_FULL, ..Self::FULL } } else { LiveSize { rows: Self::DESIGN_MID, ..Self::MID } }
     }
     /// The scene's size in cells.
     pub fn cells(self) -> (i32, i32) {

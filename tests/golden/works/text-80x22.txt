@@ -19,4 +19,4 @@
  ▸ Split the user service  api-server  asks 1m  ctx 78%  fetch docs.example.com  │04e40d678b0be6b1
   │df5aa02f3671ac05
  MACHINE  cpu 47% · mem 24.1/36G · swap 1.2G · load 5.2  │362187e9fd990ca6
- make the window bigger for the Rootworks (120x40 or more)  │99ebb9a74e9aa445
+ make the window bigger for the Rootworks (120x38 or more)  │99ebb9a74e9aa445
