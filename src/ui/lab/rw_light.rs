@@ -126,18 +126,19 @@ impl Sc {
 }
 
 impl Sc {
-    /// draw one agent, then settle its colour: only a waiting agent keeps full saturation (the warm budget is theirs)
+    /// draw one agent, in its own full colour whatever it is doing; one waiting on you a touch richer
     fn rw_agent_toned(&mut self, cx: &Cx, i: usize) {
-        let a = cx.ats[i]; let k = self.k; let (bx0, by0, bx1, by1) = ((a.x as i32 - 12) * k, (a.y as i32 - 28) * k, (a.x as i32 + 12) * k, (a.y as i32 + 3) * k);
+        if UNSEEN.with(|b| b.get()) { return; }
+        let a = cx.ats[i]; let k = self.k; if a.act != Act::Wait || a.st == St::Out { self.rw_agent(cx, i, 0); return; }
+        let (bx0, by0, bx1, by1) = ((a.x as i32 - 12) * k, (a.y as i32 - 28) * k, (a.x as i32 + 12) * k, (a.y as i32 + 3) * k);
         let (bx0, by0, bx1, by1) = (bx0.max(0), by0.max(0), bx1.min(self.cv.w), by1.min(self.cv.h)); if bx1 <= bx0 || by1 <= by0 { self.rw_agent(cx, i, 0); return; }
         let w = (bx1 - bx0) as usize; let mut before = Vec::with_capacity(w * (by1 - by0) as usize);
         for y in by0..by1 { let o = (y * self.cv.w + bx0) as usize; before.extend_from_slice(&self.cv.px[o..o + w]); }
         self.rw_agent(cx, i, 0);
-        let wait = a.act == Act::Wait && a.st != St::Out; let nap = a.act == Act::Nap;
-        let (sat, dark) = if wait { (1.12, 1.0) } else if nap { (0.45, 0.82) } else { (0.62, 0.96) };
+        let sat = 1.12;
         for y in by0..by1 { for x in bx0..bx1 { let j = ((y - by0) as usize) * w + (x - bx0) as usize; let i2 = (y * self.cv.w + x) as usize; let p = self.cv.px[i2];
             if p == before[j] { continue; } let l = 0.3 * p[0] + 0.59 * p[1] + 0.11 * p[2];
-            self.cv.px[i2] = [((l + (p[0] - l) * sat) * dark).clamp(0.0, 255.0), ((l + (p[1] - l) * sat) * dark).clamp(0.0, 255.0), ((l + (p[2] - l) * sat) * dark).clamp(0.0, 255.0)]; } }
+            self.cv.px[i2] = [(l + (p[0] - l) * sat).clamp(0.0, 255.0), (l + (p[1] - l) * sat).clamp(0.0, 255.0), (l + (p[2] - l) * sat).clamp(0.0, 255.0)]; } }
     }
     /// what an agent handles (bells, books, hammers), over every agent's sprite, in its own colour
     fn rw_agent_props(&mut self, cx: &Cx, i: usize) { if !BARE.with(|b| b.get()) { self.rw_agent(cx, i, 1); } }
@@ -149,6 +150,11 @@ thread_local! { static BARE: std::cell::Cell<bool> = const { std::cell::Cell::ne
 /// no prop covers a face).
 #[cfg(test)]
 pub(crate) fn bare_agents(on: bool) { BARE.with(|b| b.set(on)); }
+thread_local! { static UNSEEN: std::cell::Cell<bool> = const { std::cell::Cell::new(false) }; }
+/// Leaves the agents' bodies out, with what they handle still drawn (for the test that the
+/// rooms and their things keep warm colour for waiting: the agents wear their own colours).
+#[cfg(test)]
+pub(crate) fn unseen_agents(on: bool) { UNSEEN.with(|b| b.set(on)); }
 
 /// A room's lamps, one over each station rather than one per seat: (x, where its shade hangs,
 /// the seats it lights; std px). Seats up a ladder or a catwalk, and the press's (under its

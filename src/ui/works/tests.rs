@@ -740,6 +740,33 @@ fn a_resize_moves_nobody_to_another_seat() {
     }
 }
 
+/// Full colour for everyone: one at work is as colourful as the same one asleep or waiting
+/// (nobody is greyed for not needing you).
+#[test]
+fn every_agent_keeps_its_full_colour() {
+    let c = crowd(T0 + 30.0);
+    for hd in [true, false] {
+        // the bodies: where the picture differs from the one without them
+        let shot = |unseen: bool| {
+            crate::ui::lab::rw::bare_agents(true);
+            crate::ui::lab::rw::unseen_agents(unseen);
+            let (_, v) = run_case(&c, (200, 53), (true, hd), "", 30.0);
+            crate::ui::lab::rw::unseen_agents(false);
+            crate::ui::lab::rw::bare_agents(false);
+            v
+        };
+        let (with, without) = (shot(false), shot(true));
+        let sat = |p: [f32; 3]| { let (mx, mn) = (p[0].max(p[1]).max(p[2]), p[0].min(p[1]).min(p[2])); if mx < 60.0 { 0.0 } else { (mx - mn) / mx } };
+        let body: Vec<f32> = with.art.px.iter().zip(&without.art.px).filter(|(a, b)| a != b).map(|(a, _)| sat(*a)).collect();
+        assert!(!body.is_empty(), "no agents drawn");
+        let mean = body.iter().sum::<f32>() / body.len() as f32;
+        eprintln!("hd={hd}: mean body saturation {mean:.3} over {} px", body.len());
+        assert!(mean >= FULL_COLOUR, "hd={hd}: the agents are washed out: mean saturation {mean:.3}");
+    }
+}
+/// (with everyone but the waiters greyed it was 0.28 in HD, 0.25 in standard; in full colour 0.38 and 0.34)
+const FULL_COLOUR: f32 = 0.31;
+
 /// saturated warm (amber, gold, orange): hue 28°–52°, saturation ≥ 0.55, value ≥ 0.5
 fn warm_px(p: [f32; 3]) -> bool {
     let (r, g, b) = (p[0] / 255.0, p[1] / 255.0, p[2] / 255.0);
@@ -753,8 +780,9 @@ fn warm_px(p: [f32; 3]) -> bool {
 }
 
 /// The warm budget over the whole picture: with no one waiting, at levels 0 and 3, by day and
-/// by night, standard and HD, nothing in the scene is saturated amber or gold (a few edge px
-/// of blending at most); with people waiting, only the porch and its chips are.
+/// by night, standard and HD, nothing in the rooms or in anyone's hands is saturated amber or
+/// gold (a few edge px of blending at most). The agents' bodies are left out: they wear their
+/// own full colours wherever they are.
 #[test]
 fn warm_is_for_waiting_over_the_whole_scene() {
     let mut c = crowd(T0 + 30.0);
@@ -772,7 +800,9 @@ fn warm_is_for_waiting_over_the_whole_scene() {
                     inp.mach = super::demo_mach(t, heat);
                     inp.hour = hour;
                     let mut p = Pen { buf: &mut buf, area, pal: &pal, fade: 1.0 };
+                    crate::ui::lab::rw::unseen_agents(true);
                     draw(&mut p, &inp, &mut v);
+                    crate::ui::lab::rw::unseen_agents(false);
                 }
                 let hot: Vec<(i32, i32)> = v.art.px.iter().enumerate().filter(|(_, p)| warm_px(**p)).map(|(i, _)| (i as i32 % v.art.w, i as i32 / v.art.w)).collect();
                 let (x0, x1) = hot.iter().fold((i32::MAX, i32::MIN), |a, p| (a.0.min(p.0), a.1.max(p.0)));
