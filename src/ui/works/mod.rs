@@ -203,9 +203,8 @@ pub fn demo_mach(t: f64, heat: f32) -> rw::LiveMach {
     let lv = [0.18f32, 0.55, 0.85, 0.97];
     let (i, u) = ((h.floor() as usize).min(2), h - h.floor().min(2.0));
     let base = lv[i] + (lv[i + 1] - lv[i]) * u;
-    let cores: Vec<(bool, f32)> = (0..12)
-        .map(|i| (i < 8, (base + (0.06 + 0.2 * (1.0 - base)) * (t * 0.13 + i as f64 * 1.7).sin() as f32).clamp(0.02, 1.0)))
-        .collect();
+    let cores: Vec<(bool, f32)> =
+        (0..12).map(|i| (i < 8, (base + (0.06 + 0.2 * (1.0 - base)) * (t * 0.13 + i as f64 * 1.7).sin() as f32).clamp(0.02, 1.0))).collect();
     let cpu = cores.iter().map(|c| c.1).sum::<f32>() / cores.len() as f32;
     rw::LiveMach {
         cores,
@@ -285,7 +284,11 @@ pub fn draw(p: &mut Pen, inp: &Inputs, v: &mut View) {
     let fading = !inp.calm && v.lamps.values().any(|l| inp.t - l.t0 < LAMP_FADE);
     let (w, h) = (p.area.width, p.area.height);
     let mode = layout::mode(w, h);
-    let scene = if inp.graphics { scene_size(w, h).map(|z| z.with_crust(inp.ground.map(|(hd, d)| z.crust_under(|h| garden_ground(h, hd, d) + hd as i32)))) } else { None };
+    let scene = if inp.graphics {
+        scene_size(w, h).map(|z| z.with_crust(inp.ground.map(|(hd, d)| z.crust_under(|h| garden_ground(h, hd, d) + hd as i32))))
+    } else {
+        None
+    };
     let hits = if let Some(z) = scene {
         // one top line across; under it the Rootworks: the Sky Garden, the rooms over the kilns,
         // and the board in the scene's vault on the right
@@ -323,7 +326,8 @@ pub fn draw(p: &mut Pen, inp: &Inputs, v: &mut View) {
         let (vx0, vy0, _, vy1) = z.vault();
         let (bx, by, bw, bh) = (vx0 as u16, vy0 as u16, w - vx0 as u16, (vy1 - vy0) as u16);
         let (g, pl) = layout::fit_scene(bw, bh, z.full, &b);
-        let fr = draw::Frame { b: &b, g: &g, pl: &pl, now, t: inp.t, calm: inp.calm, sel, lamps: &lamp_cols, show_cost: inp.show_cost, top: false, card: false };
+        let fr =
+            draw::Frame { b: &b, g: &g, pl: &pl, now, t: inp.t, calm: inp.calm, sel, lamps: &lamp_cols, show_cost: inp.show_cost, top: false, card: false };
         v.board_art.resize(bw as i32 * 2 * k, bh as i32 * 4 * k);
         let mut sub = Pen { buf: &mut *p.buf, area: Rect { x: p.area.x + bx, y: pic.y + by, width: bw, height: bh }, pal: p.pal, fade: p.fade };
         let hits = draw::board(&mut sub, Some(&mut draw::Px { cv: &mut v.board_art, k }), &fr);
@@ -350,7 +354,9 @@ pub fn draw(p: &mut Pen, inp: &Inputs, v: &mut View) {
             };
             (i, Rect { x: x as u16, y: y as u16, width: cw as u16, height: ch as u16 }, sprite, drawer)
         });
-        let under_card = |x: i32, y: i32, n: i32| focus.is_some_and(|(_, r, _, _)| y >= r.y as i32 - 1 && y <= (r.y + r.height) as i32 && x <= (r.x + r.width) as i32 + 2 && x + n >= r.x as i32 - 1);
+        let under_card = |x: i32, y: i32, n: i32| {
+            focus.is_some_and(|(_, r, _, _)| y >= r.y as i32 - 1 && y <= (r.y + r.height) as i32 && x <= (r.x + r.width) as i32 + 2 && x + n >= r.x as i32 - 1)
+        };
         // the scene's words: a dark pill under those that ask for one, the picture showing round
         // the letters
         for tx in &v.live.tx {
