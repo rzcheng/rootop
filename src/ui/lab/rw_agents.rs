@@ -759,7 +759,7 @@ impl Sc {
         let breath = (lp(g.t, 3.2, g.seed, 101).1) < 0.5;
         if let Seat::Bunk(upper) = g.seat {
             let berth = if upper { 15.0 } else { 4.0 }; let settle = g.grip.min(1.0); let dy = -berth * settle + 2.0;
-            if settle > 0.95 { self.lie(cx, g, berth, breath, roll); return; }
+            if settle > 0.95 { self.lie(cx.m.heat >= 2.0 && !self.calm, g, berth, breath, roll); return; }
             let mut pz = Pz { sit: true, shut: true, tip: side, gaze: side, la: 100, ra: 80, ..STAND };
             pz = self.alive(g, pz, false, 0, false);
             if roll { pz.gaze = -side; }
@@ -780,29 +780,29 @@ impl Sc {
         if g.pass == 2 { self.zzz(g.x + 4.0, g.y - 9.0, g.t); }
     }
     /// A sleeper lying in its berth (`berth` std px over the floor), facing the room: the head on
-    /// the pillow at the left with its eyes shut, its sprout flat along the pillow; the blanket a
+    /// the pillow at the left with its eyes shut, its kind's crown round it; the blanket a
     /// hump over the body from the shoulder to the feet, rising with each breath (3.2 s). Rolling over, the hump
     /// shifts and the head turns away; on a hot night (level 2 up) the blanket is kicked down to
     /// the knees, a foot out.
-    fn lie(&mut self, cx: &Cx, g: &Sg, berth: f32, breath: bool, roll: bool) {
+    fn lie(&mut self, hot: bool, g: &Sg, berth: f32, breath: bool, roll: bool) {
         let yb = (g.y - berth).round(); let x = g.x.round();
         let (base, ..) = body_of(g.kind);
-        let (cap, sprout) = match g.kind { Kind::Marigold => (hx(0xF08A3A), true), Kind::Flytrap => (hx(0xE8707A), true), Kind::Mushroom => (hx(0x7A70E0), false), Kind::Sundew => (hx(0xD85A6A), true) };
+        let cap = match g.kind { Kind::Marigold => hx(0xF08A3A), Kind::Flytrap => hx(0xE8707A), Kind::Mushroom => hx(0x7A70E0), Kind::Sundew => hx(0xD85A6A) };
         let (hx0, hy0) = (x - 4.5, yb - 4.0);
-        let hot = cx.m.heat >= 2.0 && !self.calm; let sh = if roll { 2.0 } else { 0.0 };
+        let sh = if roll { 2.0 } else { 0.0 };
         if g.pass == 0 {
             // the body under the blanket, then the head on the pillow
             self.ell(x + 2.0 + sh, yb - 2.2, 6.2, 2.3, &|_, ny, _, _, _| Some(if ny > 0.45 { mix(base, INK, 0.25) } else { base }));
             if hot { self.ell(x + 8.6 + sh, yb - 1.4, 1.3, 1.1, &|_, _, _, _, _| Some(mix(base, INK, 0.15))); }
-            self.ell(hx0, hy0, 3.4, 3.1, &|nx, ny, d, _, _| Some(if d > 0.86 && nx + ny > 0.3 { mix(base, INK, 0.35) } else if nx + ny < -0.6 { mix(base, WHITE, 0.25) } else { base }));
-            // its crown, lying toward the pillow's end (the other way while it rolls)
+            // (its crown behind the head, leaning to the pillow's end, the other way while it rolls)
             let cs = if roll { 1.0 } else { -1.0 };
-            self.ell(hx0 + cs * 2.4, hy0 - 0.4, 1.5, 3.0, &|nx, _, _, _, _| (nx * cs > -0.2).then_some(cap));
-            if sprout { let sx = hx0 + cs * 3.6; for j in 0..2 { self.fpx(sx + cs * j as f32 * 0.5, hy0 - 2.6 + j as f32 * 0.5, hx(0x6aa84a)); } self.fpx(sx + cs * 1.0, hy0 - 2.8, hx(0x8acb6a)); }
+            self.lie_crown(g.kind, (hx0, hy0), cs, cap, false);
+            self.ell(hx0, hy0, 3.4, 3.1, &|nx, ny, d, _, _| Some(if d > 0.86 && nx + ny > 0.3 { mix(base, INK, 0.35) } else if nx + ny < -0.6 { mix(base, WHITE, 0.25) } else { base }));
+            self.lie_crown(g.kind, (hx0, hy0), cs, cap, true);
             if !roll {
                 // shut eyes: two short dashes; a blush under them
                 let ey = hy0 - 0.2;
-                for ex in [hx0 - 1.6, hx0 + 0.9] { self.fpx(ex, ey, INK); self.fpx(ex + 0.5, ey, INK); }
+                for ex in [hx0 - 1.6, hx0 + 0.9] { let ex = if self.k == 1 { ex.floor() } else { ex }; self.fpx(ex, ey, INK); self.fpx(ex + 0.5, ey, INK); }
                 self.fpa(hx0 + 1.6, ey + 1.2, hx(0xf0a0a8), 0.7);
             }
         }
@@ -816,6 +816,42 @@ impl Sc {
             if !hot { self.ell(b0 + 0.6, yb - 1.2, 0.8, 1.6, &|_, _, _, _, _| Some(mix(c, WHITE, 0.4))); }
         }
         if g.pass == 2 { self.zzz(hx0 - 2.0, yb - 6.0, g.t); }
+    }
+    /// A sleeper's crown, so its kind shows lying down: the marigold's ragged petals and leafy
+    /// strands, the flytrap's toothed lips, the mushroom's spotted cap, the sundew's beaded
+    /// hairs. `cs`: which way it leans (-1 the pillow's end); `front`: what lies over the head.
+    fn lie_crown(&mut self, kind: Kind, (x, y): (f32, f32), cs: f32, cap: Rgb, front: bool) {
+        let (leaf, leaf_hi) = (hx(0x5f9e3c), hx(0x9ad860));
+        // a point round the head: `deg` from straight up, leaning toward the crown's side
+        let at = |deg: f32, rx: f32, ry: f32| { let a = deg.to_radians(); (x + cs * a.sin() * rx, y - a.cos() * ry) };
+        match (kind, front) {
+            (Kind::Marigold, false) => {
+                for (j, deg) in [-62.0, -34.0, -6.0, 22.0, 50.0, 78.0, 106.0, 134.0].into_iter().enumerate() {
+                    let (px, py) = at(deg, 3.5, 3.3); let c = if j % 2 == 0 { cap } else { mix(cap, INK, 0.22) };
+                    self.ell(px, py, 1.25, 1.15, &|nx, ny, _, _, _| Some(if nx + ny < -0.5 { mix(c, WHITE, 0.2) } else { c }));
+                }
+            }
+            (Kind::Marigold, true) => {
+                for (deg, len) in [(8.0, 3), (40.0, 5), (72.0, 4)] {
+                    for j in 0..len { let (px, py) = at(deg + j as f32 * 5.0, 3.2 + j as f32 * 0.6, 3.0 + j as f32 * 0.45); self.fpx(px, py, if j + 1 == len { leaf_hi } else { leaf }); }
+                }
+            }
+            (Kind::Flytrap, false) => {
+                for (deg, c) in [(8.0, cap), (52.0, mix(cap, WHITE, 0.18))] { let (px, py) = at(deg, 3.2, 3.3); self.ell(px, py, 1.9, 1.7, &|_, ny, _, _, _| Some(if ny > 0.5 { leaf } else { c })); }
+                for deg in [-12.0, 10.0, 32.0, 54.0, 76.0] { let (px, py) = at(deg, 5.0, 5.0); self.fpx(px, py, hx(0xe8f0d0)); }
+            }
+            (Kind::Mushroom, true) => {
+                let (px, py) = at(38.0, 1.6, 1.7);
+                self.ell(px, py, 4.3, 2.9, &|nx, ny, _, _, _| (ny * 0.9 + nx * cs * -0.5 < 0.12).then_some(if ny < -0.55 { mix(cap, WHITE, 0.22) } else { cap }));
+                for (deg, r) in [(0.0, 3.2), (42.0, 3.4), (80.0, 3.6)] { let (px, py) = at(deg, r, r - 0.2); self.fpx(px, py, hx(0xf0ecff)); self.fpx(px + 0.5, py, hx(0xf0ecff)); }
+            }
+            (Kind::Sundew, true) => {
+                for deg in [-30.0, 0.0, 30.0, 60.0, 90.0] {
+                    for j in 0..3 { let (px, py) = at(deg, 3.1 + j as f32 * 0.6, 2.9 + j as f32 * 0.6); self.fpx(px, py, if j == 2 { mix(cap, WHITE, 0.35) } else { cap }); }
+                }
+            }
+            _ => {}
+        }
     }
     /// Zzz rising from a sleeper
     fn zzz(&mut self, x: f32, y: f32, t: f64) {
@@ -1073,6 +1109,49 @@ mod loop_tests {
             let mut rgb = vec![];
             for y in 0..cv.h * up { for x in 0..cv.w * up { let c = cv.px[((y / up) * cv.w + x / up) as usize]; rgb.extend(c.map(|v| v.clamp(0.0, 255.0) as u8)); } }
             crate::render::write_png(&format!("{dir}/poses-{}.png", if k == 2 { "hd" } else { "sd" }), (cv.w * up) as usize, (cv.h * up) as usize, &rgb).unwrap();
+        }
+    }
+
+    const KINDS: [Kind; 4] = [Kind::Marigold, Kind::Flytrap, Kind::Mushroom, Kind::Sundew];
+
+    /// The four kinds asleep in a row (rolled over or not), over a plain ground.
+    fn sleepers(k: i32, roll: bool, hot: bool) -> Canvas {
+        let mut s = Sc::new(40, 6, k, false, 30.0);
+        s.cv.px.iter_mut().for_each(|p| *p = GROUND);
+        for (j, kind) in KINDS.into_iter().enumerate() {
+            let mut g = Sg { i: j, kind, x: 10.0 + 20.0 * j as f32, y: 20.0, t: 30.0, seed: j as u32, lf: Life::default(), alpha: 1.0, grip: 1.0, seat: Seat::Stand, spot: 0, rise: 0, face: 0, pass: 0, hot };
+            for pass in 0..2 { g.pass = pass; s.lie(hot, &g, 0.0, false, roll); }
+        }
+        s.cv
+    }
+    const GROUND: Rgb = [60.0, 52.0, 44.0];
+
+    /// Lying down, each kind still shows its crown: no two sleepers' heads are alike.
+    #[test]
+    fn a_sleeper_keeps_its_kind() {
+        for k in [2, 1] { for roll in [false, true] {
+            let cv = sleepers(k, roll, false);
+            let head = |j: i32| -> Vec<[u8; 3]> { (0..20 * k).flat_map(|y| (0..10 * k).map(move |x| (x, y))).map(|(x, y)| cv.px[(y * cv.w + x + 20 * k * j) as usize].map(|v| v as u8)).collect() };
+            for a in 0..4 { for b in a + 1..4 {
+                let n = head(a).iter().zip(&head(b)).filter(|(p, q)| (0..3).map(|c| (p[c] as i32 - q[c] as i32).abs()).sum::<i32>() > 90).count() as i32;
+                assert!(n >= 12 * k * k, "k={k} roll={roll}: {:?} and {:?} asleep differ by {n} px", KINDS[a as usize], KINDS[b as usize]);
+            } }
+        } }
+    }
+
+    /// Sleepers to look at (ignored): `WORKS_OUT=dir cargo test --release sleeper_sheet -- --ignored`
+    /// writes the four kinds lying down, rolled over and on a hot night, 8 device px to an HD px.
+    #[test]
+    #[ignore]
+    fn sleeper_sheet() {
+        let Ok(dir) = std::env::var("WORKS_OUT") else { return };
+        for k in [2, 1] {
+            let up = 16 / k; let mut rgb = vec![]; let (mut w, mut h) = (0, 0);
+            for (roll, hot) in [(false, false), (true, false), (false, true)] {
+                let cv = sleepers(k, roll, hot); w = cv.w * up; h += cv.h * up;
+                for y in 0..cv.h * up { for x in 0..w { rgb.extend(cv.px[((y / up) * cv.w + x / up) as usize].map(|v| v.clamp(0.0, 255.0) as u8)); } }
+            }
+            crate::render::write_png(&format!("{dir}/sleepers-{}.png", if k == 2 { "hd" } else { "sd" }), w as usize, h as usize, &rgb).unwrap();
         }
     }
 
