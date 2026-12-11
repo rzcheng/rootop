@@ -207,7 +207,11 @@ pub fn net_bytes() -> (u64, u64) {
         let mut p = head;
         while !p.is_null() {
             let a = &*p;
-            if !a.ifa_addr.is_null() && (*a.ifa_addr).sa_family as c_int == libc::AF_LINK && !a.ifa_data.is_null() && a.ifa_flags & libc::IFF_LOOPBACK as u32 == 0 {
+            if !a.ifa_addr.is_null()
+                && (*a.ifa_addr).sa_family as c_int == libc::AF_LINK
+                && !a.ifa_data.is_null()
+                && a.ifa_flags & libc::IFF_LOOPBACK as u32 == 0
+            {
                 let name = CStr::from_ptr(a.ifa_name).to_bytes();
                 if name.starts_with(b"en") || name.starts_with(b"pdp_ip") {
                     let d = &*(a.ifa_data as *const libc::if_data);

@@ -152,7 +152,8 @@ fn works_motion() {
     let num = |k: &str, d: f64| std::env::var(k).ok().and_then(|v| v.parse().ok()).unwrap_or(d);
     let (at, dur, step) = (num("WORKS_AT", 30.0), num("WORKS_FOR", 20.0), num("WORKS_STEP", 0.125));
     let hd = std::env::var("WORKS_HD").is_ok();
-    let size = std::env::var("WORKS_SIZE").ok().and_then(|v| v.split_once('x').and_then(|(a, b)| Some((a.parse().ok()?, b.parse().ok()?)))).unwrap_or((200u16, 53u16));
+    let size =
+        std::env::var("WORKS_SIZE").ok().and_then(|v| v.split_once('x').and_then(|(a, b)| Some((a.parse().ok()?, b.parse().ok()?)))).unwrap_or((200u16, 53u16));
     let (h0, h1) = (num("WORKS_HEAT", 1.0) as f32, num("WORKS_HEAT_TO", num("WORKS_HEAT", 1.0)) as f32);
     let waiters = std::env::var("WORKS_WAITERS").ok().and_then(|v| v.parse().ok());
     let g = if std::env::var("WORKS_GARDEN").is_ok() { sky(size.0, size.1, hd) } else { None };
@@ -412,7 +413,17 @@ fn works_bench() {
 fn the_scene_fills_any_window_and_shows_everyone() {
     let c = crowd(T0 + 30.0);
     // (and a 200x53 and a 120x38 terminal: the view under the tab bar)
-    for (w, h, all) in [(200u16, 53u16, true), (200, 52, true), (240, 66, true), (200, 60, true), (130, 42, false), (160, 50, true), (120, 38, false), (120, 37, false), (199, 70, true)] {
+    for (w, h, all) in [
+        (200u16, 53u16, true),
+        (200, 52, true),
+        (240, 66, true),
+        (200, 60, true),
+        (130, 42, false),
+        (160, 50, true),
+        (120, 38, false),
+        (120, 37, false),
+        (199, 70, true),
+    ] {
         for hd in [false, true] {
             let mut v = View::default();
             frame(&c, &mut v, (w, h), (true, hd), 30.0);
@@ -504,13 +515,21 @@ fn every_agent_moves() {
             }
             for (id, (x0, y0), hs) in &mut boxes {
                 // (only those that stay put the whole time)
-                let Some((x, y, _)) = v.live.sprite(id, t) else { hs.clear(); continue };
-                if (x - *x0).abs() > 0.01 || (y - *y0).abs() > 0.01 { hs.push(u64::MAX - j); continue; }
+                let Some((x, y, _)) = v.live.sprite(id, t) else {
+                    hs.clear();
+                    continue;
+                };
+                if (x - *x0).abs() > 0.01 || (y - *y0).abs() > 0.01 {
+                    hs.push(u64::MAX - j);
+                    continue;
+                }
                 let (bx, by) = ((*x0 as i32) * k, (*y0 as i32) * k);
                 let mut h = 0xcbf29ce484222325u64;
                 for yy in (by - 24 * k).max(0)..(by + k).min(v.art.h) {
                     for xx in (bx - 6 * k).max(0)..(bx + 7 * k).min(v.art.w) {
-                        for ch in v.art.px[(yy * v.art.w + xx) as usize] { h = (h ^ ch.to_bits() as u64).wrapping_mul(0x100000001b3); }
+                        for ch in v.art.px[(yy * v.art.w + xx) as usize] {
+                            h = (h ^ ch.to_bits() as u64).wrapping_mul(0x100000001b3);
+                        }
                     }
                 }
                 hs.push(h);
@@ -555,7 +574,11 @@ fn porch_is_in_ticket_order() {
             let t = 30.25;
             let ids = ticket_ids(&v);
             let n = ids.len();
-            let pos: Vec<(f32, f32)> = ids.iter().take(n.min(seats)).map(|id| v.live.sprite(id, t).map(|p| (p.0, p.1)).unwrap_or_else(|| panic!("{size:?} {n} waiting: {id} of {ids:?} is not in the scene"))).collect();
+            let pos: Vec<(f32, f32)> = ids
+                .iter()
+                .take(n.min(seats))
+                .map(|id| v.live.sprite(id, t).map(|p| (p.0, p.1)).unwrap_or_else(|| panic!("{size:?} {n} waiting: {id} of {ids:?} is not in the scene")))
+                .collect();
             let xs: Vec<f32> = pos.iter().map(|p| p.0).collect();
             let (fr, bk) = xs.split_at(n.min(front));
             assert!(fr.windows(2).all(|w| w[0] < w[1]) && bk.windows(2).all(|w| w[0] < w[1]), "{size:?} {n} waiting: porch x by ticket {xs:?}");
@@ -618,7 +641,9 @@ fn no_prop_covers_a_face() {
                             }
                         }
                     }
-                    if !(all == 0 || same * 10 >= all * 9) && let Ok(dir) = std::env::var("WORKS_OUT") {
+                    if !(all == 0 || same * 10 >= all * 9)
+                        && let Ok(dir) = std::env::var("WORKS_OUT")
+                    {
                         // (the two crops side by side, 8× up, to look at)
                         let (cw, ch) = (24 * k, 20 * k);
                         let mut rgb = vec![];
@@ -633,7 +658,13 @@ fn no_prop_covers_a_face() {
                         }
                         crate::render::write_png(&format!("{dir}/face.png"), (cw * 16) as usize, (ch * 8) as usize, &rgb).unwrap();
                     }
-                    assert!(all == 0 || same * 10 >= all * 9, "{size:?} hd={hd} t={t:.2}: the face at ({}, {}) std px: a prop covers {} of {all} px", ex / k, ey / k, all - same);
+                    assert!(
+                        all == 0 || same * 10 >= all * 9,
+                        "{size:?} hd={hd} t={t:.2}: the face at ({}, {}) std px: a prop covers {} of {all} px",
+                        ex / k,
+                        ey / k,
+                        all - same
+                    );
                 }
             }
         }
@@ -756,7 +787,10 @@ fn every_agent_keeps_its_full_colour() {
             v
         };
         let (with, without) = (shot(false), shot(true));
-        let sat = |p: [f32; 3]| { let (mx, mn) = (p[0].max(p[1]).max(p[2]), p[0].min(p[1]).min(p[2])); if mx < 60.0 { 0.0 } else { (mx - mn) / mx } };
+        let sat = |p: [f32; 3]| {
+            let (mx, mn) = (p[0].max(p[1]).max(p[2]), p[0].min(p[1]).min(p[2]));
+            if mx < 60.0 { 0.0 } else { (mx - mn) / mx }
+        };
         let body: Vec<f32> = with.art.px.iter().zip(&without.art.px).filter(|(a, b)| a != b).map(|(a, _)| sat(*a)).collect();
         assert!(!body.is_empty(), "no agents drawn");
         let mean = body.iter().sum::<f32>() / body.len() as f32;
@@ -775,7 +809,13 @@ fn warm_px(p: [f32; 3]) -> bool {
         return false;
     }
     let d = mx - mn;
-    let h = if mx == r { 60.0 * (((g - b) / d).rem_euclid(6.0)) } else if mx == g { 60.0 * ((b - r) / d + 2.0) } else { 60.0 * ((r - g) / d + 4.0) };
+    let h = if mx == r {
+        60.0 * (((g - b) / d).rem_euclid(6.0))
+    } else if mx == g {
+        60.0 * ((b - r) / d + 2.0)
+    } else {
+        60.0 * ((r - g) / d + 4.0)
+    };
     (28.0..=52.0).contains(&h)
 }
 
@@ -804,7 +844,8 @@ fn warm_is_for_waiting_over_the_whole_scene() {
                     draw(&mut p, &inp, &mut v);
                     crate::ui::lab::rw::unseen_agents(false);
                 }
-                let hot: Vec<(i32, i32)> = v.art.px.iter().enumerate().filter(|(_, p)| warm_px(**p)).map(|(i, _)| (i as i32 % v.art.w, i as i32 / v.art.w)).collect();
+                let hot: Vec<(i32, i32)> =
+                    v.art.px.iter().enumerate().filter(|(_, p)| warm_px(**p)).map(|(i, _)| (i as i32 % v.art.w, i as i32 / v.art.w)).collect();
                 let (x0, x1) = hot.iter().fold((i32::MAX, i32::MIN), |a, p| (a.0.min(p.0), a.1.max(p.0)));
                 let (y0, y1) = hot.iter().fold((i32::MAX, i32::MIN), |a, p| (a.0.min(p.1), a.1.max(p.1)));
                 eprintln!("hd={hd} heat={heat} hour={hour}: {} warm px in x {x0}..{x1} y {y0}..{y1}", hot.len());
@@ -812,7 +853,9 @@ fn warm_is_for_waiting_over_the_whole_scene() {
                 for &(x, y) in &hot {
                     let p = v.art.px[(y * v.art.w + x) as usize];
                     let c = [p[0] as u8, p[1] as u8, p[2] as u8];
-                    if !cols.iter().any(|q| q.1 == c) && cols.len() < 12 { cols.push(((x, y), c)); }
+                    if !cols.iter().any(|q| q.1 == c) && cols.len() < 12 {
+                        cols.push(((x, y), c));
+                    }
                 }
                 assert!(hot.len() <= 20, "hd={hd} heat={heat} hour={hour}: {} warm px, e.g. {cols:?}", hot.len());
             }

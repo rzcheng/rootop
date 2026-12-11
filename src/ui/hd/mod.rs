@@ -20,7 +20,7 @@ pub use scene::Hd;
 #[cfg(test)]
 mod concept;
 #[cfg(test)]
-mod tests;
-#[cfg(test)]
 #[path = "../lab/isle_bg.rs"]
 pub(crate) mod isle_bg;
+#[cfg(test)]
+mod tests;
