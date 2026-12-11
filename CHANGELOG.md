@@ -1,5 +1,9 @@
 # Changelog
 
+## Unreleased
+
+- View 8, the Works: which agent needs you, and what each one is doing. A board lists everyone waiting (oldest first) and every agent by project. In graphics terminals of 120x38 or more, a cutaway under the Sky Garden shows them at it: waiting in line on the porch, reading in the study, writing at the press, running commands in the engine room, asleep in the dorm, with a kiln per CPU core below. Night, dusk and the garden's fire reach down into the rooms. Session titles and last lines are held in memory only (see [docs/tokens.md](docs/tokens.md)).
+
 ## 0.6.0
 
 - HD, the Sky Garden, is the default look in graphics terminals with big cells (a Retina Ghostty cell qualifies). The garden is drawn at twice the detail, on a floating island over a sea of clouds, under a real light rig that follows the clock (dawn and dusk graded rose and amber) and the CPU weather (a few clouds when calm, building cumulus, a towering thunderhead, the hellscape). Memory runs down roots dangling from the island; a pond spills into a waterfall. The characters are redrawn in one crisp pixel style with personality: each run gets its own body hue, leaf, accessory and flower, wears the CPU mood, naps in a nightcap when stalled and sulks under a raincloud when it crashed. Finished runs have free time: the newest rides a rope swing on the Guardian's limb, the oldest floats in the pond, a finished batch stacks into a tower, a pair plays leapfrog, and the one that just finished waves at the Seedwyrm bringing its seed; a flower stake keeps each one's place in its bed. At night they sit on the island's edge and watch the sky. The five Seedwyrm looks fly at HD too. `--sd` (also `--lowres`, `--standard`, or `garden_density = "sd"`) picks the lighter standard look, about 25–35% less CPU; half blocks and 256 colours are unchanged.

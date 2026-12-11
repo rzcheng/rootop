@@ -73,7 +73,7 @@ rootop --demo
 
 Ghostty, kitty and WezTerm get the pixel-art garden: HD, the Sky Garden, when the cells are big (a Retina screen), and `--sd` (also `--lowres` or `--standard`) for the lighter standard look. Other terminals get a half-block version.
 
-`tab` / `1`–`7` views (ops, machine, runs, timeline, disk, tokens, both) · `!` what needs you · `l` look closer · `[` `]` rewind · `R` replay · `g` garden size · `z` calm · `q` quit
+`tab` / `1`–`8` views (ops, machine, runs, timeline, disk, tokens, both, works) · `!` what needs you · `l` look closer · `[` `]` rewind · `R` replay · `g` garden size · `z` calm · `q` quit
 
 `--hz N` data updates per second (default 16) · `--fps N` animation frames (default 24) · `rootop --postcard` writes an animated GIF of your garden
 
