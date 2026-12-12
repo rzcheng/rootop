@@ -50,7 +50,7 @@ impl Sc {
         let nq = qz(self.nf);
         for (lx, ly, seats) in lamps(q) {
             let n = seats.iter().map(|&i| qz(cx.near(q.spots[i].0, q.spots[i].1))).fold(0.0, f32::max);
-            ls.push(Lt { x: lx as f32 + 0.5, y: (ly + 3) as f32, r: 26.0 - 10.0 * nq, c: col, s: (if q.r == R::Press && cx.rw.z == Sz4::Mid { 0.45 } else { 0.2 }) * (1.0 - nq) + (0.85 * n) });
+            ls.push(Lt { x: lx as f32 + 0.5, y: (ly + 3) as f32, r: 26.0 - 10.0 * nq, c: col, s: (if cx.rw.open { 0.55 } else if q.r == R::Press && cx.rw.z == Sz4::Mid { 0.45 } else { 0.2 }) * (1.0 - nq) + (0.85 * n) });
         }
         for &(sx, fy) in &q.spots {
             let n = qz(cx.near(sx, fy));
@@ -82,6 +82,8 @@ impl Sc {
         let dk = qz(self.dusk) * (1.0 - nf);
         let la = [la[0] + 0.06 * dk, la[1] - 0.01 * dk, la[2] - 0.03 * dk];
         let mut amb = [la[0] + 0.10 * on, la[1] + 0.09 * on, la[2] + 0.05 * on];
+        // (prototype: an empty room is lit enough to know it by, by day)
+        if cx.rw.open { let u = 0.28 * (1.0 - 0.6 * nf); amb = [amb[0] + u, amb[1] + u, amb[2] + u]; }
         // the heat: the bottom tier warms from level 1 to 2 (the kilns under it); on fire every
         // tier, the top one most (the garden burns over it); the porch keeps a cool counter-light
         let h = cx.m.heat; let q24 = |v: f32| (v * 24.0).round() / 24.0;

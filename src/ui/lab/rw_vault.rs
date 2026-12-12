@@ -124,7 +124,7 @@ impl Sc {
     }
     // ------------------------------------------------------------ the boiler line: one firebox per core (P big, E small), the swap cistern
     fn rw_boiler(&mut self, cx: &Cx) {
-        let rw = cx.rw; let (x0, y0, x1, y1) = rw.boil; let t = self.t; let m = cx.m; let bx1 = rw.vault.0 - 2;
+        let rw = cx.rw; let (x0, y0, x1, y1) = rw.boil; let t = self.t; let m = cx.m; let bx1 = rw.gx - if rw.open { 0 } else { 2 };
         for y in y0..y1 { self.r(x0, y, bx1, y + 1, mix(hx(0x1a1512), hx(0x120e0c), (y - y0) as f32 / (y1 - y0) as f32)); }
         // the cistern
         let mid = rwz_mid(); let (cx0, cx1, ct, cb) = (x0 + 3, x0 + if mid { 28 } else { 38 }, y0 + 4, y1 - 5); self.r(cx0 - 1, ct - 1, cx1 + 1, cb + 1, STEEL[1]); self.r(cx0, ct, cx1, cb, GLASS_IN);
@@ -160,7 +160,7 @@ impl Sc {
     }
     // ------------------------------------------------------------ the flask: today's tokens, fed by the vault
     fn rw_flask(&mut self, cx: &Cx) {
-        let rw = cx.rw; let (x0, y0, x1, y1) = (rw.vault.0, rw.boil.1, rw.vault.2, rw.boil.3); let m = cx.m;
+        let rw = cx.rw; let (x0, y0, x1, y1) = (rw.gx, rw.boil.1, rw.vault.2, rw.boil.3); let m = cx.m;
         for y in y0..y1 { self.r(x0, y, x1, y + 1, mix(hx(0x1e1611), hx(0x140f0c), (y - y0) as f32 / (y1 - y0) as f32)); }
         let (fx, fy, r) = (x1 - 26, y1 - 11, 9.0f32); let neck = (x1 - 4) as f32;
         self.r(fx - 2, y0 - 2, fx + 3, (fy as f32 - r) as i32 + 1, mix(GLASS_IN, INK, 0.1)); self.r(fx - 2, y0 - 2, fx - 1, (fy as f32 - r) as i32 + 1, GLASS_MID);
@@ -188,7 +188,7 @@ impl Sc {
             self.r(sx - 3, g - 17, sx + 4, g - 12, OLD_BRASS[2]); self.r(sx - 3, g - 17, sx + 4, g - 16, OLD_BRASS[3]); let lx = if face > 0 { sx + 4 } else { sx - 4 }; self.r(lx, g - 16, lx + 1, g - 13, if on > 0.5 { hx(0xa0e0ff) } else { hx(0x3a5a6a) });
             if on > 0.5 && (t * 0.7).fract() < 0.1 { self.p1(lx + face, g - 15, WHITE); } }
         // the vent from the hive, up through the study's corner and the crust
-        if let Some(h) = rw.room(R::Meet) { let vx = h.x1 - 2; self.rw_tube_v(vx, g - 4, h.ceil, OLD_BRASS); self.r(vx - 3, g - 6, vx + 4, g - 3, OLD_BRASS[1]); self.r(vx - 3, g - 6, vx + 4, g - 5, OLD_BRASS[3]);
+        if let Some(h) = rw.room(R::Meet) { let vx = h.x1 - 2; if rw.open && !rw.rooms.iter().any(|q| q.fy < h.fy && q.x1 == h.x1) { return; } self.rw_tube_v(vx, g - 4, h.ceil, OLD_BRASS); self.r(vx - 3, g - 6, vx + 4, g - 3, OLD_BRASS[1]); self.r(vx - 3, g - 6, vx + 4, g - 5, OLD_BRASS[3]);
             // bees: one per helper; out of the hive's door, a loop round the hive, up the vent, a loop over the garden, and back
             let n = cx.subs.min(8) as i32; let (hx2, hy) = (h.x1 - 14, h.fy - 11);
             for i in 0..n { let p = ((t / 9.0) + i as f64 / n as f64).fract() as f32; let (x, y, show) = if p < 0.18 { let a = p / 0.18 * 6.283; (hx2 as f32 + a.cos() * 9.0, hy as f32 - 2.0 + a.sin() * 4.0, true) }
@@ -212,7 +212,7 @@ thread_local! { static RWZ: std::cell::Cell<bool> = const { std::cell::Cell::new
 fn rwz_mid() -> bool { RWZ.with(|z| z.get()) }
 /// the kilns' places along the boiler line (x, width; std px): one per core, P wide, E narrow
 fn kiln_spots(rw: &Rw, m: &Mach) -> Vec<(i32, i32)> {
-    let mid = rw.z == Sz4::Mid; let (x0, bx1) = (rw.boil.0, rw.vault.0 - 2);
+    let mid = rw.z == Sz4::Mid; let (x0, bx1) = (rw.boil.0, rw.gx - 2);
     let mut x = x0 + if mid { 34 } else { 46 }; let mut v = vec![];
     for &(p, _) in &m.cores { let w = if mid { if p { 9 } else { 6 } } else if p { 20 } else { 14 }; if x + w > bx1 { break; } v.push((x, w)); x += w + if mid { 1 } else { 2 }; }
     v

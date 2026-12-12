@@ -82,13 +82,17 @@ pub(crate) struct LiveSize {
     pub crust: Option<i32>,
     /// tiers the cabinet uncovers at its foot (the smaller layout: 0..=2)
     pub open: u8,
+    /// (prototype) rooms across the whole underground: its floors (2 or 3); 0: the board's place
+    pub floors: u8,
+    /// (prototype) the Sky Garden's rows there
+    pub sky: i32,
 }
 
 impl LiveSize {
     /// the smallest each layout takes: 200 × 50 and 120 × 35 (a 200x53 and a 120x38 terminal,
     /// less the tab bar, the view's top line and its keys)
-    pub const FULL: LiveSize = LiveSize { full: true, cols: 200, rows: 50, crust: None, open: 0 };
-    pub const MID: LiveSize = LiveSize { full: false, cols: 120, rows: 35, crust: None, open: 0 };
+    pub const FULL: LiveSize = LiveSize { full: true, cols: 200, rows: 50, crust: None, open: 0, floors: 0, sky: 0 };
+    pub const MID: LiveSize = LiveSize { full: false, cols: 120, rows: 35, crust: None, open: 0, floors: 0, sky: 0 };
     /// the design's sizes, 200 × 52 and 120 × 37: below them the Sky Garden gives up its rows
     /// (the rooms never do)
     const DESIGN_FULL: i32 = 52;
@@ -97,9 +101,9 @@ impl LiveSize {
     /// (its rooms take 146, the board's three columns 54), the smaller one from 120.
     pub fn fit(cols: i32, rows: i32) -> Option<LiveSize> {
         if cols >= Self::FULL.cols && rows >= Self::FULL.rows {
-            Some(LiveSize { full: true, cols, rows, crust: None, open: 0 })
+            Some(LiveSize { full: true, cols, rows, crust: None, open: 0, floors: 0, sky: 0 })
         } else if cols >= Self::MID.cols && rows >= Self::MID.rows {
-            Some(LiveSize { full: false, cols, rows, crust: None, open: 0 })
+            Some(LiveSize { full: false, cols, rows, crust: None, open: 0, floors: 0, sky: 0 })
         } else {
             None
         }
@@ -111,6 +115,23 @@ impl LiveSize {
     }
     pub fn with_open(self, open: u8) -> LiveSize {
         LiveSize { open, ..self }
+    }
+    /// (prototype) Rooms across the whole underground, on as many floors as fit (3: all nine
+    /// rooms) with a dozen rows of sky left; the garden's ground comes down to meet them.
+    /// `ground(h)`: its ground line (standard px) in a strip `h` px tall.
+    pub fn opened(self, ground: impl Fn(i32) -> i32) -> LiveSize {
+        if self.full {
+            return self;
+        }
+        for n in [3, 2] {
+            // the soil over the rooms (the memory pipe), the floors, the boiler line
+            let need = 12 + n * 37 + 20;
+            let sky = (1..self.rows).rev().find(|&g| ground(g * 4) + need <= self.rows * 4).unwrap_or(1);
+            if sky >= 12 || n == 2 {
+                return LiveSize { floors: n as u8, sky, ..self };
+            }
+        }
+        self
     }
     pub fn with_crust(self, crust: Option<i32>) -> LiveSize {
         LiveSize { crust, ..self }
@@ -124,6 +145,9 @@ impl LiveSize {
     }
     /// The Sky Garden's rows at the top of the scene.
     pub fn garden_rows(self) -> i32 {
+        if self.floors > 0 {
+            return self.sky;
+        }
         (if self.full { 14 } else { 12 }) + self.rows - self.base().rows
     }
     /// The board's place (cells: x0, y0, x1, y1) in the scene.
@@ -135,6 +159,11 @@ impl LiveSize {
 }
 
 fn rw_of(z: LiveSize) -> Rw {
+    if z.floors > 0 {
+        let (w, h, n) = (z.cols * 2, z.rows * 4, z.floors as i32);
+        let top = h - 20 - n * 37;
+        return rw_open(w, h, z.crust.unwrap_or(top - 12).min(top - 10), n);
+    }
     let b = z.base();
     let mut rw = if z.full { rw_full(56) } else { rw_mid(48) };
     let (dx, dy) = ((z.cols - b.cols) * 2, (z.rows - b.rows) * 4);
@@ -334,6 +363,17 @@ impl Live {
         let top = rw.tiers.iter().find(|q| a.y as i32 <= q.1 + 1).map_or(rw.crust, |q| q.0);
         Some((a.x, a.y, top))
     }
+    /// Whether `id` is in its place in the porch.
+    pub fn in_porch(&self, id: &str, t: f64) -> bool {
+        let Some(i) = self.ids.iter().position(|x| x == id) else { return false };
+        self.sim.as_ref().is_some_and(|s| { let a = s.at(i, t); a.st == St::Parked && a.room == R::Front })
+    }
+    /// The room agent `id` is in: its inside (standard px: x0, ceiling, x1, floor).
+    pub fn inside(&self, id: &str, t: f64) -> Option<(i32, i32, i32, i32)> {
+        let (x, y, _) = self.sprite(id, t)?;
+        let q = self.rw.as_ref()?.rooms.iter().find(|q| x as i32 >= q.x0 && (x as i32) < q.x1 && y as i32 > q.ceil && y as i32 <= q.fy + 1)?;
+        Some((q.x0 + 3, q.ceil + 3, q.x1 - 3, q.fy))
+    }
     /// Start the walking world over, everyone in their place (where they already are, if they
     /// were placed before: nobody jumps; `snap`, calm: the porch straight into ticket order).
     fn rebuild(&mut self, t: f64, snap: bool) {
@@ -515,7 +555,7 @@ pub(crate) fn live_frame(l: &mut Live, z: LiveSize, k: i32, agents: &[LiveAg], m
         let rw = rw_of(z);
         // (the same set of rooms, only moved: everyone keeps their seat, carried with the rooms;
         // a different set starts the world over)
-        let carry = l.sim.is_some() && l.rw.as_ref().is_some_and(|o| o.z == rw.z && o.rooms.len() == rw.rooms.len());
+        let carry = l.sim.is_some() && l.rw.as_ref().is_some_and(|o| o.z == rw.z && o.open == rw.open && o.rooms.len() == rw.rooms.len());
         l.rw = Some(rw);
         l.ground = Ground::paint(l.rw.as_ref().unwrap(), z, k);
         if carry {
@@ -720,7 +760,7 @@ pub(crate) fn live_frame(l: &mut Live, z: LiveSize, k: i32, agents: &[LiveAg], m
     s.rw_heat(&cx);
     s.rw_boiler(&cx);
     if k == 2 {
-        hd_finish(&mut s.cv, (0, rw.boil.1, rw.vault.0, rw.boil.3), None);
+        hd_finish(&mut s.cv, (0, rw.boil.1, rw.gx, rw.boil.3), None);
     }
     lap.at("boiler");
     s.rw_flask(&cx);
@@ -1259,5 +1299,60 @@ mod env_tests {
         }
         assert_eq!(night_of(13.0), 0.0);
         assert_eq!(night_of(23.0), 1.0);
+    }
+}
+
+#[cfg(test)]
+mod open_tests {
+    use super::*;
+    /// (prototype) Rooms across the whole underground, at every window the smaller layout takes:
+    /// nine rooms on three floors or seven on two, side by side with no gap, every seat inside
+    /// its room, no two at one height in each other's way, and a way from the hatch to each.
+    #[test]
+    fn open_rooms_hold_at_every_size() {
+        for hd in [false, true] {
+            for cols in 120..200 {
+                for rows in 35..100 {
+                    let ground = |h: i32| crate::ui::works::garden_ground(h, hd, 1) + hd as i32;
+                    let z = LiveSize::fit(cols, rows).unwrap().opened(ground);
+                    let z = z.with_crust(Some(z.crust_under(ground)));
+                    let rw = rw_of(z);
+                    let at = format!("{cols}x{rows} hd={hd}");
+                    assert_eq!(rw.rooms.len(), if z.floors == 3 { 9 } else { 7 }, "{at}");
+                    assert!(rw.tiers[0].0 - rw.crust >= 8, "{at}: no soil over the rooms");
+                    for t in &rw.tiers {
+                        let mut x = 0;
+                        for q in rw.rooms.iter().filter(|q| q.fy == t.1) {
+                            assert_eq!(q.x0, x, "{at}: a gap before the {}", q.name);
+                            x = q.x1;
+                            for (i, s) in q.spots.iter().enumerate() {
+                                assert!(s.0 >= q.x0 + 5 && s.0 <= q.x1 - 5, "{at}: {} seat {i} at {} in {}..{}", q.name, s.0, q.x0, q.x1);
+                                for (j, o) in q.spots.iter().enumerate().skip(i + 1) {
+                                    let bunks = matches!(q.kinds[i], Seat::Bunk(_)) && q.kinds[i] != q.kinds[j];
+                                    let hall = q.kinds[i] == Seat::Hall || q.kinds[j] == Seat::Hall;
+                                    assert!(bunks || hall || s.1 != o.1 || (s.0 - o.0).abs() >= 12, "{at}: {} seats {i} and {j}", q.name);
+                                }
+                            }
+                        }
+                        assert_eq!(x, rw.w, "{at}: the floor stops short");
+                    }
+                    let w = rw.world();
+                    let mut seen = vec![w.gate];
+                    let mut k = 0;
+                    while k < seen.len() {
+                        let a = seen[k];
+                        // (an edge one way only: from its first end)
+                        for e in &w.e {
+                            let to = if e.0 == a { e.1 } else if e.1 == a && !e.3 { e.0 } else { continue };
+                            if !seen.contains(&to) {
+                                seen.push(to);
+                            }
+                        }
+                        k += 1;
+                    }
+                    assert!(w.spots.values().all(|n| seen.contains(n)), "{at}: a seat no one can walk to");
+                }
+            }
+        }
     }
 }

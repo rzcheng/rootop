@@ -154,7 +154,7 @@ impl Sc {
 impl Sc {
     fn rw_vein(&mut self, cx: &Cx) {
         // the sap vein: down the cabinet's side and along to the flask; fixed spacing and speed, only size says how fast
-        { let b = board(cx.rw); let vx = if cx.rw.rooms_x1() > cx.rw.vault.0 { 149 } else { cx.rw.vault.0 }; let (vy0, vy1) = (if vx == 149 { cx.rw.vault.3 } else { b.top }, cx.rw.boil.1 + 1); let fx = cx.rw.vault.2 - 26;
+        { let b = board(cx.rw); let vx = if cx.rw.open { cx.rw.gx } else if cx.rw.rooms_x1() > cx.rw.vault.0 { 149 } else { cx.rw.vault.0 }; let (vy0, vy1) = (if cx.rw.open { cx.rw.boil.1 } else if vx == 149 { cx.rw.vault.3 } else { b.top }, cx.rw.boil.1 + 1); let fx = cx.rw.vault.2 - 26;
           self.r(vx - 1, vy0, vx + 2, vy1 + 2, ROOT[0]); self.r(vx, vy0, vx + 1, vy1 + 1, mix(GLASS_IN, INK, 0.3)); self.r(vx - 1, vy1 - 1, fx + 2, vy1 + 2, ROOT[0]); self.r(vx, vy1, fx + 1, vy1 + 1, mix(GLASS_IN, INK, 0.3));
           let rate: f32 = cx.ags.iter().enumerate().filter(|(i, _)| cx.ats[*i].act == Act::Work && cx.ats[*i].st != St::Out).map(|(_, a)| a.s.rate).sum();
           if rate > 0.0 { let sz = bead_sz(rate / 8.0); let (l1, l2) = ((vy1 - vy0) as f64, (fx - vx) as f64); let l = l1 + l2; let mut j = 0.0;

@@ -129,7 +129,7 @@ struct Rm4 { r: R, name: &'static str, x0: i32, x1: i32, ceil: i32, fy: i32, spo
 #[derive(Clone)]
 struct Shaft { x: i32, top: i32, bot: i32, k: Ek }
 #[derive(Clone)]
-struct Rw { w: i32, h: i32, crust: i32, gy: i32, tiers: Vec<(i32, i32)>, rooms: Vec<Rm4>, vault: (i32, i32, i32, i32), boil: (i32, i32, i32, i32), shafts: Vec<Shaft>, hatch: i32, trunk: i32, vent: i32, scope: i32, z: Sz4 }
+struct Rw { w: i32, h: i32, crust: i32, gy: i32, tiers: Vec<(i32, i32)>, rooms: Vec<Rm4>, vault: (i32, i32, i32, i32), boil: (i32, i32, i32, i32), shafts: Vec<Shaft>, hatch: i32, trunk: i32, vent: i32, scope: i32, z: Sz4, /** (prototype) rooms across the whole underground, no board in it */ open: bool, /** where the boiler line ends and the flask begins */ gx: i32 }
 #[derive(Clone, Copy, PartialEq, Debug)]
 enum Sz4 { Full, Mid }
 fn sp(xs: &[i32], fy: i32) -> Vec<(i32, i32)> { xs.iter().map(|&x| (x, fy)).collect() }
@@ -171,7 +171,7 @@ fn rw_full(gy: i32) -> Rw {
         ],
         vault: (292, 56, 400, 185), boil: (0, 185, 400, 208),
         shafts: vec![Shaft { x: 100, top: a.1, bot: b.1, k: Ek::Climb }, Shaft { x: 282, top: a.1, bot: b.1, k: Ek::Pole }, Shaft { x: 198, top: b.1, bot: c.1, k: Ek::Climb }, Shaft { x: 8, top: b.1, bot: c.1, k: Ek::Pole }],
-        hatch: 22, trunk: 364, vent: 246, scope: 111, z: Sz4::Full }
+        hatch: 22, trunk: 364, vent: 246, scope: 111, z: Sz4::Full, open: false, gx: 292 }
 }
 /// 120x40: two tiers, the rooms merged
 fn rw_mid(gy: i32) -> Rw {
@@ -186,7 +186,66 @@ fn rw_mid(gy: i32) -> Rw {
         ],
         vault: (152, 46, 240, 128), boil: (0, 128, 240, 148),
         shafts: vec![Shaft { x: 92, top: a.1, bot: b.1, k: Ek::Climb }, Shaft { x: 144, top: a.1, bot: b.1, k: Ek::Pole }],
-        hatch: 12, trunk: 214, vent: 120, scope: 0, z: Sz4::Mid }
+        hatch: 12, trunk: 214, vent: 120, scope: 0, z: Sz4::Mid, open: false, gx: 152 }
+}
+/// (prototype) The seats of a room `w` px wide in the open plan, from its left wall: the same
+/// stagings as the design's, less what a narrower room has no space for.
+fn open_seats(r: R, w: i32, dorm: bool) -> Vec<(i32, i32, Seat, i8)> {
+    use Seat::*;
+    let mut v = vec![];
+    match r {
+        R::Front => {
+            let end = if w > 80 { w - 22 } else { w - 7 };
+            let front: Vec<i32> = (0..5).map(|i| 20 + 14 * i).filter(|&x| x <= end).collect();
+            v.extend(front.iter().map(|&x| (x, 0, Counter, 0)));
+            v.extend(front.windows(2).map(|p| ((p[0] + p[1]) / 2, 11, Step, 0)));
+            v.extend([(5, 0, Hall, 1), (12, 14, Hall, 0)]);
+        }
+        R::Web => { v.extend([(18, 3, Scope, -1), (34, 0, Wire, 1)]); if w >= 64 { v.push((49, 0, Wire, -1)); } }
+        R::Study => { v.extend([(22, 0, Chair, 1), (48, 4, Board, 1)]); if w >= 90 { v.push((w - 14, 0, Lectern, -1)); } v.extend([(64, 0, Floor, -1), (8, 9, Shelf, -1)]); }
+        R::Press => { v.extend([(18, 0, Stool, 1), (34, 0, Stool, -1), (50, 0, PressBar, 0), (66, 6, Case, -1)]); if w >= 90 { v.push((w - 10, 14, Line, -1)); } }
+        R::Shop => { v.extend([(58, 0, Anvil, 1), (10, 0, Bench, 1), (26, 4, Bench, -1)]); if w >= 84 { v.push((72, 0, Vice, 1)); } v.push((42, 3, Crate, 0)); if w >= 94 { v.push((80, 10, Ladder, -1)); } }
+        R::Meet => v.extend([(12, 0, Table, 1), (46, 0, Table, -1), (22, 5, Table, 0), (36, 5, Table, 0)]),
+        R::Engine => { v.extend([(24, 0, Stoke, 1), (48, 12, Gauge, 1), (if w >= 100 { 64 } else { 58 }, 0, Stoke, 1)]); if w >= 112 { v.push((w - 28, 0, Stoke, -1)); } }
+        R::Lounge => { v.extend([(24, 4, Rock, 0), (10, 3, Edge, 1), (38, 0, Water, -1)]); if w >= 66 { v.push((54, 0, Water, -1)); } if !dorm { v.push((12, 13, Mat, 0)); } }
+        R::Dorm => {
+            let n = ((w - 2) / 25).clamp(2, 4); let st = (w - 4) / n; let x = |i: i32| 2 + st / 2 + i * st;
+            for i in 0..n { v.push((x(i), 0, Bunk(i % 2 == 1), 0)); }
+            for i in 0..n { v.push((x(i), 0, Bunk(i % 2 == 0), 0)); }
+        }
+        R::Out => {}
+    }
+    v
+}
+/// (prototype) Rooms across the whole underground: `n` floors (2 or 3) in a scene `w` × `h` std
+/// px, under the turf at `crust`. Three floors hold all nine rooms, each with its own furniture;
+/// two hold seven. Their places depend on the window alone, never on who is here.
+fn rw_open(w: i32, h: i32, crust: i32, n: i32) -> Rw {
+    const TH: i32 = 32;
+    let boil = (0, h - 20, w, h);
+    let tiers: Vec<(i32, i32)> = (0..n).map(|i| { let f = h - 25 - (n - 1 - i) * (TH + 5); (f - TH, f) }).collect();
+    let e = w - 240;
+    let (plan, shafts): (Vec<Vec<(R, &'static str, i32)>>, Vec<(i32, Ek)>) = if n == 3 {
+        let (a, b) = (92 + e * 3 / 8, 156 + e / 2);
+        (vec![vec![(R::Front, "bell porch", a), (R::Web, "periscope", b), (R::Study, "study", w)],
+              vec![(R::Shop, "workshop", a - 2), (R::Meet, "hive", b), (R::Press, "press", w)],
+              vec![(R::Engine, "engine", 88 + e / 2), (R::Lounge, "hot spring", b + 14), (R::Dorm, "dorm", w)]],
+         vec![(a - 6, Ek::Climb), (b + 7, Ek::Climb)])
+    } else {
+        let x = |v: i32| v * w / 240;
+        (vec![vec![(R::Front, "bell porch", x(56)), (R::Web, "periscope", x(112)), (R::Lounge, "hot spring", x(164)), (R::Study, "study", w)],
+              vec![(R::Engine, "engine", x(88)), (R::Shop, "workshop", x(164)), (R::Press, "press", w)]],
+         vec![(x(164) - 6, Ek::Climb)])
+    };
+    let mut rooms = vec![]; let mut scope = 0;
+    for (ti, row) in plan.iter().enumerate() { let mut x0 = 0;
+        for &(r, name, x1) in row {
+            let seats: Vec<_> = open_seats(r, x1 - x0, n == 3).into_iter().map(|s| (s.0 + x0, s.1, s.2, s.3)).collect();
+            if r == R::Web { scope = x0 + 7; }
+            rooms.push(rm4(r, name, x0, x1, tiers[ti], &seats)); x0 = x1;
+        } }
+    let shafts = shafts.iter().enumerate().map(|(i, &(x, k))| Shaft { x, top: tiers[i].1, bot: tiers[i + 1].1, k }).collect();
+    Rw { w, h, crust, gy: crust + 4, tiers, rooms, vault: (w - 6, crust, w, crust), boil, shafts, hatch: 12, trunk: w - 26, vent: 0, scope, z: Sz4::Mid, open: true, gx: 152 + e / 4 }
 }
 /// where a room's work goes when the layout has merged it
 fn rmap(z: Sz4, r: R) -> R { match z { Sz4::Full => r, Sz4::Mid => match r { R::Press | R::Engine | R::Meet | R::Shop => R::Shop, R::Web | R::Study => R::Study, R::Dorm | R::Lounge => R::Lounge, x => x } } }
