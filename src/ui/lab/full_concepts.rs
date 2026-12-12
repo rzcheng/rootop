@@ -2,8 +2,8 @@
 #![allow(dead_code, clippy::all, unused_variables, unused_mut)]
 use super::super::super::canvas::Canvas;
 use super::super::super::hd::px::{Rgb, Spr, WHITE, hx, mix};
-use super::super::{self as lab, *};
 use super::*;
+use crate::ui::lab::{self, *};
 
 const TXT: Rgb = hx(0xEFEDE2);
 const SEC: Rgb = hx(0xB4B2A9);
