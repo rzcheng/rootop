@@ -284,9 +284,10 @@ fn rail(p: &mut Pen, mut px: Option<&mut Px>, f: &Frame, hits: &mut Vec<(Rect, u
         p.put_bg(x0 + 2, g.rail_y, "● all clear · no one waits", CLEAR_T, PAGE, false);
         return;
     }
+    let nrow = nrow / g.th as usize;
     let show = if tk.len() > nrow { nrow - 1 } else { tk.len() };
     for (j, &i) in tk.iter().take(show).enumerate() {
-        let y = g.rail_y + j as u16;
+        let y = g.rail_y + j as u16 * g.th;
         let a = &f.b.agents[i];
         let age = a.wait_age(f.now);
         let ac = age_c(age);
@@ -297,15 +298,15 @@ fn rail(p: &mut Pen, mut px: Option<&mut Px>, f: &Frame, hits: &mut Vec<(Rect, u
         let bg = if picked { mix(TICKET, LINE, 0.12) } else { TICKET };
         if let Some(px) = px.as_deref_mut() {
             let (sx0, sx1, sy) = (x0 as i32 * 2, x1 as i32 * 2, y as i32 * 4);
-            px.r(sx0, sy, sx1, sy + 4, bg);
+            px.r(sx0, sy, sx1, sy + 4 * g.th as i32, bg);
             px.r(sx0, sy, sx1, sy + 1, mix(bg, hex(0xffe8c0), 0.06));
-            px.r(sx0, sy, sx0 + 1, sy + 4, ac);
+            px.r(sx0, sy, sx0 + 1, sy + 4 * g.th as i32, ac);
             // its clip, up to the rail (in the cell left of the number)
             let cx = sx0 + 1;
             px.r(cx, g.bar_y as i32 * 4 + 3, cx + 1, sy + 1, BRASS[1]);
             px.r(cx - 1, sy, cx + 2, sy + 1, BRASS[2]);
             if picked {
-                frame_px(px, (sx0 - 1, sy - 1, sx1 + 1, sy + 5), LINE);
+                frame_px(px, (sx0 - 1, sy - 1, sx1 + 1, sy + 4 * g.th as i32 + 1), LINE);
             }
         }
         p.put_bg(x0, y, &" ".repeat((x1 - x0) as usize), TXT, bg, false);
@@ -325,6 +326,26 @@ fn rail(p: &mut Pen, mut px: Option<&mut Px>, f: &Frame, hits: &mut Vec<(Rect, u
             bg,
             true,
         );
+        if g.th > 1 {
+            let ages = board::age(age);
+            let aw = ages.chars().count() as u16;
+            p.put_bg(x0, y + 1, &" ".repeat((x1 - x0) as usize), TXT, bg, false);
+            p.put_bg(
+                x0 + 6,
+                y,
+                &pad(
+                    &if a.name.chars().count() as u16 + aw + 9 <= x1 - x0 { a.name.clone() } else { terse(&a.name) },
+                    (x1 - x0).saturating_sub(aw + 9) as usize,
+                ),
+                TXT,
+                bg,
+                true,
+            );
+            p.put_bg(x1 - 1 - aw, y, &ages, ac, bg, false);
+            p.put_bg(x0 + 6, y + 1, &pad(&line, (x1 - x0).saturating_sub(7) as usize), if ask { CHALK } else { SEC }, bg, false);
+            hits.push((Rect { x: p.area.x + x0, y: p.area.y + y, width: x1 - x0, height: 2 }, i));
+            continue;
+        }
         let mut x = x0 + 6;
         x = p.put_bg(x, y, &pad(&terse(&a.name), g.name_w as usize), TXT, bg, ask) + 1;
         if g.proj_w > 0 {
@@ -366,6 +387,10 @@ fn cabinet(p: &mut Pen, mut px: Option<&mut Px>, f: &Frame, hits: &mut Vec<(Rect
         for &c in &g.cols {
             px.r(c as i32 * 2 - 1, g.cab_y as i32 * 4 - 1, (c + dw) as i32 * 2 + 1, g.cab_bot as i32 * 4, CARCASS);
         }
+        if g.fit {
+            // the board's foot: it ends here, on the rooms
+            px.r(2, g.h as i32 * 4 - 1, g.w as i32 * 2 - 2, g.h as i32 * 4, WOOD[0]);
+        }
         let ly = g.cab_y as i32 * 4 - 3;
         px.r(2, ly, g.w as i32 * 2 - 2, ly + 1, WOOD[1]);
         px.r(2, ly + 1, g.w as i32 * 2 - 2, ly + 2, WOOD[0]);
@@ -377,6 +402,9 @@ fn cabinet(p: &mut Pen, mut px: Option<&mut Px>, f: &Frame, hits: &mut Vec<(Rect
         for r in 0..g.dh {
             p.put_bg(x, y + r, &" ".repeat(dw as usize), FAINT, SPARE, false);
         }
+    }
+    if let Some(d) = f.pl.doors {
+        doors(p, px.as_deref_mut(), f, d);
     }
     for &(x, y, gi) in &f.pl.heads {
         let grp = &f.b.groups[gi];
@@ -430,6 +458,112 @@ fn spare_px(px: &mut Px, x: u16, y: u16, dw: u16, dh: u16) {
     px.r(kx - 2, ky - 1, kx + 2, ky, hex(0x3a2c1c));
 }
 
+/// What no drawer needs: a pair of closed cupboard doors (over an empty board, with a word on
+/// what goes there).
+fn doors(p: &mut Pen, px: Option<&mut Px>, f: &Frame, (x, y, w, h): (u16, u16, u16, u16)) {
+    let face = mix(SPARE, FACE, 0.5);
+    for r in 0..h {
+        p.put_bg(x, y + r, &" ".repeat(w as usize), FAINT, face, false);
+    }
+    if let Some(px) = px {
+        let (x0, y0, x1, y1) = (x as i32 * 2, y as i32 * 4, (x + w) as i32 * 2, (y + h) as i32 * 4 - 1);
+        let (lit, dark) = (mix(face, hex(0xffe8c0), 0.12), mix(face, INK, 0.5));
+        px.r(x0, y0, x1, y1 + 1, CARCASS);
+        let mid = (x0 + x1) / 2;
+        for (a, b) in [(x0, mid), (mid + 1, x1)] {
+            px.r(a, y0 + 1, b, y1, face);
+            px.r(a, y0 + 1, b, y0 + 2, lit);
+            px.r(a, y1 - 1, b, y1, dark);
+            // a panel let into each door, planks in it
+            let (pa, pb, pt, pu) = (a + 3, b - 3, y0 + 4, y1 - 3);
+            if pu > pt + 2 {
+                px.r(pa, pt, pb, pu, mix(face, INK, 0.22));
+                px.r(pa, pt, pb, pt + 1, dark);
+                px.r(pa, pt, pa + 1, pu, dark);
+                px.r(pa, pu - 1, pb, pu, lit);
+                for gx in (pa + 6..pb - 2).step_by(7) {
+                    px.r(gx, pt + 1, gx + 1, pu - 1, mix(face, INK, 0.36));
+                }
+            }
+        }
+        // a brass ring on each, at the middle
+        let ky = if f.b.agents.is_empty() { y1 - 6 } else { (y0 + y1) / 2 };
+        for kx in [mid - 2, mid + 2] {
+            px.r(kx, ky - 1, kx + 1, ky + 1, BRASS[2]);
+            px.r(kx, ky + 1, kx + 1, ky + 2, BRASS[0]);
+        }
+    }
+    if f.b.agents.is_empty() && h >= 2 {
+        let y = y + h / 2 - 1;
+        for (k, (s, c)) in [("no agents running", SEC), ("start one and it gets a drawer here", DIM)].iter().enumerate() {
+            let n = s.chars().count() as u16;
+            if n + 2 <= w {
+                p.put_bg(x + (w - n) / 2 - 1, y + k as u16, &format!(" {s} "), *c, CARCASS, false);
+            }
+        }
+    }
+}
+
+/// A drawer as wide as the board: the whole name; its project, what it does and its context;
+/// then, with the room, what it last said and its branch, model and spend.
+fn wide_drawer(p: &mut Pen, px: Option<&mut Px>, f: &Frame, i: usize, a: &Agent, (x, y): (u16, u16)) {
+    let g = f.g;
+    let dw = g.cw - 1;
+    let (wait, age, picked) = (a.waiting().is_some(), a.wait_age(f.now), f.sel == Some(i));
+    let face = if wait { mix(FACE, age_c(age), 0.16) } else { FACE };
+    let face = if picked { mix(face, LINE, 0.10) } else { face };
+    let lamp = f.lamps.get(i).copied().unwrap_or_else(|| lamp_c(a, f.now));
+    for r in 0..g.dh {
+        p.put_bg(x, y + r, &" ".repeat(dw as usize), TXT, face, false);
+    }
+    match px {
+        Some(px) => drawer_px(px, f, i, a, (x, y), face, lamp, lamp_on(a, f.t, f.calm)),
+        None => vial_cells(p, a, (x, y), g.dh, face),
+    }
+    let (tx, end) = (x + 4, x + dw - 1);
+    // a line: words on the left (cut to fit), one thing on the right
+    let line = |p: &mut Pen, r: u16, left: &[(String, Rgb, bool)], right: (String, Rgb)| {
+        let n = right.0.chars().count() as u16;
+        let stop = if n > 0 { end.saturating_sub(n + 1) } else { end };
+        let mut xx = tx;
+        for (s, c, bold) in left {
+            if xx >= stop {
+                break;
+            }
+            xx = p.put_bg(xx, y + r, &pad(s, s.chars().count().min((stop - xx) as usize)), *c, face, *bold);
+        }
+        p.put_bg(end - n, y + r, &right.0, right.1, face, false);
+    };
+    let napping = a.doing == Doing::Nap;
+    let nc = if matches!(a.prob, Prob::Crashed(_)) {
+        FAINT
+    } else if napping {
+        DIM
+    } else {
+        TXT
+    };
+    let ((s2, c2), _) = status(a, f.now);
+    let ctx = a.ctx.map_or((String::new(), DIM), |c| (format!("ctx {:.0}%", c * 100.0), ctx_c(c)));
+    let fits = a.name.chars().count() + s2.chars().count() < (end - tx) as usize;
+    line(p, 0, &[(if fits { a.name.clone() } else { terse(&a.name) }, nc, wait)], (s2, c2));
+    line(p, 1, &[(a.project.clone(), SEC, false), (format!(" · {}", a.model), DIM, false)], ctx);
+    if g.dh > 2 {
+        let said = match a.last_msg.as_deref() {
+            Some(m) => format!("\"{m}\""),
+            None => format!("{} reports no messages", a.provider),
+        };
+        line(p, 2, &[(said, DIM, false)], (String::new(), DIM));
+    }
+    if g.dh > 3 {
+        let run = crate::fmt::dur(f.now - a.first);
+        let sp = match a.cost {
+            Some(c) if f.show_cost => format!("≈{} · {run}", board::money(c)),
+            _ => run,
+        };
+        line(p, 3, &[(a.branch.clone().unwrap_or_default(), FAINT, false)], (sp, DIM));
+    }
+}
+
 /// A drawer's second word (two-row drawers) and its right-hand tag (one-line drawers).
 pub fn status(a: &Agent, now: f64) -> ((String, Rgb), (String, Rgb)) {
     let ctx = a.ctx.map(|c| (format!("{:.0}%", c * 100.0), ctx_c(c)));
@@ -467,6 +601,10 @@ fn drawer(p: &mut Pen, px: Option<&mut Px>, f: &Frame, i: usize, a: &Agent, (x, 
     let dw = g.cw - 1;
     let wait = a.waiting().is_some();
     let age = a.wait_age(f.now);
+    if g.wide {
+        wide_drawer(p, px, f, i, a, (x, y));
+        return;
+    }
     let picked = f.sel == Some(i);
     let face = if wait { mix(FACE, age_c(age), 0.16) } else { FACE };
     let face = if picked { mix(face, LINE, 0.10) } else { face };

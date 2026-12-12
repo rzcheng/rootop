@@ -22,6 +22,7 @@
 pub mod board;
 pub mod demo;
 mod draw;
+mod fit;
 pub mod layout;
 mod text;
 
@@ -289,6 +290,25 @@ pub fn draw(p: &mut Pen, inp: &Inputs, v: &mut View) {
     } else {
         None
     };
+    // (prototype) the board that fits: which tiers it leaves to the rooms
+    let mut fitted = None;
+    let scene = scene.map(|z| {
+        rw::OPEN_BOARD.with(|o| o.set(fit::cab() == fit::Cab::Fit));
+        let rows = |open: u8| {
+            let v = z.with_open(open).vault();
+            (v.3 - v.1).max(0) as u16
+        };
+        let bw = w - z.vault().0 as u16;
+        let (stages, grow): (Vec<(u8, u16)>, u16) = match fit::cab() {
+            fit::Cab::Now => return z,
+            fit::Cab::Big => (vec![(0, rows(0))], 8),
+            fit::Cab::Fit if z.full => (vec![(0, rows(0))], 4),
+            fit::Cab::Fit => ([2u8, 1, 0].iter().map(|&o| (o, rows(o))).filter(|s| s.1 >= 8).collect(), 4),
+        };
+        let (open, g, pl) = fit::plan(bw, &stages, z.full, grow, &b);
+        fitted = Some((g, pl));
+        z.with_open(open)
+    });
     let hits = if let Some(z) = scene {
         // one top line across; under it the Rootworks: the Sky Garden, the rooms over the kilns,
         // and the board in the scene's vault on the right
@@ -325,7 +345,7 @@ pub fn draw(p: &mut Pen, inp: &Inputs, v: &mut View) {
         // the board, in the vault (and on to the right edge)
         let (vx0, vy0, _, vy1) = z.vault();
         let (bx, by, bw, bh) = (vx0 as u16, vy0 as u16, w - vx0 as u16, (vy1 - vy0) as u16);
-        let (g, pl) = layout::fit_scene(bw, bh, z.full, &b);
+        let (g, pl) = fitted.take().unwrap_or_else(|| layout::fit_scene(bw, bh, z.full, &b));
         let fr =
             draw::Frame { b: &b, g: &g, pl: &pl, now, t: inp.t, calm: inp.calm, sel, lamps: &lamp_cols, show_cost: inp.show_cost, top: false, card: false };
         v.board_art.resize(bw as i32 * 2 * k, bh as i32 * 4 * k);
@@ -471,6 +491,9 @@ pub fn draw_view(buf: &mut Buffer, area: Rect, app: &mut App, fade: f32) {
     let now = if app.script.is_some() { demo_now(app.m.snap.when) } else { app.m.snap.when };
     let crowd = app.script.as_ref().map(|_| {
         let mut c = demo::crowd(now);
+        if let Some(n) = std::env::var("ROOTOP_DEMO_AGENTS").ok().and_then(|v| v.parse().ok()) {
+            demo::set_agents(&mut c, n);
+        }
         if let Some(n) = std::env::var("ROOTOP_DEMO_WAITERS").ok().and_then(|v| v.parse().ok()) {
             demo::set_waiters(&mut c.0, n, now);
         }

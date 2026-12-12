@@ -50,7 +50,7 @@ impl Sc {
         let nq = qz(self.nf);
         for (lx, ly, seats) in lamps(q) {
             let n = seats.iter().map(|&i| qz(cx.near(q.spots[i].0, q.spots[i].1))).fold(0.0, f32::max);
-            ls.push(Lt { x: lx as f32 + 0.5, y: (ly + 3) as f32, r: 26.0 - 10.0 * nq, c: col, s: 0.2 * (1.0 - nq) + 0.85 * n });
+            ls.push(Lt { x: lx as f32 + 0.5, y: (ly + 3) as f32, r: 26.0 - 10.0 * nq, c: col, s: (if q.r == R::Press && cx.rw.z == Sz4::Mid { 0.45 } else { 0.2 }) * (1.0 - nq) + (0.85 * n) });
         }
         for &(sx, fy) in &q.spots {
             let n = qz(cx.near(sx, fy));

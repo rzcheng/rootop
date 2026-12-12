@@ -191,6 +191,24 @@ fn rw_mid(gy: i32) -> Rw {
 /// where a room's work goes when the layout has merged it
 fn rmap(z: Sz4, r: R) -> R { match z { Sz4::Full => r, Sz4::Mid => match r { R::Press | R::Engine | R::Meet | R::Shop => R::Shop, R::Web | R::Study => R::Study, R::Dorm | R::Lounge => R::Lounge, x => x } } }
 impl Rw {
+    /// The cabinet uncovers the lowest `open` tiers right of the smaller layout's rooms: the
+    /// engine on the bottom one, the press on the one over it. The board ends over them.
+    fn annex(&mut self, open: u8) {
+        use Seat::*;
+        if self.z != Sz4::Mid || open == 0 { return; }
+        let (x0, x1) = (148, self.w); let (a, b) = (self.tiers[0], self.tiers[1]);
+        let e = x1 - x0;
+        self.rooms.push(rm4(R::Engine, "engine", x0, x1, b, &[(x0 + 24, 0, Stoke, 1), (x0 + 48, 12, Gauge, 1), (x0 + 62, 0, Stoke, 1), (x0 + e - 24, 0, Stoke, -1)]));
+        self.vault.3 = b.0 - 3;
+        if open > 1 {
+            self.rooms.push(rm4(R::Press, "press", x0, x1, a, &[(x0 + 20, 0, Stool, 1), (x0 + 36, 0, Stool, -1), (x0 + 52, 0, PressBar, 0), (x0 + 68, 6, Case, -1), (x0 + e - 10, 14, Line, -1)]));
+            self.vault.3 = a.0 - 2;
+        }
+    }
+    /// how far right the rooms go
+    fn rooms_x1(&self) -> i32 { self.rooms.iter().map(|q| q.x1).max().unwrap_or(0).max(self.vault.0) }
+    /// the room a kind of work goes to here
+    fn map(&self, r: R) -> R { if self.room(r).is_some() { r } else { rmap(self.z, r) } }
     fn room(&self, r: R) -> Option<&Rm4> { self.rooms.iter().find(|q| q.r == r) }
     fn world(&self) -> World {
         let mut w = World::small(10.0, 10.0);
