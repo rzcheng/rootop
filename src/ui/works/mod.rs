@@ -24,6 +24,7 @@ pub mod demo;
 mod draw;
 mod fit;
 pub mod layout;
+mod rooms;
 mod text;
 
 use crate::ui::App;
@@ -60,6 +61,8 @@ pub struct View {
     board_art: Canvas,
     /// the Sky Garden shows over the rooms (last frame)
     pub garden_on: bool,
+    /// (prototype) the whole list is open over the rooms
+    pub all: bool,
     /// the Rootworks scene, between frames
     live: rw::Live,
 }
@@ -81,6 +84,7 @@ impl Default for View {
             moves: false,
             board_art: Canvas::new(1, 1),
             garden_on: false,
+            all: false,
             live: rw::Live::default(),
         }
     }
@@ -126,6 +130,16 @@ use crate::ui::lab::rw;
 pub fn scene_size(w: u16, h: u16) -> Option<rw::LiveSize> {
     // (the top line takes a row)
     rw::LiveSize::fit(w as i32, h as i32 - 1)
+}
+
+/// (prototype) The same, with rooms across the whole underground when that is on: `ground`, how
+/// the Sky Garden lays out its ground (HD, density).
+fn scene_open(w: u16, h: u16, ground: Option<(bool, i32)>) -> Option<rw::LiveSize> {
+    let z = scene_size(w, h)?;
+    Some(match ground {
+        Some((hd, d)) if rooms::on() => z.opened(|h| garden_ground(h, hd, d) + hd as i32),
+        _ => z,
+    })
 }
 
 /// The agents as the scene needs them.
@@ -286,7 +300,7 @@ pub fn draw(p: &mut Pen, inp: &Inputs, v: &mut View) {
     let (w, h) = (p.area.width, p.area.height);
     let mode = layout::mode(w, h);
     let scene = if inp.graphics {
-        scene_size(w, h).map(|z| z.with_crust(inp.ground.map(|(hd, d)| z.crust_under(|h| garden_ground(h, hd, d) + hd as i32))))
+        scene_open(w, h, inp.ground).map(|z| z.with_crust(inp.ground.map(|(hd, d)| z.crust_under(|h| garden_ground(h, hd, d) + hd as i32))))
     } else {
         None
     };
@@ -300,7 +314,8 @@ pub fn draw(p: &mut Pen, inp: &Inputs, v: &mut View) {
         };
         let bw = w - z.vault().0 as u16;
         let (stages, grow): (Vec<(u8, u16)>, u16) = match fit::cab() {
-            fit::Cab::Now => return z,
+            _ if z.floors > 0 => return z,
+            fit::Cab::Now | fit::Cab::List | fit::Cab::Tags => return z,
             fit::Cab::Big => (vec![(0, rows(0))], 8),
             fit::Cab::Fit if z.full => (vec![(0, rows(0))], 4),
             fit::Cab::Fit => ([2u8, 1, 0].iter().map(|&o| (o, rows(o))).filter(|s| s.1 >= 8).collect(), 4),
@@ -343,16 +358,17 @@ pub fn draw(p: &mut Pen, inp: &Inputs, v: &mut View) {
             v.art.px[d..d + n].copy_from_slice(&sc.px[s0..s0 + n]);
         }
         // the board, in the vault (and on to the right edge)
-        let (vx0, vy0, _, vy1) = z.vault();
-        let (bx, by, bw, bh) = (vx0 as u16, vy0 as u16, w - vx0 as u16, (vy1 - vy0) as u16);
+        let open = z.floors > 0;
+        let (vx0, vy0, _, vy1) = if open { (w as i32, 0, 0, 20) } else { z.vault() };
+        let (bx, by, bw, bh) = (vx0 as u16, vy0 as u16, if open { 44 } else { w - vx0 as u16 }, (vy1 - vy0) as u16);
         let (g, pl) = fitted.take().unwrap_or_else(|| layout::fit_scene(bw, bh, z.full, &b));
         let fr =
             draw::Frame { b: &b, g: &g, pl: &pl, now, t: inp.t, calm: inp.calm, sel, lamps: &lamp_cols, show_cost: inp.show_cost, top: false, card: false };
         v.board_art.resize(bw as i32 * 2 * k, bh as i32 * 4 * k);
         let mut sub = Pen { buf: &mut *p.buf, area: Rect { x: p.area.x + bx, y: pic.y + by, width: bw, height: bh }, pal: p.pal, fade: p.fade };
-        let hits = draw::board(&mut sub, Some(&mut draw::Px { cv: &mut v.board_art, k }), &fr);
+        let mut hits = if open { vec![] } else { draw::board(&mut sub, Some(&mut draw::Px { cv: &mut v.board_art, k }), &fr) };
         let (ox, oy, bpw) = ((bx as i32 * 2 * k) as usize, by as i32 * 4 * k, v.board_art.w as usize);
-        for y in 0..v.board_art.h.min(v.art.h - oy) {
+        for y in 0..if open { 0 } else { v.board_art.h.min(v.art.h - oy) } {
             let (d, s0) = ((y + oy) as usize * v.art.w as usize + ox, y as usize * bpw);
             v.art.px[d..d + bpw].copy_from_slice(&v.board_art.px[s0..s0 + bpw]);
         }
@@ -361,7 +377,7 @@ pub fn draw(p: &mut Pen, inp: &Inputs, v: &mut View) {
         let focus = sel.map(|i| {
             let (cw, ch) = (60i32, 8i32);
             let gtop = z.garden_rows();
-            let drawer = pl.drawers[i].map(|(x, y)| ((bx + x) as i32, (by + y) as i32));
+            let drawer = pl.drawers[i].filter(|_| !open).map(|(x, y)| ((bx + x) as i32, (by + y) as i32));
             let sprite = v.live.sprite(&b.agents[i].id, inp.t).map(|(sx, sy, top)| (sx as i32, sy as i32, top));
             let (x, y) = match (sprite, drawer) {
                 (Some((sx, sy, top)), _) => {
@@ -398,7 +414,12 @@ pub fn draw(p: &mut Pen, inp: &Inputs, v: &mut View) {
                 p.over(tx.x as u16, 1 + tx.y as u16, &tx.s, tx.c, tx.bold);
             }
         }
-        if let Some((i, r, sprite, drawer)) = focus {
+        if open {
+            let mut sub = Pen { buf: &mut *p.buf, area: pic, pal: p.pal, fade: p.fade };
+            let f = rooms::Frame { b: &b, now, t: inp.t, calm: inp.calm, sel, lamps: &lamp_cols, sky: z.garden_rows() as u16, open: v.all };
+            hits = rooms::draw(&mut sub, &mut draw::Px { cv: &mut v.art, k }, &f, &v.live);
+        }
+        if let Some((i, r, sprite, drawer)) = focus.filter(|_| !(open && v.all)) {
             let mut px = draw::Px { cv: &mut v.art, k };
             if let Some((sx, sy, _)) = sprite {
                 let (x0, y0, x1, y1) = (sx - 8, sy - 17, sx + 8, sy + 1);
@@ -451,7 +472,7 @@ pub fn draw(p: &mut Pen, inp: &Inputs, v: &mut View) {
     let bubbles = inp.graphics && mode != Mode::Text && b.agents.iter().any(|a| matches!(a.doing, Doing::Work(_)) && a.ctx.is_some());
     // (with the rooms, the beads and the kilns' flames always move)
     v.moves = !inp.calm && (asking || bubbles || fading || scene.is_some());
-    v.hits = hits.into_iter().map(|(r, i)| (r, b.agents[i].id.clone())).collect();
+    v.hits = hits.into_iter().map(|(r, i)| (r, b.agents.get(i).map_or(String::new(), |a| a.id.clone()))).collect();
     v.tickets = b.tickets.iter().map(|&i| b.agents[i].id.clone()).collect();
     v.cabinet = b.agents.iter().map(|a| a.id.clone()).collect();
 }
@@ -478,7 +499,7 @@ fn machine_line(app: &App) -> String {
 /// The page, in the body area of view 8.
 pub fn draw_view(buf: &mut Buffer, area: Rect, app: &mut App, fade: f32) {
     // with the rooms, the Sky Garden is drawn first, as wide as the scene, and pasted into it
-    let z = if app.graphics() { scene_size(area.width, area.height) } else { None };
+    let z = if app.graphics() { scene_open(area.width, area.height, Some((app.hd(), if app.hd() { 2 } else { app.caps.density().max(1) }))) } else { None };
     app.works.garden_on = z.is_some();
     if let Some(z) = z {
         let (cols, _) = z.cells();
@@ -536,6 +557,14 @@ pub enum Key {
 
 pub fn key(v: &mut View, code: KeyCode) -> Key {
     match code {
+        KeyCode::Char('o') if rooms::on() => {
+            v.all = !v.all;
+            Key::Done
+        }
+        KeyCode::Esc if v.all => {
+            v.all = false;
+            Key::Done
+        }
         KeyCode::Char(c @ '1'..='9') => {
             let n = c as usize - '0' as usize;
             match v.tickets.get(n - 1) {
@@ -586,6 +615,11 @@ fn step(v: &mut View, d: i32) {
 pub fn click(v: &mut View, col: u16, row: u16) -> bool {
     let hit = v.hits.iter().find(|(r, _)| col >= r.x && col < r.x + r.width && row >= r.y && row < r.y + r.height).map(|h| h.1.clone());
     match hit {
+        // "+N more"
+        Some(id) if id.is_empty() => {
+            v.all = true;
+            true
+        }
         Some(id) if v.sel.as_ref() == Some(&id) => false,
         Some(id) => {
             v.sel = Some(id);
@@ -596,7 +630,15 @@ pub fn click(v: &mut View, col: u16, row: u16) -> bool {
 }
 
 pub fn hints(v: &View) -> &'static str {
-    if v.sel.is_some() {
+    if v.all {
+        "1-9 ticket · ↑↓ pick · o or esc close the list"
+    } else if rooms::on() {
+        if v.sel.is_some() {
+            "1-9 ticket · ↑↓ pick · ⏎ details · esc close · o list"
+        } else {
+            "1-9 ticket · ↑↓ pick · click a worker · o list · tab views"
+        }
+    } else if v.sel.is_some() {
         "1-9 ticket · ↑↓ pick · ⏎ details · esc close · tab views"
     } else {
         "1-9 ticket · ↑↓ pick · click a drawer · tab views"

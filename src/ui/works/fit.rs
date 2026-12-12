@@ -17,6 +17,10 @@ pub enum Cab {
     Fit,
     /// today's place, bigger drawers
     Big,
+    /// rooms everywhere, a slim list in the sky (`rooms`)
+    List,
+    /// rooms everywhere, names by the workers (`rooms`)
+    Tags,
 }
 
 pub fn cab() -> Cab {
@@ -24,6 +28,8 @@ pub fn cab() -> Cab {
     *C.get_or_init(|| match std::env::var("ROOTOP_CAB").as_deref() {
         Ok("fit") => Cab::Fit,
         Ok("big") => Cab::Big,
+        Ok("list") => Cab::List,
+        Ok("tags") => Cab::Tags,
         _ => Cab::Now,
     })
 }
