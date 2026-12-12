@@ -242,6 +242,28 @@ pub fn crowd(t: f64) -> (Vec<SessTok>, Page, HashMap<String, ProjTok>, ProjTok) 
 /// tests: a weekday afternoon.
 pub const EPOCH: f64 = 1_790_000_000.0;
 
+/// Only `n` of the crowd (`ROOTOP_DEMO_AGENTS`), from two projects at first, then the rest; the
+/// first few have longer names, as real ones do.
+pub fn set_agents(c: &mut (Vec<SessTok>, Page, HashMap<String, ProjTok>, ProjTok), n: usize) {
+    if n >= ROSTER.len() {
+        return;
+    }
+    const FIRST: [usize; 14] = [0, 12, 3, 19, 6, 14, 27, 1, 20, 10, 23, 8, 28, 15];
+    let keep: Vec<String> = FIRST.iter().copied().chain((0..ROSTER.len()).filter(|i| !FIRST.contains(i))).take(n).map(id).collect();
+    for (k, name) in
+        [(0, "Sweep the learning-rate grid, round 3"), (12, "Speed up the search box on slow phones"), (3, "Port the eval script to the new runner")]
+    {
+        if let Some(p) = c.0.iter_mut().find(|s| s.id == id(k)).and_then(|s| s.peek.as_mut()) {
+            let mut q = (**p).clone();
+            q.title = Some(name.into());
+            *p = Arc::new(q);
+        }
+    }
+    c.0.retain(|s| keep.contains(&s.id));
+    c.1.sess.retain(|s| keep.contains(&s.id));
+    c.1.live.clear();
+}
+
 /// Exactly `n` agents waiting on you, for checks (`ROOTOP_DEMO_WAITERS`, the tests): everyone
 /// who waited goes back to work, then `n` of the working agents, spread over the roster, wait,
 /// asking and finished turns alternating, the first the oldest.

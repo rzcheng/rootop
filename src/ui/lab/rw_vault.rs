@@ -173,7 +173,8 @@ impl Sc {
         let total: f32 = m.usd.trim_start_matches(|c: char| !c.is_ascii_digit()).parse().unwrap_or(0.0);
         let mut projs: Vec<(&str, f32)> = vec![]; for a in cx.ags { if let Some(p) = projs.iter_mut().find(|p| p.0 == a.s.project) { p.1 += a.cost; } else { projs.push((a.s.project, a.cost)); } }
         let sum: f32 = projs.iter().map(|p| p.1).sum();
-        if sum > 0.0 && total > 0.0 && !rwz_mid() { for (j, (p, c)) in projs.iter().enumerate().take(4) { let (col, row) = (j % 2, j / 2); let px = x0 + 4 + col as i32 * 36; let py = y_t + 4 + row as i32 * 4;
+        let side = if rwz_mid() { 1 } else { 2 }; projs.sort_by(|a, b| if rwz_mid() { b.1.total_cmp(&a.1) } else { std::cmp::Ordering::Equal });
+        if sum > 0.0 && total > 0.0 && (!rwz_mid() || OPEN_BOARD.with(|o| o.get())) { for (j, (p, c)) in projs.iter().enumerate().take(2 * side) { let (col, row) = (j % side, j / side); let px = x0 + 4 + col as i32 * 36; let py = y_t + 4 + row as i32 * 4;
             let c = c / sum * total; let v = if c >= 10.0 { format!("${c:.0}") } else { format!("${c:.2}") }; let room = 15usize.saturating_sub(v.chars().count()).max(3); let p: String = if p.chars().count() > room { p.chars().take(room - 1).chain(['…']).collect() } else { p.to_string() };
             let e = self.pt_px(px, py, &p, DIM_T); self.pt_px(e + 2, py, &v, SEC); } }
     }
@@ -206,6 +207,7 @@ impl Sc {
 }
 /// the vault's grid: (jar pitch, row pitch, first row's floor below the top, a row per project with names and ids)
 fn vg(rw: &Rw) -> (i32, i32, i32, bool) { if rw.z == Sz4::Full { (10, 28, 23, true) } else { (8, 20, 17, false) } }
+thread_local! { /** the fitted board: today's spend by project in the smaller layout too */ pub(crate) static OPEN_BOARD: std::cell::Cell<bool> = const { std::cell::Cell::new(false) }; }
 thread_local! { static RWZ: std::cell::Cell<bool> = const { std::cell::Cell::new(false) }; }
 fn rwz_mid() -> bool { RWZ.with(|z| z.get()) }
 /// the kilns' places along the boiler line (x, width; std px): one per core, P wide, E narrow

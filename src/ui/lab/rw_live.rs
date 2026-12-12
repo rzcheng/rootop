@@ -80,13 +80,15 @@ pub(crate) struct LiveSize {
     /// where the crust starts (standard px), under the ground the Sky Garden drew; None: as far
     /// down as the extra rows go (no garden: the tests)
     pub crust: Option<i32>,
+    /// tiers the cabinet uncovers at its foot (the smaller layout: 0..=2)
+    pub open: u8,
 }
 
 impl LiveSize {
     /// the smallest each layout takes: 200 × 50 and 120 × 35 (a 200x53 and a 120x38 terminal,
     /// less the tab bar, the view's top line and its keys)
-    pub const FULL: LiveSize = LiveSize { full: true, cols: 200, rows: 50, crust: None };
-    pub const MID: LiveSize = LiveSize { full: false, cols: 120, rows: 35, crust: None };
+    pub const FULL: LiveSize = LiveSize { full: true, cols: 200, rows: 50, crust: None, open: 0 };
+    pub const MID: LiveSize = LiveSize { full: false, cols: 120, rows: 35, crust: None, open: 0 };
     /// the design's sizes, 200 × 52 and 120 × 37: below them the Sky Garden gives up its rows
     /// (the rooms never do)
     const DESIGN_FULL: i32 = 52;
@@ -95,9 +97,9 @@ impl LiveSize {
     /// (its rooms take 146, the board's three columns 54), the smaller one from 120.
     pub fn fit(cols: i32, rows: i32) -> Option<LiveSize> {
         if cols >= Self::FULL.cols && rows >= Self::FULL.rows {
-            Some(LiveSize { full: true, cols, rows, crust: None })
+            Some(LiveSize { full: true, cols, rows, crust: None, open: 0 })
         } else if cols >= Self::MID.cols && rows >= Self::MID.rows {
-            Some(LiveSize { full: false, cols, rows, crust: None })
+            Some(LiveSize { full: false, cols, rows, crust: None, open: 0 })
         } else {
             None
         }
@@ -106,6 +108,9 @@ impl LiveSize {
     /// px tall: where the turf's side starts, so it carries on from the garden's grass.
     pub fn crust_under(self, ground: impl Fn(i32) -> i32) -> i32 {
         ground(self.garden_rows() * 4)
+    }
+    pub fn with_open(self, open: u8) -> LiveSize {
+        LiveSize { open, ..self }
     }
     pub fn with_crust(self, crust: Option<i32>) -> LiveSize {
         LiveSize { crust, ..self }
@@ -163,6 +168,7 @@ fn rw_of(z: LiveSize) -> Rw {
         rw.gy -= up;
         rw.vault.1 -= up;
     }
+    rw.annex(z.open);
     rw
 }
 
@@ -332,12 +338,11 @@ impl Live {
     /// were placed before: nobody jumps; `snap`, calm: the porch straight into ticket order).
     fn rebuild(&mut self, t: f64, snap: bool) {
         let rw = self.rw.as_ref().unwrap();
-        let z = rw.z;
         let old = self.sim.take();
         let mut q = vec![];
         let mut keep: Vec<Option<(R, usize)>> = vec![];
         for (i, p) in self.pace.iter().enumerate() {
-            let room = rmap(z, p.room);
+            let room = rw.map(p.room);
             q.push(Who { id: intern(&self.ids[i]), start: Ev { t: t - 1000.0, room: Some(room), pour: false, act: p.act, ac: p.ac }, evs: vec![] });
             keep.push(old.as_ref().and_then(|s| {
                 let a = s.at(i, t);
@@ -419,8 +424,8 @@ impl Live {
 
     /// One change for agent `i` at `t`: it does `act`/`ac` now, and goes to `room` (None: stays).
     fn event(&mut self, i: usize, t: f64, room: Option<R>, pour: bool, act: Act, ac: Ac) {
-        let z = self.rw.as_ref().unwrap().z;
-        let e = Ev { t, room: room.map(|r| rmap(z, r)), pour, act, ac };
+        let rw = self.rw.as_ref().unwrap();
+        let e = Ev { t, room: room.map(|r| rw.map(r)), pour, act, ac };
         let sim = self.sim.as_mut().unwrap();
         sim.q[i].evs.push(e);
         sim.apply(i, t, e);
@@ -644,7 +649,7 @@ pub(crate) fn live_frame(l: &mut Live, z: LiveSize, k: i32, agents: &[LiveAg], m
                 turn += 1
             }
         }
-        if a.st == St::Parked && a.room == rmap(rw.z, R::Meet) && a.act == Act::Work {
+        if a.st == St::Parked && a.room == rw.map(R::Meet) && a.act == Act::Work {
             subs += ags[i].s.sub;
         }
     }
@@ -673,7 +678,7 @@ pub(crate) fn live_frame(l: &mut Live, z: LiveSize, k: i32, agents: &[LiveAg], m
     for q in &rw.rooms {
         s.rw_room_anim(q, &cx);
     }
-    let (rx0, ry0, rx1, ry1) = (0, rw.tiers[0].0, rw.vault.0, rw.boil.1);
+    let (rx0, ry0, rx1, ry1) = (0, rw.tiers[0].0, rw.rooms_x1(), rw.boil.1);
     if k == 2 {
         hd_finish(&mut s.cv, (rx0, ry0, rx1, ry1), Some((&g.lit, 0)));
     }
@@ -972,7 +977,7 @@ impl Ground {
         }
         s.rw_shafts(rw);
         if k == 2 {
-            hd_finish(&mut s.cv, (0, rw.tiers[0].0, rw.vault.0, rw.boil.1), None);
+            hd_finish(&mut s.cv, (0, rw.tiers[0].0, rw.rooms_x1(), rw.boil.1), None);
         }
         let n = s.cv.px.len();
         for p in s.cv.px.iter_mut() {
@@ -986,7 +991,7 @@ impl Ground {
         for y in y0..y1 {
             let ys = y / k;
             let fade = 1.0 - 0.45 * (ys - rw.crust) as f32 / (rw.boil.1 - rw.crust).max(1) as f32;
-            let xe = if ys < rw.vault.1 { wi } else { (rw.vault.0 * k).min(wi) };
+            let xe = if ys < rw.vault.1 || (ys >= rw.vault.3 && rw.rooms_x1() > rw.vault.0) { wi } else { (rw.vault.0 * k).min(wi) };
             let inside = |x: i32| rw.rooms.iter().any(|q| ys >= q.ceil + 3 && ys < q.fy && x / k >= q.x0 + 3 && x / k < q.x1 - 3);
             let mut x = 0;
             while x < xe {

@@ -47,6 +47,12 @@ pub struct Geo {
     /// the rail's name and project columns (0 = no project column)
     pub name_w: u16,
     pub proj_w: u16,
+    /// one wide column: a drawer says its project itself (no headers)
+    pub wide: bool,
+    /// the board that fits what it holds (`fit`)
+    pub fit: bool,
+    /// rows a ticket takes (2: the whole name, then the whole ask)
+    pub th: u16,
 }
 
 pub fn geo(w: u16, h: u16, mode: Mode) -> Geo {
@@ -61,7 +67,7 @@ pub fn geo(w: u16, h: u16, mode: Mode) -> Geo {
     let ncols = (w.saturating_sub(1) / cw_min).max(1);
     let cw = (w.saturating_sub(1) / ncols).max(1);
     let cols = (0..ncols).map(|c| 1 + c * cw).collect();
-    Geo { mode, w, h, bar_y, rail_y, rail_rows, cab_y, cab_bot: h, cols, cw, dh, name_w, proj_w }
+    Geo { mode, w, h, bar_y, rail_y, rail_rows, cab_y, cab_bot: h, cols, cw, dh, name_w, proj_w, wide: false, fit: false, th: 1 }
 }
 
 /// The board in the Rootworks' vault, as the design draws it: at full size a four-ticket rail
@@ -76,7 +82,7 @@ pub fn geo_scene(w: u16, h: u16, full: bool) -> Geo {
     let cab_y = (rail_y + rail_rows + 1).min(h);
     let cw = (w.saturating_sub(1) / ncols).max(1);
     let cols = (0..ncols).map(|c| 1 + c * cw).collect();
-    Geo { mode, w, h, bar_y, rail_y, rail_rows, cab_y, cab_bot: h, cols, cw, dh, name_w, proj_w: 0 }
+    Geo { mode, w, h, bar_y, rail_y, rail_rows, cab_y, cab_bot: h, cols, cw, dh, name_w, proj_w: 0, wide: false, fit: false, th: 1 }
 }
 
 /// The scene's board for these agents: as `geo_scene`, but when everyone fits in fewer columns
@@ -118,6 +124,8 @@ pub struct Place {
     pub more: Option<(u16, u16, usize)>,
     /// slots with no one in them (drawn as dark spare drawers)
     pub spare: Vec<(u16, u16)>,
+    /// a closed cupboard over what is left (x, y, w, h)
+    pub doors: Option<(u16, u16, u16, u16)>,
 }
 
 /// Lay the cabinet out: projects in order, top to bottom, column by column. Each project starts
