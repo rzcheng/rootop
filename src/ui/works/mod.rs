@@ -63,6 +63,8 @@ pub struct View {
     pub garden_on: bool,
     /// (prototype) the whole list is open over the rooms
     pub all: bool,
+    /// (prototype) where each worker stands (last frame), for the arrows
+    spots: Vec<rooms::Spot>,
     /// the Rootworks scene, between frames
     live: rw::Live,
 }
@@ -85,6 +87,7 @@ impl Default for View {
             board_art: Canvas::new(1, 1),
             garden_on: false,
             all: false,
+            spots: vec![],
             live: rw::Live::default(),
         }
     }
@@ -388,7 +391,8 @@ pub fn draw(p: &mut Pen, inp: &Inputs, v: &mut View) {
                 (None, Some((_, dy))) => ((vx0 - cw - 2).max(1), (dy - ch / 2).clamp(gtop, ih as i32 - ch)),
                 (None, None) => ((vx0 - cw - 2).max(1), gtop),
             };
-            (i, Rect { x: x as u16, y: y as u16, width: cw as u16, height: ch as u16 }, sprite, drawer)
+            let r = Rect { x: x as u16, y: y as u16, width: cw as u16, height: ch as u16 };
+            (i, rooms::card_at(w, gtop as u16).filter(|_| open).unwrap_or(r), sprite, drawer)
         });
         let under_card = |x: i32, y: i32, n: i32| {
             focus.is_some_and(|(_, r, _, _)| y >= r.y as i32 - 1 && y <= (r.y + r.height) as i32 && x <= (r.x + r.width) as i32 + 2 && x + n >= r.x as i32 - 1)
@@ -475,6 +479,12 @@ pub fn draw(p: &mut Pen, inp: &Inputs, v: &mut View) {
     v.hits = hits.into_iter().map(|(r, i)| (r, b.agents.get(i).map_or(String::new(), |a| a.id.clone()))).collect();
     v.tickets = b.tickets.iter().map(|&i| b.agents[i].id.clone()).collect();
     v.cabinet = b.agents.iter().map(|a| a.id.clone()).collect();
+    v.spots.clear();
+    if scene.is_some_and(|z| z.floors > 0) {
+        // (Tab goes down the list as it is shown)
+        v.cabinet = rooms::order(&b).into_iter().map(|(i, _)| b.agents[i].id.clone()).collect();
+        v.spots = b.agents.iter().filter_map(|a| v.live.sprite(&a.id, inp.t).map(|(x, _, top)| (a.id.clone(), top, x))).collect();
+    }
 }
 
 /// "cpu 47% · mem 24.1/36G · swap 1.2G · load 5.2"
@@ -575,6 +585,32 @@ pub fn key(v: &mut View, code: KeyCode) -> Key {
                 None => Key::Flash(if v.tickets.is_empty() { "no one waits".into() } else { format!("no ticket {n} (tab or shift-tab for other views)") }),
             }
         }
+        // (prototype) from worker to worker, where they stand
+        KeyCode::Left | KeyCode::Right | KeyCode::Up | KeyCode::Down if !v.all && !v.spots.is_empty() => {
+            let d = match code {
+                KeyCode::Left => (-1, 0),
+                KeyCode::Right => (1, 0),
+                KeyCode::Up => (0, -1),
+                _ => (0, 1),
+            };
+            match v.sel.clone() {
+                Some(cur) if v.spots.iter().any(|s| s.0 == cur) => {
+                    if let Some(id) = rooms::toward(&v.spots, &cur, d) {
+                        v.sel = Some(id);
+                    }
+                }
+                // nobody yet (or someone out of sight): whoever has waited longest, else the first
+                _ => v.sel = v.cabinet.iter().find(|id| v.spots.iter().any(|s| &s.0 == *id)).cloned(),
+            }
+            Key::Done
+        }
+        // (with nobody picked, Tab is the next view, as everywhere)
+        KeyCode::Tab | KeyCode::BackTab if rooms::on() && v.sel.is_some() && !v.cabinet.is_empty() => {
+            let n = v.cabinet.len();
+            let i = v.cabinet.iter().position(|c| Some(c) == v.sel.as_ref()).unwrap_or(0);
+            v.sel = Some(v.cabinet[(i + if code == KeyCode::Tab { 1 } else { n - 1 }) % n].clone());
+            Key::Done
+        }
         KeyCode::Down | KeyCode::Char('j') => {
             step(v, 1);
             Key::Done
@@ -634,9 +670,9 @@ pub fn hints(v: &View) -> &'static str {
         "1-9 ticket · ↑↓ pick · o or esc close the list"
     } else if rooms::on() {
         if v.sel.is_some() {
-            "1-9 ticket · ↑↓ pick · ⏎ details · esc close · o list"
+            "←↑↓→ move · tab next · ⏎ details · esc let go · o list"
         } else {
-            "1-9 ticket · ↑↓ pick · click a worker · o list · tab views"
+            "←↑↓→ or click: focus a worker · 1-9 ticket · o list · tab views"
         }
     } else if v.sel.is_some() {
         "1-9 ticket · ↑↓ pick · ⏎ details · esc close · tab views"
@@ -652,6 +688,9 @@ pub fn script(v: &mut View, keys: &str) {
             'd' => KeyCode::Down,
             'u' => KeyCode::Up,
             'x' => KeyCode::Esc,
+            'l' => KeyCode::Left,
+            'r' => KeyCode::Right,
+            't' => KeyCode::Tab,
             c => KeyCode::Char(c),
         };
         let _ = key(v, code);
