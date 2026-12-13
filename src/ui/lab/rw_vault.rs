@@ -174,7 +174,7 @@ impl Sc {
         let mut projs: Vec<(&str, f32)> = vec![]; for a in cx.ags { if let Some(p) = projs.iter_mut().find(|p| p.0 == a.s.project) { p.1 += a.cost; } else { projs.push((a.s.project, a.cost)); } }
         let sum: f32 = projs.iter().map(|p| p.1).sum();
         let side = if rwz_mid() { 1 } else { 2 }; projs.sort_by(|a, b| if rwz_mid() { b.1.total_cmp(&a.1) } else { std::cmp::Ordering::Equal });
-        if sum > 0.0 && total > 0.0 && (!rwz_mid() || OPEN_BOARD.with(|o| o.get())) { for (j, (p, c)) in projs.iter().enumerate().take(2 * side) { let (col, row) = (j % side, j / side); let px = x0 + 4 + col as i32 * 36; let py = y_t + 4 + row as i32 * 4;
+        if sum > 0.0 && total > 0.0 && !rwz_mid() { for (j, (p, c)) in projs.iter().enumerate().take(2 * side) { let (col, row) = (j % side, j / side); let px = x0 + 4 + col as i32 * 36; let py = y_t + 4 + row as i32 * 4;
             let c = c / sum * total; let v = if c >= 10.0 { format!("${c:.0}") } else { format!("${c:.2}") }; let room = 15usize.saturating_sub(v.chars().count()).max(3); let p: String = if p.chars().count() > room { p.chars().take(room - 1).chain(['…']).collect() } else { p.to_string() };
             let e = self.pt_px(px, py, &p, DIM_T); self.pt_px(e + 2, py, &v, SEC); } }
     }
@@ -207,12 +207,13 @@ impl Sc {
 }
 /// the vault's grid: (jar pitch, row pitch, first row's floor below the top, a row per project with names and ids)
 fn vg(rw: &Rw) -> (i32, i32, i32, bool) { if rw.z == Sz4::Full { (10, 28, 23, true) } else { (8, 20, 17, false) } }
-thread_local! { /** the fitted board: today's spend by project in the smaller layout too */ pub(crate) static OPEN_BOARD: std::cell::Cell<bool> = const { std::cell::Cell::new(false) }; }
 thread_local! { static RWZ: std::cell::Cell<bool> = const { std::cell::Cell::new(false) }; }
+/// whether the machine's part is drawn small (the narrower windows)
+fn small(rw: &Rw) -> bool { rw.z == Sz4::Mid && rw.w < WIDE }
 fn rwz_mid() -> bool { RWZ.with(|z| z.get()) }
 /// the kilns' places along the boiler line (x, width; std px): one per core, P wide, E narrow
 fn kiln_spots(rw: &Rw, m: &Mach) -> Vec<(i32, i32)> {
-    let mid = rw.z == Sz4::Mid; let (x0, bx1) = (rw.boil.0, rw.gx - 2);
+    let mid = small(rw); let (x0, bx1) = (rw.boil.0, rw.gx - 2);
     let mut x = x0 + if mid { 34 } else { 46 }; let mut v = vec![];
     for &(p, _) in &m.cores { let w = if mid { if p { 9 } else { 6 } } else if p { 20 } else { 14 }; if x + w > bx1 { break; } v.push((x, w)); x += w + if mid { 1 } else { 2 }; }
     v

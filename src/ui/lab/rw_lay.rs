@@ -129,7 +129,7 @@ struct Rm4 { r: R, name: &'static str, x0: i32, x1: i32, ceil: i32, fy: i32, spo
 #[derive(Clone)]
 struct Shaft { x: i32, top: i32, bot: i32, k: Ek }
 #[derive(Clone)]
-struct Rw { w: i32, h: i32, crust: i32, gy: i32, tiers: Vec<(i32, i32)>, rooms: Vec<Rm4>, vault: (i32, i32, i32, i32), boil: (i32, i32, i32, i32), shafts: Vec<Shaft>, hatch: i32, trunk: i32, vent: i32, scope: i32, z: Sz4, /** (prototype) rooms across the whole underground, no board in it */ open: bool, /** where the boiler line ends and the flask begins */ gx: i32 }
+struct Rw { w: i32, h: i32, crust: i32, gy: i32, tiers: Vec<(i32, i32)>, rooms: Vec<Rm4>, vault: (i32, i32, i32, i32), boil: (i32, i32, i32, i32), shafts: Vec<Shaft>, hatch: i32, trunk: i32, vent: i32, scope: i32, z: Sz4, /** the live scene: rooms across the whole underground, no board in it */ open: bool, /** where the boiler line ends and the flask begins */ gx: i32 }
 #[derive(Clone, Copy, PartialEq, Debug)]
 enum Sz4 { Full, Mid }
 fn sp(xs: &[i32], fy: i32) -> Vec<(i32, i32)> { xs.iter().map(|&x| (x, fy)).collect() }
@@ -188,7 +188,7 @@ fn rw_mid(gy: i32) -> Rw {
         shafts: vec![Shaft { x: 92, top: a.1, bot: b.1, k: Ek::Climb }, Shaft { x: 144, top: a.1, bot: b.1, k: Ek::Pole }],
         hatch: 12, trunk: 214, vent: 120, scope: 0, z: Sz4::Mid, open: false, gx: 152 }
 }
-/// (prototype) The seats of a room `w` px wide in the open plan, from its left wall: the same
+/// The seats of a room `w` px wide in the open plan, from its left wall: the same
 /// stagings as the design's, less what a narrower room has no space for.
 fn open_seats(r: R, w: i32, dorm: bool) -> Vec<(i32, i32, Seat, i8)> {
     use Seat::*;
@@ -217,15 +217,25 @@ fn open_seats(r: R, w: i32, dorm: bool) -> Vec<(i32, i32, Seat, i8)> {
     }
     v
 }
-/// (prototype) Rooms across the whole underground: `n` floors (2 or 3) in a scene `w` × `h` std
-/// px, under the turf at `crust`. Three floors hold all nine rooms, each with its own furniture;
-/// two hold seven. Their places depend on the window alone, never on who is here.
+/// From this width (std px; 200 columns) two floors hold all nine rooms.
+const WIDE: i32 = 400;
+/// Rooms across the whole underground: `n` floors (2 or 3) in a scene `w` × `h` std px, under the
+/// turf at `crust`. Three floors, or two wide ones, hold all nine rooms, each with its own
+/// furniture; two narrow ones hold seven. Their places depend on the window alone, never on who
+/// is here.
 fn rw_open(w: i32, h: i32, crust: i32, n: i32) -> Rw {
     const TH: i32 = 32;
     let boil = (0, h - 20, w, h);
     let tiers: Vec<(i32, i32)> = (0..n).map(|i| { let f = h - 25 - (n - 1 - i) * (TH + 5); (f - TH, f) }).collect();
     let e = w - 240;
-    let (plan, shafts): (Vec<Vec<(R, &'static str, i32)>>, Vec<(i32, Ek)>) = if n == 3 {
+    let wide = w >= WIDE;
+    let (plan, shafts): (Vec<Vec<(R, &'static str, i32)>>, Vec<(i32, Ek)>) = if wide {
+        // all nine, five over four
+        let x = |v: i32| v * w / 400;
+        (vec![vec![(R::Front, "bell porch", x(100)), (R::Web, "periscope", x(166)), (R::Study, "study", x(256)), (R::Meet, "hive", x(322)), (R::Press, "press", w)],
+              vec![(R::Shop, "workshop", x(100) - 2), (R::Engine, "engine", x(212)), (R::Lounge, "hot spring", x(294)), (R::Dorm, "dorm", w)]],
+         vec![(x(100) - 6, Ek::Climb)])
+    } else if n == 3 {
         let (a, b) = (92 + e * 3 / 8, 156 + e / 2);
         (vec![vec![(R::Front, "bell porch", a), (R::Web, "periscope", b), (R::Study, "study", w)],
               vec![(R::Shop, "workshop", a - 2), (R::Meet, "hive", b), (R::Press, "press", w)],
@@ -240,30 +250,16 @@ fn rw_open(w: i32, h: i32, crust: i32, n: i32) -> Rw {
     let mut rooms = vec![]; let mut scope = 0;
     for (ti, row) in plan.iter().enumerate() { let mut x0 = 0;
         for &(r, name, x1) in row {
-            let seats: Vec<_> = open_seats(r, x1 - x0, n == 3).into_iter().map(|s| (s.0 + x0, s.1, s.2, s.3)).collect();
+            let seats: Vec<_> = open_seats(r, x1 - x0, wide || n == 3).into_iter().map(|s| (s.0 + x0, s.1, s.2, s.3)).collect();
             if r == R::Web { scope = x0 + 7; }
             rooms.push(rm4(r, name, x0, x1, tiers[ti], &seats)); x0 = x1;
         } }
     let shafts = shafts.iter().enumerate().map(|(i, &(x, k))| Shaft { x, top: tiers[i].1, bot: tiers[i + 1].1, k }).collect();
-    Rw { w, h, crust, gy: crust + 4, tiers, rooms, vault: (w - 6, crust, w, crust), boil, shafts, hatch: 12, trunk: w - 26, vent: 0, scope, z: Sz4::Mid, open: true, gx: 152 + e / 4 }
+    Rw { w, h, crust, gy: crust + 4, tiers, rooms, vault: (w - 6, crust, w, crust), boil, shafts, hatch: 12, trunk: w - 26, vent: 0, scope, z: Sz4::Mid, open: true, gx: if wide { w * 73 / 100 } else { 152 + e / 4 } }
 }
 /// where a room's work goes when the layout has merged it
 fn rmap(z: Sz4, r: R) -> R { match z { Sz4::Full => r, Sz4::Mid => match r { R::Press | R::Engine | R::Meet | R::Shop => R::Shop, R::Web | R::Study => R::Study, R::Dorm | R::Lounge => R::Lounge, x => x } } }
 impl Rw {
-    /// The cabinet uncovers the lowest `open` tiers right of the smaller layout's rooms: the
-    /// engine on the bottom one, the press on the one over it. The board ends over them.
-    fn annex(&mut self, open: u8) {
-        use Seat::*;
-        if self.z != Sz4::Mid || open == 0 { return; }
-        let (x0, x1) = (148, self.w); let (a, b) = (self.tiers[0], self.tiers[1]);
-        let e = x1 - x0;
-        self.rooms.push(rm4(R::Engine, "engine", x0, x1, b, &[(x0 + 24, 0, Stoke, 1), (x0 + 48, 12, Gauge, 1), (x0 + 62, 0, Stoke, 1), (x0 + e - 24, 0, Stoke, -1)]));
-        self.vault.3 = b.0 - 3;
-        if open > 1 {
-            self.rooms.push(rm4(R::Press, "press", x0, x1, a, &[(x0 + 20, 0, Stool, 1), (x0 + 36, 0, Stool, -1), (x0 + 52, 0, PressBar, 0), (x0 + 68, 6, Case, -1), (x0 + e - 10, 14, Line, -1)]));
-            self.vault.3 = a.0 - 2;
-        }
-    }
     /// how far right the rooms go
     fn rooms_x1(&self) -> i32 { self.rooms.iter().map(|q| q.x1).max().unwrap_or(0).max(self.vault.0) }
     /// the room a kind of work goes to here
