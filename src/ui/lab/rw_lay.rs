@@ -228,7 +228,7 @@ fn rw_open(w: i32, h: i32, crust: i32, n: i32) -> Rw {
     let boil = (0, h - 20, w, h);
     let tiers: Vec<(i32, i32)> = (0..n).map(|i| { let f = h - 25 - (n - 1 - i) * (TH + 5); (f - TH, f) }).collect();
     let e = w - 240;
-    let wide = w >= WIDE;
+    let wide = w >= WIDE && n == 2;
     let (plan, shafts): (Vec<Vec<(R, &'static str, i32)>>, Vec<(i32, Ek)>) = if wide {
         // all nine, five over four
         let x = |v: i32| v * w / 400;
