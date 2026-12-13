@@ -2,7 +2,8 @@
 
 ## Unreleased
 
-- View 8, the Works: which agent needs you, and what each one is doing. A board lists everyone waiting (oldest first) and every agent by project. In graphics terminals of 120x38 or more, a cutaway under the Sky Garden shows them at it: waiting in line on the porch, reading in the study, writing at the press, running commands in the engine room, asleep in the dorm, with a kiln per CPU core below. Night, dusk and the garden's fire reach down into the rooms. Session titles and last lines are held in memory only (see [docs/tokens.md](docs/tokens.md)).
+- View 8, the Works: which agent needs you, and what each one is doing. In graphics terminals of 120x38 or more, a cutaway under the Sky Garden with as many rooms as fit (all nine from 200 columns or about 50 rows), always in the same places: every agent in the room of what it does, waiting in line on the porch, reading in the study, writing at the press, running commands in the engine room, asleep in the dorm, with a kiln per CPU core below. Each worker has what it is on over its head in two or three words. A slim list in the sky has those waiting first, then everyone else; `o` opens all of it. The arrows, `1`–`9`, Tab or a click pick anyone and show a card with its branch, context, ask, spend and time. Night, dusk and the garden's fire reach down into the rooms. Other terminals get a board: a ticket rail over a drawer per agent. Session titles and last lines are held in memory only (see [docs/tokens.md](docs/tokens.md)).
+- The README is mostly pictures now; how rootop works moved to [docs/how-it-works.md](docs/how-it-works.md).
 
 ## 0.6.0
 
