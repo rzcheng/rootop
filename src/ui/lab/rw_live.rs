@@ -66,78 +66,36 @@ pub(crate) struct LiveTx {
     pub bold: bool,
 }
 
-/// The scene's size: one of the design's two layouts, stretched to the window. Extra rows go to
-/// the Sky Garden, whose island keeps a quarter of its height for its underside, so the crust
-/// follows the garden's ground (`crust`) and the rest becomes deeper soil over the rooms and a
-/// taller board; every room keeps its height. Extra columns go to the board; the rooms keep the
-/// design's widths.
+/// The scene's size: the Sky Garden over rooms that take the whole underground, on as many floors
+/// as fit. Every room keeps its height; extra rows go to the sky, extra columns to the rooms.
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
 pub(crate) struct LiveSize {
-    /// three tiers of nine rooms (else two tiers, rooms merged)
-    pub full: bool,
-    pub cols: i32,
-    pub rows: i32,
-    /// where the crust starts (standard px), under the ground the Sky Garden drew; None: as far
-    /// down as the extra rows go (no garden: the tests)
-    pub crust: Option<i32>,
-    /// tiers the cabinet uncovers at its foot (the smaller layout: 0..=2)
-    pub open: u8,
-    /// (prototype) rooms across the whole underground: its floors (2 or 3); 0: the board's place
-    pub floors: u8,
-    /// (prototype) the Sky Garden's rows there
-    pub sky: i32,
+    cols: i32,
+    rows: i32,
+    /// the floors: three (all nine rooms), or two (all nine from 200 columns, else seven)
+    floors: i32,
+    /// the Sky Garden's rows
+    sky: i32,
+    /// where the crust starts (standard px), under the ground the Sky Garden drew
+    crust: i32,
 }
 
 impl LiveSize {
-    /// the smallest each layout takes: 200 × 50 and 120 × 35 (a 200x53 and a 120x38 terminal,
-    /// less the tab bar, the view's top line and its keys)
-    pub const FULL: LiveSize = LiveSize { full: true, cols: 200, rows: 50, crust: None, open: 0, floors: 0, sky: 0 };
-    pub const MID: LiveSize = LiveSize { full: false, cols: 120, rows: 35, crust: None, open: 0, floors: 0, sky: 0 };
-    /// the design's sizes, 200 × 52 and 120 × 37: below them the Sky Garden gives up its rows
-    /// (the rooms never do)
-    const DESIGN_FULL: i32 = 52;
-    const DESIGN_MID: i32 = 37;
-    /// The layout for `cols` × `rows` cells of scene, if one fits: the full one from 200 columns
-    /// (its rooms take 146, the board's three columns 54), the smaller one from 120.
-    pub fn fit(cols: i32, rows: i32) -> Option<LiveSize> {
-        if cols >= Self::FULL.cols && rows >= Self::FULL.rows {
-            Some(LiveSize { full: true, cols, rows, crust: None, open: 0, floors: 0, sky: 0 })
-        } else if cols >= Self::MID.cols && rows >= Self::MID.rows {
-            Some(LiveSize { full: false, cols, rows, crust: None, open: 0, floors: 0, sky: 0 })
-        } else {
-            None
+    /// the smallest scene: a 120x38 terminal, less the tab bar, the view's top line and its keys
+    const MIN: (i32, i32) = (120, 35);
+    /// The scene for `cols` × `rows` cells, if they hold one: three floors where they leave a
+    /// dozen rows of sky, else two (wide windows: two, which hold all nine rooms there). The
+    /// garden's ground comes down to meet them; `ground(h)`: its ground line (standard px) in a
+    /// strip `h` px tall.
+    pub fn fit(cols: i32, rows: i32, ground: impl Fn(i32) -> i32) -> Option<LiveSize> {
+        if cols < Self::MIN.0 || rows < Self::MIN.1 {
+            return None;
         }
-    }
-    /// The crust for a Sky Garden whose ground line is `ground(h)` (standard px) in a strip `h`
-    /// px tall: where the turf's side starts, so it carries on from the garden's grass.
-    pub fn crust_under(self, ground: impl Fn(i32) -> i32) -> i32 {
-        ground(self.garden_rows() * 4)
-    }
-    pub fn with_open(self, open: u8) -> LiveSize {
-        LiveSize { open, ..self }
-    }
-    /// (prototype) Rooms across the whole underground, on as many floors as fit (3: all nine
-    /// rooms) with a dozen rows of sky left; the garden's ground comes down to meet them.
-    /// `ground(h)`: its ground line (standard px) in a strip `h` px tall.
-    pub fn opened(self, ground: impl Fn(i32) -> i32) -> LiveSize {
-        if self.full {
-            return self;
-        }
-        for n in [3, 2] {
-            // the soil over the rooms (the memory pipe), the floors, the boiler line
-            let need = 12 + n * 37 + 20;
-            let sky = (1..self.rows).rev().find(|&g| ground(g * 4) + need <= self.rows * 4).unwrap_or(1);
-            if sky >= 12 || n == 2 {
-                return LiveSize { floors: n as u8, sky, ..self };
-            }
-        }
-        self
-    }
-    pub fn with_crust(self, crust: Option<i32>) -> LiveSize {
-        LiveSize { crust, ..self }
-    }
-    fn base(self) -> LiveSize {
-        if self.full { LiveSize { rows: Self::DESIGN_FULL, ..Self::FULL } } else { LiveSize { rows: Self::DESIGN_MID, ..Self::MID } }
+        // the soil over the rooms (the memory pipe), the floors, the boiler line
+        let sky = |n: i32| (1..rows).rev().find(|&g| ground(g * 4) + 12 + n * 37 + 20 <= rows * 4).unwrap_or(1);
+        let floors = if cols * 2 < WIDE && sky(3) >= 12 { 3 } else { 2 };
+        let sky = sky(floors);
+        Some(LiveSize { cols, rows, floors, sky, crust: ground(sky * 4) })
     }
     /// The scene's size in cells.
     pub fn cells(self) -> (i32, i32) {
@@ -145,60 +103,30 @@ impl LiveSize {
     }
     /// The Sky Garden's rows at the top of the scene.
     pub fn garden_rows(self) -> i32 {
-        if self.floors > 0 {
-            return self.sky;
-        }
-        (if self.full { 14 } else { 12 }) + self.rows - self.base().rows
+        self.sky
     }
-    /// The board's place (cells: x0, y0, x1, y1) in the scene.
-    pub fn vault(self) -> (i32, i32, i32, i32) {
+    /// The first row of the rooms (their top floor's ceiling), and the boiler line's, in cells.
+    #[cfg(test)]
+    pub fn rooms_rows(self) -> (i32, i32) {
         let rw = rw_of(self);
-        let (x0, y0, x1, y1) = rw.vault;
-        (x0 / 2, (y0 + 3) / 4, x1 / 2, y1 / 4)
+        (rw.tiers[0].0 / 4, rw.boil.1 / 4)
+    }
+    /// How many rooms it shows.
+    #[cfg(test)]
+    pub fn rooms(self) -> usize {
+        rw_of(self).rooms.len()
+    }
+    /// Where the crust starts (standard px).
+    #[cfg(test)]
+    pub fn crust(self) -> i32 {
+        rw_of(self).crust
     }
 }
 
 fn rw_of(z: LiveSize) -> Rw {
-    if z.floors > 0 {
-        let (w, h, n) = (z.cols * 2, z.rows * 4, z.floors as i32);
-        let top = h - 20 - n * 37;
-        return rw_open(w, h, z.crust.unwrap_or(top - 12).min(top - 10), n);
-    }
-    let b = z.base();
-    let mut rw = if z.full { rw_full(56) } else { rw_mid(48) };
-    let (dx, dy) = ((z.cols - b.cols) * 2, (z.rows - b.rows) * 4);
-    rw.w += dx;
-    rw.h += dy;
-    rw.crust += dy;
-    rw.gy += dy;
-    for t in &mut rw.tiers {
-        t.0 += dy;
-        t.1 += dy;
-    }
-    for q in &mut rw.rooms {
-        q.ceil += dy;
-        q.fy += dy;
-        for p in &mut q.spots {
-            p.1 += dy;
-        }
-    }
-    for s in &mut rw.shafts {
-        s.top += dy;
-        s.bot += dy;
-    }
-    rw.vault = (rw.vault.0, rw.vault.1 + dy, rw.vault.2 + dx, rw.vault.3 + dy);
-    rw.boil = (rw.boil.0, rw.boil.1 + dy, rw.boil.2 + dx, rw.boil.3 + dy);
-    rw.trunk += dx;
-    // the crust up under the garden's ground: deeper soil over the rooms, the board taller
-    if let Some(c) = z.crust {
-        let c = c.clamp(rw.crust - dy - 12, rw.crust);
-        let up = rw.crust - c;
-        rw.crust = c;
-        rw.gy -= up;
-        rw.vault.1 -= up;
-    }
-    rw.annex(z.open);
-    rw
+    let (w, h) = (z.cols * 2, z.rows * 4);
+    let top = h - 20 - z.floors * 37;
+    rw_open(w, h, z.crust.min(top - 10), z.floors)
 }
 
 #[derive(Clone, Debug)]
@@ -672,7 +600,7 @@ pub(crate) fn live_frame(l: &mut Live, z: LiveSize, k: i32, agents: &[LiveAg], m
     (s.cols, s.rows) = (cols, rows);
     s.top = 0;
     s.strip = 0;
-    RWZ.with(|zz| zz.set(rw.z == Sz4::Mid));
+    RWZ.with(|zz| zz.set(small(rw)));
     // the garden at the top (black under it, where it does not reach), then the ground, lit
     let w = s.cv.w as usize;
     let crust = (rw.crust * k) as usize;
@@ -1202,7 +1130,7 @@ mod live_tests {
             if s > 15.0 {
                 ags.push(ag(ids[5], Some(A::Running), None));
             }
-            live_frame(&mut l, LiveSize::FULL, 1, &ags, &m, &garden, t, 13.0, false);
+            live_frame(&mut l, LiveSize::fit(200, 52, |h| h - 8).unwrap(), 1, &ags, &m, &garden, t, 13.0, false);
             let sim = l.sim.as_ref().unwrap();
             let rw = l.rw.as_ref().unwrap();
             for (i, id) in l.ids.iter().enumerate() {
@@ -1305,20 +1233,19 @@ mod env_tests {
 #[cfg(test)]
 mod open_tests {
     use super::*;
-    /// (prototype) Rooms across the whole underground, at every window the smaller layout takes:
-    /// nine rooms on three floors or seven on two, side by side with no gap, every seat inside
-    /// its room, no two at one height in each other's way, and a way from the hatch to each.
+    /// Rooms across the whole underground at every window: nine rooms on three floors (or on two
+    /// wide ones), seven on two, side by side with no gap, every seat inside its room, no two at
+    /// one height in each other's way, and a way from the hatch to each.
     #[test]
     fn open_rooms_hold_at_every_size() {
         for hd in [false, true] {
-            for cols in 120..200 {
+            for cols in (120..200).chain((200..420).step_by(7)) {
                 for rows in 35..100 {
                     let ground = |h: i32| crate::ui::works::garden_ground(h, hd, 1) + hd as i32;
-                    let z = LiveSize::fit(cols, rows).unwrap().opened(ground);
-                    let z = z.with_crust(Some(z.crust_under(ground)));
+                    let z = LiveSize::fit(cols, rows, ground).unwrap();
                     let rw = rw_of(z);
                     let at = format!("{cols}x{rows} hd={hd}");
-                    assert_eq!(rw.rooms.len(), if z.floors == 3 { 9 } else { 7 }, "{at}");
+                    assert_eq!(rw.rooms.len(), if z.floors == 3 || cols >= 200 { 9 } else { 7 }, "{at}");
                     assert!(rw.tiers[0].0 - rw.crust >= 8, "{at}: no soil over the rooms");
                     for t in &rw.tiers {
                         let mut x = 0;

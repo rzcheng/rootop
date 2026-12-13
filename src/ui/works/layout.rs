@@ -47,12 +47,6 @@ pub struct Geo {
     /// the rail's name and project columns (0 = no project column)
     pub name_w: u16,
     pub proj_w: u16,
-    /// one wide column: a drawer says its project itself (no headers)
-    pub wide: bool,
-    /// the board that fits what it holds (`fit`)
-    pub fit: bool,
-    /// rows a ticket takes (2: the whole name, then the whole ask)
-    pub th: u16,
 }
 
 pub fn geo(w: u16, h: u16, mode: Mode) -> Geo {
@@ -67,50 +61,7 @@ pub fn geo(w: u16, h: u16, mode: Mode) -> Geo {
     let ncols = (w.saturating_sub(1) / cw_min).max(1);
     let cw = (w.saturating_sub(1) / ncols).max(1);
     let cols = (0..ncols).map(|c| 1 + c * cw).collect();
-    Geo { mode, w, h, bar_y, rail_y, rail_rows, cab_y, cab_bot: h, cols, cw, dh, name_w, proj_w, wide: false, fit: false, th: 1 }
-}
-
-/// The board in the Rootworks' vault, as the design draws it: at full size a four-ticket rail
-/// over columns of two-row drawers (three in the design's 54 cells), at the smaller size a
-/// three-ticket rail over columns of one-line drawers (two in 44). `w`×`h` is the vault (to the window's right edge).
-pub fn geo_scene(w: u16, h: u16, full: bool) -> Geo {
-    // drawers about as wide as the design's (17 cells two-row, 21 one-line), at least two columns
-    let (mode, rail_rows, dw, dh, name_w) = if full { (Mode::Full, 4u16, 17u16, 2u16, 12u16) } else { (Mode::Mid, 3, 22, 1, 10) };
-    let ncols = (w.saturating_sub(1) / dw).clamp(2, 6);
-    let name_w = name_w + w.saturating_sub(54) / 6;
-    let (bar_y, rail_y) = (0, 1);
-    let cab_y = (rail_y + rail_rows + 1).min(h);
-    let cw = (w.saturating_sub(1) / ncols).max(1);
-    let cols = (0..ncols).map(|c| 1 + c * cw).collect();
-    Geo { mode, w, h, bar_y, rail_y, rail_rows, cab_y, cab_bot: h, cols, cw, dh, name_w, proj_w: 0, wide: false, fit: false, th: 1 }
-}
-
-/// The scene's board for these agents: as `geo_scene`, but when everyone fits in fewer columns
-/// than the width allows, fewer and wider ones (longer titles), so no column stands empty.
-pub fn fit_scene(w: u16, h: u16, full: bool, b: &Board) -> (Geo, Place) {
-    let g = geo_scene(w, h, full);
-    let pl = place(&g, b);
-    if pl.more.is_some() {
-        return (g, pl);
-    }
-    let used = |g: &Geo, pl: &Place| g.cols.iter().filter(|&&cx| pl.drawers.iter().flatten().any(|d| d.0 == cx) || pl.heads.iter().any(|h| h.0 == cx)).count();
-    let mut best = (g, pl);
-    loop {
-        let n = best.0.cols.len();
-        if n <= 2 || used(&best.0, &best.1) == n {
-            return best;
-        }
-        let mut g2 = best.0.clone();
-        let cw = (w.saturating_sub(1) / (n as u16 - 1)).max(1);
-        g2.name_w += cw.saturating_sub(g2.cw);
-        g2.cw = cw;
-        g2.cols = (0..n as u16 - 1).map(|c| 1 + c * cw).collect();
-        let p2 = place(&g2, b);
-        if p2.more.is_some() || p2.drawers.iter().flatten().count() < best.1.drawers.iter().flatten().count() {
-            return best;
-        }
-        best = (g2, p2);
-    }
+    Geo { mode, w, h, bar_y, rail_y, rail_rows, cab_y, cab_bot: h, cols, cw, dh, name_w, proj_w }
 }
 
 /// Which slot each drawer took.
@@ -124,8 +75,6 @@ pub struct Place {
     pub more: Option<(u16, u16, usize)>,
     /// slots with no one in them (drawn as dark spare drawers)
     pub spare: Vec<(u16, u16)>,
-    /// a closed cupboard over what is left (x, y, w, h)
-    pub doors: Option<(u16, u16, u16, u16)>,
 }
 
 /// Lay the cabinet out: projects in order, top to bottom, column by column. Each project starts
@@ -256,8 +205,7 @@ mod tests {
 
     #[test]
     fn drawers_never_overlap_and_stay_inside() {
-        let mut gs: Vec<Geo> = [(200u16, 53u16), (120, 38), (150, 45), (300, 88), (121, 38)].iter().map(|&(w, h)| geo(w, h, mode(w, h))).collect();
-        gs.extend([geo_scene(54, 32, true), geo_scene(44, 20, false), geo_scene(64, 40, true)]);
+        let gs: Vec<Geo> = [(200u16, 53u16), (120, 38), (150, 45), (300, 88), (121, 38)].iter().map(|&(w, h)| geo(w, h, mode(w, h))).collect();
         for g in gs {
             let (w, h) = (g.w, g.h);
             for groups in [vec![10, 8, 7, 5], vec![30], vec![1, 1, 1, 1, 1, 1, 1, 1, 1, 1], vec![200, 3], vec![]] {

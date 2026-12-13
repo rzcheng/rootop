@@ -1,19 +1,16 @@
-//! Prototype (off unless `ROOTOP_CAB=list` or `tags`): rooms first. The rooms take the whole
-//! underground and keep their places whoever is here; the sessions are shown without taking any
-//! of it:
-//! - `list`: a slim board in the corner of the sky, a line per session (those waiting on you
-//!   first), only as tall as it needs to be, up to a cap; over each worker, what it is on in two
-//!   or three words;
-//! - `tags`: no standing list: a name by each worker, and a line in the sky per ticket.
+//! The sessions over the Rootworks: the rooms take the whole underground and keep their places
+//! whoever is here, so who is in them is shown without taking any of it:
+//! - a slim list in the sky, a line per session (those waiting on you first), only as tall as it
+//!   needs to be, up to a cap;
+//! - over each worker, what it is on, in two or three words.
 //!
 //! `o`, or a click on "+N more", opens the whole list over the rooms, and closes it again.
 //!
 //! Anyone can be picked: the arrows go from worker to worker where they stand ([`toward`]), Tab
 //! goes down the list while someone is picked, and a click picks whoever is under it.
 
-use super::board::{self, Agent, Board, Wait};
+use super::board::{Agent, Board, Wait};
 use super::draw::{self, Px, pad, terse};
-use super::fit::{self, Cab};
 use super::rw;
 use crate::ui::color::{Rgb, hex, mix};
 use crate::ui::views::Pen;
@@ -24,10 +21,6 @@ pub const ALL: usize = usize::MAX;
 
 const PANEL: Rgb = hex(0x120e0a);
 const EDGE: Rgb = hex(0x7a6c48);
-
-pub fn on() -> bool {
-    matches!(fit::cab(), Cab::List | Cab::Tags)
-}
 
 /// A room's inside (standard px: x0, ceiling, x1, floor).
 type Inside = (i32, i32, i32, i32);
@@ -44,6 +37,8 @@ pub struct Frame<'a> {
     pub sky: u16,
     /// the whole list is open
     pub open: bool,
+    /// the slim list's height (rows, eased)
+    pub tall: f32,
 }
 
 /// Where a worker stands this frame: its session, its floor (the top of it), and how far along.
@@ -72,10 +67,12 @@ pub fn order(b: &Board) -> Vec<(usize, Option<usize>)> {
     v
 }
 
-/// A dark panel over the picture: what is behind it shows through a little.
-fn panel(p: &mut Pen, px: &mut Px, r: Rect, a: f32) {
+/// A dark panel over the picture, `rows` tall (any part of a row): what is behind it shows
+/// through a little.
+fn panel(p: &mut Pen, px: &mut Px, (x, y, w): (u16, u16, u16), rows: f32, a: f32) {
     let k = px.k;
-    let (x0, y0, x1, y1) = (r.x as i32 * 2 * k, r.y as i32 * 4 * k, (r.x + r.width) as i32 * 2 * k, (r.y + r.height) as i32 * 4 * k);
+    let r = Rect { x, y, width: w, height: rows as u16 };
+    let (x0, y0, x1, y1) = (x as i32 * 2 * k, y as i32 * 4 * k, (x + w) as i32 * 2 * k, y as i32 * 4 * k + (rows * 4.0 * k as f32).round() as i32);
     // (the edge at the foot is just under the last line's letters)
     let y1 = y1 + k;
     for y in y0..y1.min(px.cv.h) {
@@ -122,49 +119,72 @@ fn line(p: &mut Pen, f: &Frame, (x, y, w): (u16, u16, u16), i: usize, num: Optio
     p.over(end - tn, y, &tag, tc, false);
 }
 
+/// The slim list's most rows: two fifths of the sky (over the tree's crown, not in front of it).
+fn list_cap(sky: u16) -> u16 {
+    (sky * 2 / 5).clamp(5, 18)
+}
+
+/// The slim list's rows for `n` sessions (with nobody here, a line that says so).
+pub fn list_rows(n: usize, sky: u16) -> u16 {
+    (n as u16).clamp(1, list_cap(sky))
+}
+
 /// The slim list's first column and its width (a low sky is all tree on the right: beside it).
 fn list_at(w: u16, sky: u16) -> (u16, u16) {
     let bw = if w >= 128 { 48 } else { 40 };
-    (if sky < 20 { w - 21 } else { w - 1 } - bw, bw)
+    // (and where there is width for it, beside a tall tree too)
+    (
+        if w >= 170 {
+            w - 48
+        } else if sky < 20 {
+            w - 21
+        } else {
+            w - 1
+        } - bw,
+        bw,
+    )
 }
 
-/// Where the picked one's card goes: in the sky, left of the list, so it hides no room. None: not
-/// this layout, or no sky to speak of.
+/// Where the picked one's card goes: in the sky, left of the list, so it hides no room. None: no
+/// sky to speak of.
 pub fn card_at(w: u16, sky: u16) -> Option<Rect> {
     let (x, _) = list_at(w, sky);
     let cw = 60.min(x.saturating_sub(2));
-    (fit::cab() == Cab::List && sky >= 8 && cw >= 50).then(|| Rect { x: x - 1 - cw, y: (sky >= 20) as u16, width: cw, height: 8 })
+    (sky >= 8 && cw >= 50).then(|| Rect { x: x - 1 - cw, y: (sky >= 20) as u16, width: cw, height: 8 })
 }
 
 /// Draw the sessions over the scene: `p` and `px` are the scene's (its first row is under the
 /// view's top line). Returns the hit boxes (absolute cells).
 pub fn draw(p: &mut Pen, px: &mut Px, f: &Frame, live: &rw::Live) -> Vec<(Rect, usize)> {
     let mut hits = vec![];
-    let (w, h) = (p.area.width, p.area.height);
+    let w = p.area.width;
     let all = order(f.b);
     if f.open {
         whole(p, px, f, &all, &mut hits);
         return hits;
     }
-    tags(p, px, f, live, &mut hits);
+    names(p, px, f, live, &mut hits);
     // the corner of the sky
     let abs = |r: Rect, p: &Pen| Rect { x: p.area.x + r.x, y: p.area.y + r.y, ..r };
     let n = all.len() as u16;
     let (lx, bw) = list_at(w, f.sky);
-    let right = lx + bw;
-    if fit::cab() == Cab::List && n > 0 {
-        // (two fifths of the sky at most: over the tree's crown, not in front of it)
-        let cap = (f.sky * 2 / 5).clamp(5, 18);
+    if n == 0 {
+        panel(p, px, (lx, 0, bw), 1.0, 0.84);
+        p.over(lx + 2, 0, "no agents running: start one and it shows up", draw::DIM, false);
+    } else {
+        let cap = list_cap(f.sky);
         let shown = if n <= cap { n } else { cap - 1 };
-        let r = Rect { x: right - bw, y: 0, width: bw, height: n.min(cap) };
-        panel(p, px, r, 0.84);
+        let r = Rect { x: lx, y: 0, width: bw, height: n.min(cap) };
+        panel(p, px, (lx, 0, bw), f.tall, 0.84);
+        // (while it grows, the lines it has reached)
+        let reached = |k: u16| (k + 1) as f32 <= f.tall + 0.1;
         // (the picked one is always on it: on the last line, if it would be among the "more")
         let mut rows: Vec<_> = all.iter().take(shown as usize).copied().collect();
         if let Some(&q) = all.iter().skip(shown as usize).find(|q| f.sel == Some(q.0)) {
             rows.pop();
             rows.push(q);
         }
-        for (k, &(i, num)) in rows.iter().enumerate() {
+        for (k, &(i, num)) in rows.iter().enumerate().filter(|(k, _)| reached(*k as u16)) {
             if f.sel == Some(i) {
                 let (d, y) = (px.k, (r.y as i32 + k as i32) * 4 * px.k);
                 for qy in y..y + 4 * d {
@@ -177,7 +197,7 @@ pub fn draw(p: &mut Pen, px: &mut Px, f: &Frame, live: &rw::Live) -> Vec<(Rect, 
             line(p, f, (r.x + 1, r.y + k as u16, bw - 2), i, num);
             hits.push((abs(Rect { y: r.y + k as u16, height: 1, ..r }, p), i));
         }
-        if shown < n {
+        if shown < n && reached(cap - 1) {
             let y = r.y + cap - 1;
             let hid: Vec<_> = all.iter().filter(|q| !rows.contains(q)).collect();
             let wait = hid.iter().filter(|x| x.1.is_some()).count();
@@ -186,40 +206,7 @@ pub fn draw(p: &mut Pen, px: &mut Px, f: &Frame, live: &rw::Live) -> Vec<(Rect, 
             p.over(r.x + bw - 10, y, "o: list", draw::DIM, false);
             hits.push((abs(Rect { y, height: 1, ..r }, p), ALL));
         }
-    } else if fit::cab() == Cab::Tags && !f.b.tickets.is_empty() {
-        // a line per ticket: who, what they ask, how long
-        let t = &f.b.tickets;
-        let cap = if f.sky >= 20 { 5 } else { 3 };
-        let bw = (w * 9 / 16).clamp(56, 84);
-        let shown = if t.len() <= cap { t.len() } else { cap - 1 };
-        let r = Rect { x: right - bw, y: 0, width: bw, height: t.len().min(cap) as u16 };
-        panel(p, px, r, 0.84);
-        for (k, &i) in t.iter().take(shown).enumerate() {
-            let (a, y) = (&f.b.agents[i], r.y + k as u16);
-            let age = a.wait_age(f.now);
-            let (c, s) = (draw::age_c(age), board::age(age));
-            p.over(r.x + 1, y, &format!("{}", k + 1), c, true);
-            let lamp = f.lamps.get(i).copied().unwrap_or(c);
-            p.over(r.x + 3, y, if a.waiting() == Some(Wait::Ask) { "?" } else { "✉" }, mix(mix(lamp, PANEL, 0.6), lamp, draw::lamp_on(a, f.t, f.calm)), true);
-            let end = r.x + bw - 1 - s.chars().count() as u16;
-            let ask = a.ask.clone().unwrap_or_else(|| if a.waiting() == Some(Wait::Ask) { "asks you something" } else { "finished its turn" }.into());
-            let free = (end - 1 - (r.x + 5) - 2) as usize;
-            let nw = free.saturating_sub(ask.chars().count()).max(free / 2);
-            let name = if a.name.chars().count() <= nw { a.name.clone() } else { terse(&a.name) };
-            let x = p.over(r.x + 5, y, pad(&name, nw).trim_end(), draw::TXT, true);
-            let x = x + 2;
-            p.over(x, y, pad(&ask, (end - 1 - x) as usize).trim_end(), draw::SEC, false);
-            p.over(end, y, &s, c, false);
-            hits.push((abs(Rect { y, height: 1, ..r }, p), i));
-        }
-        if shown < t.len() {
-            let y = r.y + cap as u16 - 1;
-            p.over(r.x + 5, y, &format!("+{} more waiting", t.len() - shown), draw::AMBER, false);
-            p.over(r.x + bw - 9, y, "o: list", draw::DIM, false);
-            hits.push((abs(Rect { y, height: 1, ..r }, p), ALL));
-        }
     }
-    let _ = h;
     hits
 }
 
@@ -234,7 +221,7 @@ fn whole(p: &mut Pen, px: &mut Px, f: &Frame, all: &[(usize, Option<usize>)], hi
     let (bw, bh) = (cw * nc + 2, per + 2);
     let y = (f.sky + (h - f.sky).saturating_sub(bh) / 2).min(h - bh);
     let r = Rect { x: (w - bw) / 2, y, width: bw, height: bh };
-    panel(p, px, r, 0.93);
+    panel(p, px, (r.x, r.y, bw), bh as f32, 0.93);
     p.over(r.x + 2, r.y, &format!("{n} sessions"), draw::TXT, true);
     p.over(r.x + bw - 17, r.y, "o or esc: close", draw::DIM, false);
     for (k, &(i, num)) in all.iter().enumerate().take((per * nc) as usize) {
@@ -247,10 +234,8 @@ fn whole(p: &mut Pen, px: &mut Px, f: &Frame, all: &[(usize, Option<usize>)], hi
 
 /// A name by each worker you can see: over its head, whole where there is room, shorter or a row
 /// higher where a neighbour's is in the way, never over a face.
-fn tags(p: &mut Pen, px: &mut Px, f: &Frame, live: &rw::Live, hits: &mut Vec<(Rect, usize)>) {
+fn names(p: &mut Pen, px: &mut Px, f: &Frame, live: &rw::Live, hits: &mut Vec<(Rect, usize)>) {
     let (w, h) = (p.area.width as i32, p.area.height as i32);
-    // (with the list in the sky: two or three words, whole or not at all)
-    let brief = fit::cab() == Cab::List;
     let mut taken = vec![false; (w * h) as usize];
     let mark = |t: &mut Vec<bool>, x0: i32, y: i32, x1: i32| {
         (x0.max(0)..x1.min(w)).for_each(|x| {
@@ -264,6 +249,7 @@ fn tags(p: &mut Pen, px: &mut Px, f: &Frame, live: &rw::Live, hits: &mut Vec<(Re
     }
     // (who, its feet, its room's inside)
     let mut who: Vec<(usize, i32, i32, Inside)> = vec![];
+    let mut bodies = vec![];
     for (i, a) in f.b.agents.iter().enumerate() {
         let (Some((x, y, _)), Some(r)) = (live.sprite(&a.id, f.t), live.inside(&a.id, f.t)) else { continue };
         let (x, y) = (x.round() as i32, y.round() as i32);
@@ -276,8 +262,8 @@ fn tags(p: &mut Pen, px: &mut Px, f: &Frame, live: &rw::Live, hits: &mut Vec<(Re
         if !seated || f.sel == Some(i) {
             who.push((i, x, y, r));
         }
-        // (the worker itself can be clicked)
-        hits.push((Rect { x: p.area.x + ((x - 6).max(0) / 2) as u16, y: p.area.y + ((y - 17).max(0) / 4) as u16, width: 7, height: 5 }, i));
+        // (the worker itself can be clicked; its name first)
+        bodies.push((Rect { x: p.area.x + ((x - 6).max(0) / 2) as u16, y: p.area.y + ((y - 17).max(0) / 4) as u16, width: 6, height: 5 }, i));
     }
     // those waiting first, then left to right
     who.sort_by_key(|q| (f.sel != Some(q.0), f.b.agents[q.0].waiting().is_none(), q.3.1, q.1));
@@ -285,24 +271,24 @@ fn tags(p: &mut Pen, px: &mut Px, f: &Frame, live: &rw::Live, hits: &mut Vec<(Re
     let mut put_at: Vec<(i32, i32, i32)> = vec![];
     let mut stems: Vec<(i32, i32, i32)> = vec![];
     let busy: Vec<usize> = who.iter().map(|q| who.iter().filter(|o| o.3 == q.3).count()).collect();
-    for ((i, x, y, (rx0, rc, rx1, rf)), busy) in who.into_iter().zip(busy) {
+    for ((i, x, y, (rx0, rc, rx1, _)), busy) in who.into_iter().zip(busy) {
         let a = &f.b.agents[i];
         let picked = f.sel == Some(i);
-        if brief && !picked && (busy > 3 || a.name.starts_with('◆')) {
+        if !picked && (busy > 3 || a.name.starts_with('◆')) {
             continue;
         }
-        let name = if brief && !picked { draw::gist(&a.name) } else { terse(&a.name) };
+        let name = if !picked { draw::gist(&a.name) } else { terse(&a.name) };
         let len = name.chars().count();
         let head = (y - 18).div_euclid(4) - 1;
         let (lo, hi) = ((rx0 + 1).div_euclid(2) + 1, rx1.div_euclid(2) - 1);
-        let rows = [head + 1, head, head - 1, head - 2, (rf + 3).div_euclid(4)];
+        let rows = [head + 1, head, head - 1, head - 2];
         let mut put = None;
-        'fit: for n in [24usize, 18, 14, 11, 8, 6].into_iter().filter(|&n| if brief { picked || n >= len.min(18) } else { busy < 3 || n <= 14 }) {
+        'fit: for n in [24usize, 18, 14, 11, 8, 6].into_iter().filter(|&n| picked || n >= len.min(18)) {
             let s = pad(&name, n.min(len));
             let m = s.chars().count() as i32;
             for &r in &rows {
-                // (on the floor's edge only for one who stands on the floor)
-                if r * 4 < rc - 4 || (r * 4 >= y && (brief || r != rows[4] || y < rf - 4)) {
+                // (in its room, and over its feet)
+                if r * 4 < rc - 4 || r * 4 >= y {
                     continue;
                 }
                 // centred, or slid along so it stays near its worker
@@ -318,7 +304,7 @@ fn tags(p: &mut Pen, px: &mut Px, f: &Frame, live: &rw::Live, hits: &mut Vec<(Re
                     };
                     let stem = [x, x + 2, x - 2, x + 4, x - 4].into_iter().find(free);
                     let over = |q: &(i32, i32, i32)| q.0 >= x0 - 1 && q.0 <= x0 + m && r > q.1 && r <= q.2;
-                    if brief && r < y.div_euclid(4) && (stem.is_none() || stems.iter().any(over)) {
+                    if r < y.div_euclid(4) && (stem.is_none() || stems.iter().any(over)) {
                         continue;
                     }
                     put = Some((x0, r, s, m, stem.unwrap_or(x)));
@@ -330,7 +316,7 @@ fn tags(p: &mut Pen, px: &mut Px, f: &Frame, live: &rw::Live, hits: &mut Vec<(Re
         mark(&mut taken, x0 - 1, r, x0 + m + 1);
         let k = px.k;
         put_at.push((x0, r, m));
-        if brief && r <= head {
+        if r <= head {
             // a thin stem down to its crown
             stems.push((sx.div_euclid(2), r, head + 1));
             px.r(sx, (r + 1) * 4, sx + 1, y - 13, draw::LINE);
@@ -355,6 +341,7 @@ fn tags(p: &mut Pen, px: &mut Px, f: &Frame, live: &rw::Live, hits: &mut Vec<(Re
         p.over(x0 as u16, r as u16, &s, c, wait || f.sel == Some(i));
         hits.push((Rect { x: p.area.x + x0 as u16, y: p.area.y + r as u16, width: m as u16, height: 1 }, i));
     }
+    hits.extend(bodies);
 }
 
 #[cfg(test)]

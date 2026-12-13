@@ -1,0 +1,73 @@
+ 30 agents  ● 6 need you  oldest 1m  5 asking  · 1 quiet  · 1 crashed  · 1 limited                      ≈$104 today · ≈$66.78/h  │318d7ffe42a07bbc
+  │5bbd4ba891b3e125
+  │5bbd4ba891b3e125
+  │5bbd4ba891b3e125
+  │5bbd4ba891b3e125
+  │5bbd4ba891b3e125
+  │5bbd4ba891b3e125
+  │5bbd4ba891b3e125
+  │5bbd4ba891b3e125
+  │5bbd4ba891b3e125
+  │5bbd4ba891b3e125
+  │5bbd4ba891b3e125
+  │5bbd4ba891b3e125
+  │5bbd4ba891b3e125
+  │5bbd4ba891b3e125
+  │5bbd4ba891b3e125
+  │5bbd4ba891b3e125
+  │5bbd4ba891b3e125
+  │5bbd4ba891b3e125
+  │5bbd4ba891b3e125
+  │5bbd4ba891b3e125
+  │5bbd4ba891b3e125
+  │5bbd4ba891b3e125
+  │5bbd4ba891b3e125
+  │5bbd4ba891b3e125
+  │5bbd4ba891b3e125
+  │5bbd4ba891b3e125
+  │5bbd4ba891b3e125
+  │5bbd4ba891b3e125
+  │5bbd4ba891b3e125
+  │5bbd4ba891b3e125
+  │5bbd4ba891b3e125
+  │5bbd4ba891b3e125
+  │5bbd4ba891b3e125
+  │5bbd4ba891b3e125
+  │5bbd4ba891b3e125
+  │5bbd4ba891b3e125
+                                                          net ↑0.0 ↓0.0MB/s                                  mem 24.6/36G  │6f509a7223108c07
+  │5bbd4ba891b3e125
+  │5bbd4ba891b3e125
+          6 need you · 1m                           periscope 1                      study 5  │8cf3a7506421ce59
+  │5bbd4ba891b3e125
+  │5bbd4ba891b3e125
+  │5bbd4ba891b3e125
+  │5bbd4ba891b3e125
+             6  │a3d0bf0b4d1f3e2f
+  │5bbd4ba891b3e125
+  │5bbd4ba891b3e125
+       30 sessions                                                                                        o or esc: close  │c5e0af1ccd8e11d6
+   wo  1 ? Split the user service                           1m     ● Add checkpoint resume                           37%  │ad13c369dbc1bcf4
+       2 ? Fix the login redirect                          43s     ● Tidy the data loader                            28%  │9ecada661fb2831d
+       3 ? Add a search index                              41s     ● Port the eval script                            42%  │f2fdbe09a693e5fe
+       4 ? Fix the N+1 in reports                          35s     ● Plot the loss curves                            78%  │495b7c65ba627602
+       5 ? Cache the tokenizer                              6s     ● Write the onboarding tour                       30%  │9c6285de92a9256c
+       6 ✉ ◆b22958                                          1m     ● Shrink the bundle                               61%  │8ddd6425370c9f83
+         ● Paginate the orders query                       75%     ● Migrate to the new router                       56%  │ffc338f681444bd5
+         ● Add a health endpoint                           59%     ● Add a billing page                              76%  │ec41215e484f2b01
+         ● Add request tracing                             74%     ● Dark mode for settings                          93%  │ba3da82697c82bd6
+         ● Retry failed webhooks                           19%     ● Speed up the search box                         19%  │76ac68dd01ce1071
+   en    ● Rate-limit the upload API                       93%     ● Fix date formatting                           limit  │4866195dc9e660bf
+         ● Write the ablation table                        6m…     ● Proofread the guides                            40%  │15825119b33328d5
+         ● Sweep the learning-rate grid                    67%     ● ◆479327                                         63%  │12d3d08f98c6d5d1
+         ● Profile the training step                       34%     ● Add API reference pages                           ✗  │ca822aba47c70e7d
+         ● Fix the flaky seed test                         47%     ● Write the changelog                             52%  │7a2a007a302bf341
+  │32e812d054620585
+  │5bbd4ba891b3e125
+  │5bbd4ba891b3e125
+  │5bbd4ba891b3e125
+                                                                                17.5M tokens $104 today  │dd5397b81969f405
+  │5bbd4ba891b3e125
+  │5bbd4ba891b3e125
+ swap 1.7/4G     cpu 54% · load 9.8 · 645 procs  8P 4E  │00e9be4792dac355
+art 256x284 at 0,1 128x71 cells: bb4de59f0bb53dc0

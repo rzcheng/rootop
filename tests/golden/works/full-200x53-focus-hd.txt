@@ -1,4 +1,16 @@
  30 agents  ● 6 need you  oldest 1m  5 asking  · 1 quiet  · 1 crashed  · 1 limited                                                                                              ≈$104 today · ≈$66.78/h  │b95dc8a642be56b4
+                                                                                                          1 ? Split the user service                 1m  │c6afee1baf442c00
+                                                                                                          2 ? Fix the login redirect                43s  │e999b1f16ccdb544
+                                             Fix the login redirect  web-app  claude opus-5.5             3 ? Add a search index                    41s  │bad7dca4481e7978
+                                             branch feat/fix-the-login   ctx 43%                          4 ? Fix the N+1 in reports                35s  │0a3a364f3d184ea8
+                                             asks   run python train.py --lr 3e-4                         5 ? Cache the tokenizer                    6s  │9e0e5e188c6b09e9
+                                             last   "I need your go-ahead for the next step."             6 ✉ ◆b22958                                1m  │27eb2308718850f7
+                                             spend  ≈$6.89 · 1h25m running                                  ● Paginate the orders query             75%  │73956defd5df487f
+                                             ⏎ details   esc close                                          ● Add a health endpoint                 59%  │58bfc12b0d54bdb7
+                                                                                                            ● Add request tracing                   74%  │509b14dbceee85ef
+                                                                                                            ● Retry failed webhooks                 19%  │392a662d2c253507
+                                                                                                            ● Rate-limit the upload API             93%  │818dba26fb8aac8c
+                                                                                                              +19 more                        o: list  │cc9cf34b1b7b01df
   │70cf138c33a77105
   │70cf138c33a77105
   │70cf138c33a77105
@@ -12,43 +24,31 @@
   │70cf138c33a77105
   │70cf138c33a77105
   │70cf138c33a77105
-                                                              net ↑0.0 ↓0.0MB/s                                                   mem 24.6/36G  │f6061f51e1191577
-  │1b6f7e93016bf581
-                                                                                                                                                     1 ? Split user … fetch docs.example.com        1m  │e95098ead70b0481
-               6 need you · oldest 1m                  periscope 1                       study 5                                                     2 ? Fix login r… run python train.py --lr 3e… 43s  │619d11e00d9b52fe
-                                                                                                                                                     3 ? Add search … write migrations/0042.sql    41s  │d3352809f85fbe24
-                                                                                                                                                       +3 more · oldest 1m  │133888d2e2a7fd13
-  │1b6f7e93016bf581
-                                                                                                                                                    api-server 7 ●2  demo-lab 10 ●2   web-app 8 ●1  │6db05903d1d0b1a5
-                                                                                                                                                       Paginate or…     Cache token…     Fix date fo…  │a70e54f04e962539
-                  6                                                                                                                                    think   75%      asks 6s          limited til…  │d13b71e249e211bc
-                                                                                                                                                       Fix N+1 in …     Tidy data l…  docs-site 5 ●1  │3cdd678d26d1bb24
-                                                                                                                                                       asks 35s         nap              Proofread g…  │c67010195a36b235
-                                                                                                                                                       Add health …     Port eval s…     nap  │c4b58b8c764349d9
-                                                                                                                                                       think            work             ◆479327  │cdd211c9a56165d5
-   Fix the login redirect  web-app  claude opus-5.5                                                      hive 1                                        Add request…     ◆b22958          work  │be6ff91db0abea27
-   branch feat/fix-the-login   ctx 43%                                                                                                                 work             done 1m          Add API ref…  │af15e52cb3daa155
-   asks   run python train.py --lr 3e-4                                                                                                                Split user …     Plot loss c…     ✗ crashed 2m  │5822e6da8032ef48
-   last   "I need your go-ahead for the next step."                                                                                                    asks 1m 78%      think   78%      Write chang…  │5dff2057791ddc04
-   spend  ≈$6.89 · 1h25m running                                                                                                                       Retry faile…  web-app 8 ●1        read  │dcd70e238d28e748
-   ⏎ details   esc close                                                                                                                               think            Write onboa…     Add search …  │b05f94e398c5f2c9
-                                                                                                                                                       Rate-limit …     helpers          asks 41s  │d475ae40ca98fa9d
-                                                                                                                                                       web     93%      Shrink bund…  │be1e7ab639f15cf7
-                                                                                                                                                    demo-lab 10 ●2      read  │ecdede727bd91008
-                                                                                                                                                       Write ablat…     Fix login r…  │b7d94e4291bf6f1d
-        engine 2                                           hot spring 1                                  dorm 2                                        quiet 6m         asks 43s  │61dd23c2817b98f7
-                                                                                                                                                       Sweep learn…     Migrate to …  │c819f9e03f95e8d9
-                                                                                                                                                       write            work  │f405ef14bd326af1
-                                                                                                                                                       Profile tra…     Add billing…  │c819f9e03f95e8d9
-                                                                                                                                                       run              write   76%  │f352e2fb0066d3a0
-                                                                                                                                                       Fix flaky s…     Dark mode f…  │c819f9e03f95e8d9
-                                                                                                                                                       write            read    93%  │ef4445def18d4813
-                                                                                                                                                       Add checkpo…     Speed up se…  │c819f9e03f95e8d9
-                                                                                                                                                       write            think  │f405ef14bd326af1
+  │70cf138c33a77105
+                                                           net ↑0.0 ↓0.0MB/s                                                                                                         mem 24.6/36G  │d92866854620dc83
+  │70cf138c33a77105
+  │70cf138c33a77105
+          6 need you · 1m                            periscope 1                      study 5                                      hive 1                           press 4  │45d8d9de006ad592
+  │70cf138c33a77105
+                                                     Rate-limit upload API  │cf440d6819298ebb
+                  Fix log…                                                                                                         Write onboarding tour  │a75447763c76eab3
+  │70cf138c33a77105
+             6  │4725507ea98be5af
+  │70cf138c33a77105
+  │70cf138c33a77105
+          1      2      3      4      5  │760b92e636e8b9ca
+                                                    Profile training step  │b22b76e9a346c7bf
+   workshop 6                                       engine 3                                                 hot spring 1                             dorm 2  │c36c13c4949183d5
+                                                                                                             Fix date formatting                              Proofread guides  │78fb95d2d0d4b123
+                                                                               Write changelog                                                        Tidy data loader  │02ce3a73824ff04b
+  │70cf138c33a77105
+  │70cf138c33a77105
+  │70cf138c33a77105
+  │70cf138c33a77105
+  │70cf138c33a77105
   │70cf138c33a77105
                                                                                                                                                     17.5M tokens $104 today  │03f37a631840cde5
                                                                                                                                                     api-server $28    demo-lab $30  │59f631a952ab9129
                                                                                                                                                     web-app $32       docs-site $14  │975acac57c359ba5
-  │70cf138c33a77105
  swap 1.7/4G           cpu 54% · load 9.8 · 645 procs  8P 4E  │c1b86efd9e7290ad
-art 800x416 at 0,1 200x52 cells: 19b7b57a43f22a03
+art 800x416 at 0,1 200x52 cells: 5dc1f7fccfdd8479

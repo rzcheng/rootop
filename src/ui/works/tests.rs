@@ -72,14 +72,17 @@ fn frame_text(buf: &Buffer, v: &View) -> String {
 
 /// (name, size, graphics, hd, keys)
 type Case = (&'static str, (u16, u16), bool, bool, &'static str);
-const CASES: [Case; 9] = [
+const CASES: [Case; 12] = [
     ("full-200x53", (200, 53), true, false, ""),
     ("full-200x53-hd", (200, 53), true, true, ""),
     ("full-200x53-cells", (200, 53), false, false, ""),
     ("full-200x53-focus", (200, 53), true, false, "2"),
     ("full-200x53-focus-hd", (200, 53), true, true, "2"),
+    ("tall-128x72", (128, 72), true, false, ""),
+    ("tall-128x72-hd-focus", (128, 72), true, true, "rrrrrt"),
+    ("tall-128x72-list", (128, 72), true, false, "o"),
     ("mid-120x38", (120, 38), true, false, ""),
-    ("mid-120x38-hd-focus", (120, 38), true, true, "dddd"),
+    ("mid-120x38-hd-focus", (120, 38), true, true, "rrrr"),
     ("mid-120x38-cells-focus", (120, 38), false, false, "1"),
     ("text-80x22", (80, 22), false, false, "1"),
 ];
@@ -277,20 +280,15 @@ fn warm_colour_is_reserved_for_waiting() {
     for (size, hd) in [((200u16, 53u16), false), ((200, 53), true), ((120, 38), false)] {
         let mut v = View::default();
         let buf = frame(&c, &mut v, size, (true, hd), 30.0);
-        // with the scene, the board (in the vault); the scene's props, kilns and petals follow
-        // the design's light pass (its porch glows only while someone waits)
-        let (bx0, by0, by1) = match super::scene_size(size.0, size.1) {
-            Some(z) => {
-                let (x0, y0, _, y1) = z.vault();
-                (x0 * v.art.pxc, y0 * v.art.pyr, y1 * v.art.pyr)
-            }
-            None => (0, 0, v.art.h),
-        };
+        // with the scene, the list in the sky; the rest follows the design's light pass (the porch
+        // glows only while someone waits)
+        let sky = super::scene_size(size.0, size.1, None).map_or(v.art.h / v.art.pyr, |_| v.list.1 as i32);
+        let (bx0, by0, by1) = (0, 0, sky * v.art.pyr);
         let hot = v.art.px.iter().enumerate().filter(|(i, p)| (*i as i32 % v.art.w) >= bx0 && (by0..by1).contains(&(*i as i32 / v.art.w)) && warm(**p)).count();
         assert_eq!(hot, 0, "{size:?} hd={hd}: {hot} warm px with no one waiting");
         for y in 0..buf.area.height {
             for x in 0..buf.area.width {
-                // (the top line, and the board in the vault: the scene's own words follow the design)
+                // (the top line and the list: the scene's own words follow the design)
                 let on_board = y == 0 || (x as i32 * v.art.pxc >= bx0 && ((y as i32 - 1) * v.art.pyr) >= by0 && ((y as i32 - 1) * v.art.pyr) < by1);
                 if let ratatui::style::Color::Rgb(r, g, b) = buf[(x, y)].fg
                     && buf[(x, y)].symbol() != " "
@@ -353,7 +351,7 @@ fn the_text_board_fits_small_windows() {
 /// A made-up Sky Garden strip for a scene of `w` × `h` cells: a flat sky over a grass line where
 /// the garden would put its ground (what the scene's turf takes its colour from).
 fn sky(w: u16, h: u16, hd: bool) -> Option<Canvas> {
-    let z = super::scene_size(w, h)?;
+    let z = super::scene_size(w, h, Some((hd, 1)))?;
     let k = if hd { 2 } else { 1 };
     let gh = z.garden_rows() * 4;
     let mut cv = Canvas::new(w as i32 * 2 * k, gh * k);
@@ -406,63 +404,137 @@ fn works_bench() {
     }
 }
 
-/// With graphics, the scene fills the window at any size from 120×38 up (extra rows go to the
-/// sky, extra columns to the board), and from the full design's size up every agent on the
-/// board has a drawer (the smaller layout shows at least two in three).
+/// With graphics, the scene fills the window at any size from 120×38 up, with all nine rooms where
+/// they fit (seven in the shortest windows), and the open list has everyone.
 #[test]
 fn the_scene_fills_any_window_and_shows_everyone() {
     let c = crowd(T0 + 30.0);
     // (and a 200x53 and a 120x38 terminal: the view under the tab bar)
-    for (w, h, all) in [
-        (200u16, 53u16, true),
-        (200, 52, true),
-        (240, 66, true),
-        (200, 60, true),
-        (130, 42, false),
-        (160, 50, true),
-        (120, 38, false),
-        (120, 37, false),
-        (199, 70, true),
-    ] {
+    for (w, h, rooms) in
+        [(200u16, 53u16, 9), (200, 52, 9), (200, 38, 9), (240, 66, 9), (128, 72, 9), (130, 42, 7), (160, 50, 9), (120, 38, 7), (120, 36, 7), (199, 70, 9)]
+    {
         for hd in [false, true] {
             let mut v = View::default();
             frame(&c, &mut v, (w, h), (true, hd), 30.0);
             let k = if hd { 2 } else { 1 };
             let r = v.art_at.expect("a scene");
-            assert_eq!(super::scene_size(w, h).unwrap().full, w >= 200, "{w}x{h}: the full layout from 200 columns");
+            let z = super::scene_size(w, h, None).unwrap();
+            assert_eq!(z.rooms(), rooms, "{w}x{h}: rooms");
             assert_eq!((r.width, r.height), (w, h - 1), "{w}x{h}: the picture covers the window under the top line");
             assert_eq!((v.art.w, v.art.h), (w as i32 * 2 * k, (h as i32 - 1) * 4 * k));
             // no dark band: under the sky (the tests have no Sky Garden) the right edge is painted
             let dark = |p: &[f32; 3]| p.iter().all(|c| *c < 12.0);
-            let y0 = super::scene_size(w, h).unwrap().garden_rows() * 4 * k;
+            let y0 = z.garden_rows() * 4 * k;
             let right = (y0..v.art.h).filter(|y| dark(&v.art.px[(y * v.art.w + v.art.w - 1) as usize])).count();
             assert_eq!(right, 0, "{w}x{h} hd={hd}: the right edge is dark in {right} rows under the sky");
-            let ids: std::collections::HashSet<&String> = v.hits.iter().map(|h| &h.1).collect();
-            if all {
-                assert_eq!(ids.len(), v.cabinet.len(), "{w}x{h}: every agent has a drawer");
-            } else {
-                assert!(ids.len() * 3 >= v.cabinet.len() * 2, "{w}x{h}: most agents have a drawer ({} of {})", ids.len(), v.cabinet.len());
-            }
+            // every worker on screen can be clicked, and so can everyone in the open list
+            let ids = |v: &View| v.hits.iter().map(|h| h.1.clone()).filter(|s| !s.is_empty()).collect::<std::collections::HashSet<String>>();
+            assert!(v.spots.len() >= 20 && v.spots.iter().all(|s| ids(&v).contains(&s.0)), "{w}x{h}: {} workers", v.spots.len());
+            key(&mut v, KeyCode::Char('o'));
+            frame(&c, &mut v, (w, h), (true, hd), 30.0);
+            assert_eq!(ids(&v).len(), v.cabinet.len(), "{w}x{h}: everyone is in the open list");
         }
     }
 }
 
-/// In the scene, the picked agent's card goes in the rooms (left of the board), not over it.
+/// The picked agent's card is in the sky: it hides no room.
 #[test]
-fn the_focus_card_sits_in_the_rooms() {
+fn the_focus_card_hides_no_room() {
     let c = crowd(T0 + 30.0);
-    for (w, h) in [(200u16, 53u16), (120, 38), (240, 66)] {
+    for (w, h) in [(200u16, 53u16), (120, 38), (240, 66), (128, 72), (170, 50)] {
         let mut v = View::default();
         frame(&c, &mut v, (w, h), (true, true), 30.0);
-        let first = v.cabinet[0].clone();
-        v.sel = Some(first);
-        let buf = frame(&c, &mut v, (w, h), (true, true), 30.0);
-        let z = super::scene_size(w, h).unwrap();
-        let (vx0, _, _, _) = z.vault();
-        let row = (0..h).find(|&y| (0..w).map(|x| buf[(x, y)].symbol().to_string()).collect::<String>().contains("branch")).expect("the card shows");
-        let x = (0..w).map(|x| buf[(x, row)].symbol().to_string()).collect::<String>().find("branch").unwrap();
-        assert!((x as i32) < vx0, "{w}x{h}: the card is in the rooms (x {x}, board from {vx0})");
+        for id in v.cabinet.clone() {
+            v.sel = Some(id.clone());
+            let buf = frame(&c, &mut v, (w, h), (true, true), 30.0);
+            let top = super::scene_size(w, h, None).unwrap().rooms_rows().0;
+            let row = (0..h).find(|&y| (0..w).map(|x| buf[(x, y)].symbol().to_string()).collect::<String>().contains("esc close")).expect("the card shows");
+            assert!((row as i32) < top, "{w}x{h}: {id}'s card reaches row {row}, the rooms start at {top}");
+        }
     }
+}
+
+/// In the rooms: the arrows go to whoever stands there, → alone reaches everyone on screen, Tab
+/// goes down the list while someone is picked (and is the app's when no one is), `o` opens the
+/// list, and a click picks a worker, its name, or its line.
+#[test]
+fn anyone_in_the_rooms_can_be_picked() {
+    let c = crowd(T0 + 30.0);
+    for size in [(128u16, 72u16), (120, 38), (220, 60)] {
+        let mut v = View::default();
+        let draw = |v: &mut View| frame(&c, v, size, (true, false), 30.0);
+        draw(&mut v);
+        assert_eq!(key(&mut v, KeyCode::Tab), Key::Pass, "no one picked: the next view");
+        key(&mut v, KeyCode::Right);
+        assert_eq!(v.sel, v.tickets.first().cloned(), "first, whoever has waited longest");
+        while {
+            let s = v.sel.clone();
+            key(&mut v, KeyCode::Left);
+            v.sel != s
+        } {}
+        let mut seen = std::collections::HashSet::new();
+        while seen.insert(v.sel.clone()) {
+            key(&mut v, KeyCode::Right);
+        }
+        assert_eq!(seen.len(), v.spots.len(), "{size:?}: → reaches every worker");
+        // Tab: the list, round and round; Esc lets go
+        v.sel = Some(v.cabinet[0].clone());
+        for i in 1..=v.cabinet.len() {
+            assert_eq!(key(&mut v, KeyCode::Tab), Key::Done);
+            assert_eq!(v.sel.as_ref(), Some(&v.cabinet[i % v.cabinet.len()]));
+        }
+        key(&mut v, KeyCode::BackTab);
+        assert_eq!(v.sel.as_ref(), v.cabinet.last());
+        key(&mut v, KeyCode::Esc);
+        assert_eq!(v.sel, None);
+        // a click in the middle of every worker picks it, or a name over it
+        draw(&mut v);
+        for (id, _, _) in v.spots.clone() {
+            let (x, y, _) = v.live.sprite(&id, 30.0).unwrap();
+            let area = v.art_at.unwrap();
+            assert!(click(&mut v, area.x + x as u16 / 2, area.y + (y as u16 - 5) / 4) || v.sel.is_some());
+            let got = v.sel.clone().unwrap();
+            let (gx, gy, _) = v.live.sprite(&got, 30.0).unwrap();
+            assert!((gx - x).abs() <= 8.0 && (gy - y).abs() <= 14.0, "{size:?}: a click on {id} picked {got}");
+        }
+        // the list: "+N more" opens it, a line picks and closes it, a click beside it closes it
+        let (r, _) = v.hits.iter().find(|h| h.1.is_empty()).cloned().expect("+N more");
+        assert!(click(&mut v, r.x + 8, r.y) && v.all);
+        draw(&mut v);
+        let last = v.cabinet.last().unwrap().clone();
+        let (r, _) = v.hits.iter().find(|h| h.1 == last).cloned().expect("everyone is in it");
+        assert!(click(&mut v, r.x + 8, r.y) && !v.all);
+        assert_eq!(v.sel, Some(last));
+        key(&mut v, KeyCode::Char('o'));
+        draw(&mut v);
+        assert!(v.all && click(&mut v, 0, size.1 - 1) && !v.all);
+    }
+}
+
+/// The slim list grows and shrinks on the clock (never a step), and not at all in calm mode.
+#[test]
+fn the_list_grows_smoothly() {
+    let mut c = crowd(T0 + 30.0);
+    let mut v = View::default();
+    let all = c.s.clone();
+    c.s.truncate(3);
+    let edge = |v: &View| v.list;
+    frame(&c, &mut v, (128, 72), (true, false), 30.0);
+    let h0 = edge(&v).1;
+    c.s = all;
+    let mut last = h0;
+    let mut tall = vec![];
+    for j in 0..20 {
+        let t = 30.1 + j as f64 / 30.0;
+        frame(&c, &mut v, (128, 72), (true, false), t);
+        let (from, to, t0) = edge(&v);
+        let u = ((t - t0) / super::LIST_GROW).clamp(0.0, 1.0) as f32;
+        let now = from + (to - from) * (1.0 - (1.0 - u).powi(3));
+        assert!(now >= last - 1e-3 && now - last <= (to - h0) * 0.35, "the list jumps from {last} to {now} rows");
+        last = now;
+        tall.push(now);
+    }
+    assert!(last > h0 && last == edge(&v).1, "it arrives: {tall:?}");
 }
 
 /// The crust starts under the Sky Garden's ground at the same depth at every window size (the
@@ -471,24 +543,10 @@ fn the_focus_card_sits_in_the_rooms() {
 #[test]
 fn the_crust_meets_the_garden_at_any_height() {
     for hd in [true, false] {
-        let mut gap = None;
-        for (w, h) in [(200u16, 53u16), (200, 70), (240, 66), (120, 38), (130, 42), (160, 50)] {
-            let z = super::scene_size(w, h).unwrap();
-            let ground = |g| super::garden_ground(g, hd, 1);
-            let c = z.crust_under(ground);
-            let d = c - ground(z.garden_rows() * 4);
-            let base = (z.full, d);
-            match gap {
-                None => gap = Some(vec![base]),
-                Some(ref mut v) => {
-                    if let Some(&(_, d0)) = v.iter().find(|b| b.0 == z.full) {
-                        assert_eq!(d, d0, "{w}x{h} hd={hd}: the crust is {d} px under the garden's ground, not {d0}");
-                    } else {
-                        v.push(base);
-                    }
-                }
-            }
-            assert!((0..=10).contains(&d), "{w}x{h} hd={hd}: crust {d} px under the ground");
+        for (w, h) in [(200u16, 53u16), (200, 70), (240, 66), (120, 38), (130, 42), (160, 50), (128, 72)] {
+            let z = super::scene_size(w, h, Some((hd, 1))).unwrap();
+            let d = z.crust() - super::garden_ground(z.garden_rows() * 4, hd, 1);
+            assert_eq!(d, hd as i32, "{w}x{h} hd={hd}: the crust is {d} px under the garden's ground");
         }
     }
 }
@@ -683,7 +741,7 @@ fn night_is_another_picture() {
         let k = if hd { 2 } else { 1 };
         let shot = |hour: f64| {
             let pal = Palette { truecolor: true, light: false };
-            let area = Rect { x: 0, y: 0, width: 200, height: 53 };
+            let area = Rect { x: 0, y: 0, width: 128, height: 72 };
             let mut v = View::default();
             for j in 0..2 {
                 let t = 30.0 + j as f64 * 0.125;

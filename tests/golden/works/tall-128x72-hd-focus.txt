@@ -1,0 +1,73 @@
+ 30 agents  ● 6 need you  oldest 1m  5 asking  · 1 quiet  · 1 crashed  · 1 limited                      ≈$104 today · ≈$66.78/h  │318d7ffe42a07bbc
+                                                                                 1 ? Split the user service                 1m  │a96d8707e7cddd00
+                                                                                 2 ? Fix the login redirect                43s  │fa762ce8ca5bc99c
+                    Cache the tokenizer  demo-lab  claude opus-5.5               3 ? Add a search index                    41s  │335642b4ee2370ff
+                    branch fix/cache-the-tokenizer   ctx 38%                     4 ? Fix the N+1 in reports                35s  │a24d059bc919df10
+                    asks   run python train.py --lr 3e-4                         5 ? Cache the tokenizer                    6s  │32e2acf268867389
+                    last   "I need your go-ahead for the next step."             6 ✉ ◆b22958                                1m  │c5df998df0d8b78b
+                    spend  ≈$1.98 · 30m running                                    ● Paginate the orders query             75%  │0ae2263a57a8c133
+                    ⏎ details   esc close                                          ● Add a health endpoint                 59%  │41ae4b93222f719b
+                                                                                   ● Add request tracing                   74%  │f2612ed69883a493
+                                                                                   ● Retry failed webhooks                 19%  │d53df987198c974b
+                                                                                   ● Rate-limit the upload API             93%  │70f152c6539e80ac
+                                                                                   ● Write the ablation table              6m…  │9389ac012ece8564
+                                                                                   ● Sweep the learning-rate grid          67%  │f8d7ff705a42cbfb
+                                                                                   ● Profile the training step             34%  │6a9f1a7a48daad8b
+                                                                                   ● Fix the flaky seed test               47%  │8f10dd41a563c05b
+                                                                                     +15 more                        o: list  │69b045a592f4165b
+  │5bbd4ba891b3e125
+  │5bbd4ba891b3e125
+  │5bbd4ba891b3e125
+  │5bbd4ba891b3e125
+  │5bbd4ba891b3e125
+  │5bbd4ba891b3e125
+  │5bbd4ba891b3e125
+  │5bbd4ba891b3e125
+  │5bbd4ba891b3e125
+  │5bbd4ba891b3e125
+  │5bbd4ba891b3e125
+  │5bbd4ba891b3e125
+  │5bbd4ba891b3e125
+  │5bbd4ba891b3e125
+  │5bbd4ba891b3e125
+  │5bbd4ba891b3e125
+  │5bbd4ba891b3e125
+  │5bbd4ba891b3e125
+  │5bbd4ba891b3e125
+  │5bbd4ba891b3e125
+                                                          net ↑0.0 ↓0.0MB/s                                  mem 24.6/36G  │6f509a7223108c07
+  │5bbd4ba891b3e125
+  │5bbd4ba891b3e125
+          6 need you · 1m                           periscope 1                      study 5  │8cf3a7506421ce59
+  │5bbd4ba891b3e125
+                               Cache tokenizer      Rate-limit upload API  │29172a5ea6664ee0
+  │5bbd4ba891b3e125
+  │5bbd4ba891b3e125
+             6  │a3d0bf0b4d1f3e2f
+  │5bbd4ba891b3e125
+  │5bbd4ba891b3e125
+          1      2      3      4      5  │b17b104827367d4a
+   workshop 6                                      hive 1                            press 5  │2e4d4c9cdd294cf0
+  │5bbd4ba891b3e125
+  │5bbd4ba891b3e125
+                                                   Write onboarding tour  │2bf6ccf2c31477e3
+  │5bbd4ba891b3e125
+  │5bbd4ba891b3e125
+  │5bbd4ba891b3e125
+  │5bbd4ba891b3e125
+  │5bbd4ba891b3e125
+   Profile training step  │38704e9ba3318823
+   engine 2                                        hot spring 1                             dorm 2  │d593a61e316e5bb3
+                                                   Fix date formatting                              Proofread guides  │53f037abda1da64b
+                                                                                            Tidy data loader  │f79189147e927c25
+  │5bbd4ba891b3e125
+  │5bbd4ba891b3e125
+  │5bbd4ba891b3e125
+  │5bbd4ba891b3e125
+  │5bbd4ba891b3e125
+  │5bbd4ba891b3e125
+                                                                                17.5M tokens $104 today  │dd5397b81969f405
+  │5bbd4ba891b3e125
+  │5bbd4ba891b3e125
+ swap 1.7/4G     cpu 54% · load 9.8 · 645 procs  8P 4E  │00e9be4792dac355
+art 512x568 at 0,1 128x71 cells: 9be9f57b03c66f0f
