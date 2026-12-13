@@ -102,13 +102,45 @@ pub fn lamp_on(a: &Agent, t: f64, calm: bool) -> f32 {
     }
 }
 
-/// `s` cut or padded to exactly `n` characters (an ellipsis marks a cut).
 /// A task name for a narrow place: without "the", "a" and "an", which a few letters can't spare.
 pub fn terse(s: &str) -> String {
     let w: Vec<&str> = s.split(' ').filter(|w| !matches!(w.to_ascii_lowercase().as_str(), "the" | "a" | "an")).collect();
     if w.is_empty() { s.to_string() } else { w.join(" ") }
 }
 
+/// What a session is on, in two or three words, for the name over its worker's head: the start of
+/// its title without the articles, up to where the title turns to the where and the how ("on",
+/// "in", "for", a comma). No model is asked: it only cuts.
+pub fn gist(s: &str) -> String {
+    const TURN: [&str; 22] = [
+        "on", "to", "in", "for", "with", "from", "of", "at", "by", "and", "via", "into", "after", "so", "that", "when", "using", "as", "or", "vs", "before",
+        "without",
+    ];
+    let mut out: Vec<&str> = vec![];
+    for w in s.split_whitespace() {
+        let bare = w.trim_end_matches(['.', ',', ':', ';', '!', '?']);
+        let low = bare.to_lowercase();
+        if matches!(low.as_str(), "the" | "a" | "an" | "my" | "our" | "this" | "some") || !w.chars().any(|c| c.is_alphanumeric()) {
+            continue;
+        }
+        if TURN.contains(&low.as_str()) && (out.len() >= 2 || out.is_empty()) {
+            if out.is_empty() {
+                continue;
+            }
+            break;
+        }
+        out.push(bare);
+        if out.len() == 3 || (out.len() == 2 && bare.len() < w.len()) {
+            break;
+        }
+    }
+    while out.len() > 1 && out.last().is_some_and(|w| TURN.contains(&w.to_lowercase().as_str())) {
+        out.pop();
+    }
+    if out.is_empty() { s.trim().to_string() } else { out.join(" ") }
+}
+
+/// `s` cut or padded to exactly `n` characters (an ellipsis marks a cut).
 pub fn pad(s: &str, n: usize) -> String {
     let c = s.chars().count();
     if n == 0 {
