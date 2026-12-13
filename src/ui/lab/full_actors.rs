@@ -4,8 +4,8 @@
 /// an open "o", 2 flat). `turn` turns the body (`gaze` only the eyes): -1 a three-quarter view
 /// to the left, 1 to the right. `hi`: the right hand held up over the head (a bell rung overhead).
 #[derive(Clone, Copy, PartialEq, Eq, Hash)]
-struct Pz { la: i16, ra: i16, fl: (i8, i8), fr: (i8, i8), shut: bool, gaze: i8, sit: bool, sq: i8, tip: i8, up: bool, mo: u8, turn: i8, hi: bool }
-const STAND: Pz = Pz { la: 120, ra: 60, fl: (0, 0), fr: (0, 0), shut: false, gaze: 0, sit: false, sq: 0, tip: 0, up: false, mo: 0, turn: 0, hi: false };
+struct Pz { la: i16, ra: i16, fl: (i8, i8), fr: (i8, i8), shut: bool, gaze: i8, sit: bool, sq: i8, tip: i8, up: bool, mo: u8, turn: i8, hi: bool, /** short arms, held close (on the move) */ stub: bool }
+const STAND: Pz = Pz { la: 120, ra: 60, fl: (0, 0), fr: (0, 0), shut: false, gaze: 0, sit: false, sq: 0, tip: 0, up: false, mo: 0, turn: 0, hi: false, stub: false };
 /// A drawn pose: its px (baked: x, y, colour, the face's over the body's), where its head's top,
 /// its hands and its eyes' middle are (sprite px from its feet).
 struct Act2 { spr: Spr, pix: Vec<(i16, i16, [u8; 3])>, head: i32, hand: (i32, i32), lhand: (i32, i32), eye: (i32, i32) }
@@ -84,7 +84,7 @@ fn actor_draw(kind: Kind, pz: Pz, k: i32, s: f32) -> Act2 {
         let (sx0, sy0) = (cx + side * rx * 0.85, cy + 1.5 * s);
         // (raised, a little longer, so the hand clears the body's outline)
         let hi = pz.hi && side > 0.0;
-        let seg = if hi { if hdq { 2.5 * s } else { 3.0 * s } } else if sa < -0.5 { if hdq { 1.35 * s } else { 1.7 * s } } else { 1.15 * s };
+        let seg = if hi { if hdq { 2.5 * s } else { 3.0 * s } } else if sa < -0.5 { if hdq { 1.35 * s } else { 1.7 * s } } else { 1.15 * s } * if pz.stub { 0.62 } else { 1.0 };
         let mut px: Vec<(i32, i32, Rgb)> = vec![];
         let mut tip = (0.0f32, 0.0f32);
         let steps = if hdq { 6 } else { 7 };

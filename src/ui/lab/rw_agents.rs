@@ -56,6 +56,20 @@ struct Sg { i: usize, kind: Kind, x: f32, y: f32, t: f64, seed: u32, lf: Life, a
 /// a loop's period for agent `g` at its seat
 fn lper(base: f64, g: &Sg, salt: i64) -> f64 { jper(base, g.seed, g.spot, salt) }
 
+/// On the move, frame `f` of 4, facing `d`. Walking is a toddle: short arms held close, small
+/// steps, a soft bounce (a squash as a foot lands) and the sprout bobbing behind.
+fn going(k: Ek, d: i8, f: usize) -> Pz {
+    let up = f % 2 == 1;
+    match k {
+        Ek::Walk => Pz { gaze: d * 2, turn: d, tip: if up { -d } else { 0 }, sq: if up { 0 } else { 1 }, stub: true,
+            la: [126, 120, 126, 132][f], ra: [54, 48, 54, 60][f],
+            fl: if f == 1 { (d, 1) } else { (0, 0) }, fr: if f == 3 { (d, 1) } else { (0, 0) }, ..STAND },
+        Ek::Climb => Pz { la: if f < 2 { 226 } else { 214 }, ra: if f < 2 { -34 } else { -46 }, fl: (0, (f < 2) as i8), fr: (0, (f >= 2) as i8), up: true, stub: true, ..STAND },
+        Ek::Pole => Pz { la: 150, ra: -75, fl: (1, 2), fr: (-1, 1), mo: 1, ..STAND },
+        Ek::Zip => Pz { la: 235, ra: -55, ..STAND },
+    }
+}
+
 impl Sc {
     /// a px at the finest grid the mode has (std px coordinates, halves count in HD)
     fn fpx(&mut self, x: f32, y: f32, c: Rgb) { if self.k == 2 { self.cv.set((x * 2.0).floor() as i32, (y * 2.0).floor() as i32, c); } else { self.cv.set(x.floor() as i32, y.floor() as i32, c); } }
@@ -74,13 +88,14 @@ impl Sc {
         match a.st {
             St::Walk | St::Hold => {
                 let (x, mut y) = ((a.x * kf).round() as i32, (a.y * kf).round() as i32);
-                let f = if a.st == St::Hold { 0 } else { (((a.x + if a.dir == 0 { a.y } else { 0.0 }) / if a.k == Ek::Walk { 4.0 } else { 3.0 }).floor() as i64).rem_euclid(4) };
-                let mut pz = STAND;
-                if a.st == St::Hold { pz.gaze = a.dir as i8; pz.turn = a.dir.signum() as i8; } else { match a.k {
-                    Ek::Walk => { let d = a.dir as i8; pz.gaze = d * 2; pz.turn = d; pz.tip = -d; pz.fl = if f == 1 { (d, 2) } else if f == 3 { (-d, 0) } else { (0, 0) }; pz.fr = if f == 3 { (d, 2) } else if f == 1 { (-d, 0) } else { (0, 0) }; pz.la = 120 + [0, 25, 0, -25][f as usize]; pz.ra = 60 + [0, 25, 0, -25][f as usize]; if f % 2 == 1 && k == 2 { y -= 1; } }
-                    Ek::Climb => { pz.la = if f < 2 { 230 } else { 205 }; pz.ra = if f < 2 { -25 } else { -50 }; pz.fl = (0, if f < 2 { 2 } else { 0 }); pz.fr = (0, if f < 2 { 0 } else { 2 }); pz.up = true; }
-                    Ek::Pole => { pz.la = 150; pz.ra = -75; pz.fl = (1, 2); pz.fr = (-1, 1); pz.mo = 1; }
-                    Ek::Zip => { pz.la = 235; pz.ra = -55; } } }
+                let mut pz = if a.st == St::Hold { let d = a.dir as i8; Pz { gaze: d, turn: d.signum(), ..STAND } } else {
+                    // (a step every so many px: the feet never slide)
+                    let (at, step) = if a.dir == 0 { (a.x + a.y, 4.5) } else { (a.x, 6.0) };
+                    let f = ((at / step).floor() as i64).rem_euclid(4) as usize;
+                    if a.k == Ek::Walk && f % 2 == 1 && k == 2 { y -= 1; }
+                    // (standard: no squash, a whole px would flatten the petals)
+                    let pz = going(a.k, a.dir as i8, f); if k == 2 { pz } else { Pz { sq: 0, ..pz } }
+                };
                 // a wait that starts away from the porch: a white "!" and the sprout perks up
                 let fresh_wait = a.act == Act::Wait && a.since < 0.6;
                 if fresh_wait { pz.tip = 0; pz.up = true; pz.mo = 1; }
@@ -1089,6 +1104,24 @@ mod loop_tests {
         }
     }
 
+    /// Walking is a toddle: the arms stay close (they never reach past the standing ones) and
+    /// barely swing, and the hands stay under the face.
+    #[test]
+    fn walking_keeps_its_arms_in() {
+        for k in [2, 1] { for kind in [Kind::Marigold, Kind::Flytrap, Kind::Mushroom, Kind::Sundew] { for d in [-1, 1] {
+            let still = actor_s(kind, STAND, k);
+            let at: Vec<_> = (0..4).map(|f| { let a = actor_s(kind, Pz { sq: 0, ..going(Ek::Walk, d, f) }, k); (a.hand, a.lhand, a.eye) }).collect();
+            for (r, l, eye) in &at {
+                assert!(r.0 <= still.hand.0 && l.0 >= still.lhand.0, "k={k} {kind:?}: a hand reaches out ({r:?}, {l:?})");
+                assert!(r.1 > eye.1 && l.1 > eye.1, "k={k} {kind:?}: a hand by the face");
+            }
+            for h in [|a: &((i32, i32), (i32, i32), (i32, i32))| a.0, |a: &((i32, i32), (i32, i32), (i32, i32))| a.1] {
+                let xs = at.iter().map(h); let (lo, hi) = xs.fold((i32::MAX, i32::MIN), |(a, b), p| (a.min(p.0), b.max(p.0)));
+                assert!(hi - lo <= k, "k={k} {kind:?}: the hands swing {} px", hi - lo);
+            }
+        } } }
+    }
+
     /// Poses to look at (ignored): `WORKS_OUT=dir cargo test --release pose_sheet -- --ignored`
     /// writes every loop's poses for each kind, HD and standard, 4× up.
     #[test]
@@ -1097,7 +1130,7 @@ mod loop_tests {
         let Ok(dir) = std::env::var("WORKS_OUT") else { return };
         let poses: Vec<Pz> = vec![STAND, Pz { ra: -80, ..STAND }, Pz { ra: -100, la: 120, ..STAND }, Pz { la: 220, ra: -40, ..STAND }, Pz { la: 200, ra: -20, ..STAND },
             Pz { ra: -110, ..STAND }, Pz { ra: 20, ..STAND }, Pz { la: -90, ra: -90, shut: true, mo: 1, ..STAND }, Pz { la: 30, ra: 150, ..STAND }, Pz { la: 42, ra: 138, ..STAND },
-            Pz { la: 140, ra: 150, ..STAND }, Pz { la: 20, ra: -10, ..STAND }, Pz { sit: true, ..STAND }, Pz { la: 60, ra: 120, ..STAND }];
+            Pz { la: 140, ra: 150, ..STAND }, Pz { la: 20, ra: -10, ..STAND }, Pz { sit: true, ..STAND }, Pz { la: 60, ra: 120, ..STAND }, going(Ek::Walk, 1, 0), going(Ek::Walk, 1, 1), going(Ek::Walk, 1, 2), going(Ek::Walk, 1, 3), going(Ek::Climb, 0, 0), going(Ek::Climb, 0, 2)];
         for k in [2, 1] {
             let (cw, ch) = (24 * k, 30 * k);
             let mut cv = Canvas::new(cw * poses.len() as i32, ch * 4);
