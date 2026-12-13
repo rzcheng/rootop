@@ -1949,6 +1949,9 @@ pub fn record(cfg: Config, view: usize, cols: u16, rows: u16, secs: f64, fps: f6
         }
         if k >= k0 {
             let mut imgs: Vec<(&Canvas, Rect)> = app.garden_rect.filter(|_| app.graphics()).map(|r| (&app.cv, r)).into_iter().collect();
+            if let (Some(r), 4, true) = (app.disk.tower_rect, app.view, app.graphics()) {
+                imgs.push((&app.disk.tower, r));
+            }
             if app.shows_tokens() && app.graphics() {
                 let art = &app.tokv.art;
                 imgs.extend([(&art.jar, art.jar_at), (&art.shelf, art.shelf_at)].into_iter().filter_map(|(c, r)| r.map(|r| (c, r))));

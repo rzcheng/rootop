@@ -618,7 +618,9 @@ pub fn click(v: &mut View, col: u16, row: u16) -> bool {
 }
 
 pub fn hints(v: &View) -> &'static str {
-    if v.all {
+    if v.cabinet.is_empty() {
+        "tab views"
+    } else if v.all {
         "1-9 ticket · ↑↓ pick · o or esc close the list"
     } else if !v.spots.is_empty() {
         if v.sel.is_some() {
