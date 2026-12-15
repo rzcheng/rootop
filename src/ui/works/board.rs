@@ -73,8 +73,10 @@ pub struct Agent {
     pub project: String,
     /// short model name ("opus-5.5"), or the family when the page doesn't list the session
     pub model: String,
-    /// the task's name, or the session's short id until it is known
+    /// the task's name; until it is known its project and kind ("web-app Codex 2", see [`stand_in`])
     pub name: String,
+    /// `name` is the task's own (not a stand-in)
+    pub titled: bool,
     pub doing: Doing,
     /// the kind of its current / last tool call (what a waiting agent's pending call is)
     pub act: Activity,
@@ -156,6 +158,22 @@ impl Board {
 pub struct Order {
     projects: Vec<String>,
     ids: Vec<String>,
+    /// the numbers of the sessions with a stand-in for a name: (session, stand-in, number), kept
+    /// while it is here
+    nums: Vec<(String, String, usize)>,
+}
+
+/// What to call a session with no title: its project and whose agent it is ("web-app Codex"),
+/// short enough for a label with a number after it. None: nothing is known of it.
+fn stand_in(s: &SessTok) -> Option<String> {
+    let kind = match s.agent.as_str() {
+        "" => return None,
+        "chatgpt" => "ChatGPT".to_string(),
+        a => crate::tokens::peek::capital(a),
+    };
+    // (one word: a label takes the first three)
+    let project = crate::tokens::peek::one_line(&s.project.split_whitespace().collect::<Vec<_>>().join("-"), 14);
+    Some(if project.is_empty() { format!("{kind} session") } else { format!("{project} {kind}") })
 }
 
 /// "◆a3f9c1": a session's short id (the app's usual tag).
@@ -202,7 +220,8 @@ fn agent_of(s: &SessTok, sess: Option<&Sess>, now: f64) -> Agent {
         provider: s.agent.clone(),
         project: if s.project.is_empty() { "(no project)".into() } else { s.project.clone() },
         model: sess.map(|x| x.model.clone()).filter(|m| !m.is_empty()).unwrap_or_else(|| s.model.clone()),
-        name: pk.and_then(|p| p.title.clone()).unwrap_or_else(|| short_id(&s.id)),
+        titled: pk.is_some_and(|p| p.title.is_some()),
+        name: pk.and_then(|p| p.title.clone()).or_else(|| stand_in(s)).unwrap_or_else(|| short_id(&s.id)),
         doing,
         act: s.activity,
         since: if s.state_since > 0.0 { s.state_since } else { s.last_ts },
@@ -242,6 +261,22 @@ pub fn build(f: &Feed, order: &mut Order) -> Board {
     for a in &present {
         if !order.ids.contains(&a.id) {
             order.ids.push(a.id.clone());
+        }
+    }
+    // those with no title, told apart: the second of a kind in a project is "… 2", for as long as it
+    // is here
+    order.nums.retain(|n| present.iter().any(|a| a.id == n.0 && !a.titled && a.name == n.1));
+    for a in present.iter_mut().filter(|a| !a.titled) {
+        let k = match order.nums.iter().find(|n| n.0 == a.id) {
+            Some(n) => n.2,
+            None => {
+                let k = (1..).find(|k| !order.nums.iter().any(|n| n.1 == a.name && n.2 == *k)).expect("a free number");
+                order.nums.push((a.id.clone(), a.name.clone(), k));
+                k
+            }
+        };
+        if k > 1 {
+            a.name = format!("{} {k}", a.name);
         }
     }
     order.projects.retain(|p| present.iter().any(|a| &a.project == p));
@@ -417,8 +452,38 @@ pub(crate) mod tests {
         assert_eq!(ag("d").prob, Prob::Stalled(360.0));
         assert_eq!(ag("e").prob, Prob::None);
         assert_eq!(ag("f").prob, Prob::None);
-        assert_eq!(ag("d").name, short_id("d"), "no peek: the short id");
+        assert_eq!((ag("d").name.as_str(), ag("d").titled), ("web-app Claude", false), "no title: its project and kind");
         assert_eq!(b.top.quiet, 1);
+    }
+
+    #[test]
+    fn a_session_with_no_title_has_a_readable_name_of_its_own() {
+        let now = 1_000_000.0;
+        let mut s: Vec<SessTok> = [
+            ("a", "web-app", "codex"),
+            ("b", "web-app", "codex"),
+            ("c", "web-app", "gemini"),
+            ("d", "", "chatgpt"),
+            ("e", "a-project-with-a-long-name", "codex"),
+        ]
+        .map(|(id, p, agent)| SessTok { agent: agent.into(), ..sess(id, p, AgentState::Idle, 10.0, now) })
+        .to_vec();
+        let (p, m, t) = (Page::default(), HashMap::new(), ProjTok::default());
+        let mut o = Order::default();
+        let names = |s: &[SessTok], o: &mut Order| {
+            let b = build(&feed(s, &p, &m, &t, now), o);
+            s.iter().map(|x| b.agents[b.find(&x.id).unwrap()].name.clone()).collect::<Vec<_>>()
+        };
+        assert_eq!(names(&s, &mut o), ["web-app Codex", "web-app Codex 2", "web-app Gemini", "ChatGPT session", "a-project-wit… Codex"]);
+        // (the label over its worker says all of it)
+        for n in names(&s, &mut o) {
+            assert_eq!(crate::ui::works::draw::gist(&n), n);
+        }
+        // the first gets its title: the second keeps its name, and the next one in takes the free one
+        s[0].peek = Some(std::sync::Arc::new(crate::tokens::peek::Peek { title: Some("Shrink the bundle".into()), ..Default::default() }));
+        assert_eq!(names(&s, &mut o)[..2], ["Shrink the bundle", "web-app Codex 2"]);
+        s.push(SessTok { agent: "codex".into(), ..sess("f", "web-app", AgentState::Idle, 10.0, now) });
+        assert_eq!(names(&s, &mut o)[5], "web-app Codex");
     }
 
     fn feed<'a>(s: &'a [SessTok], p: &'a Page, m: &'a HashMap<String, ProjTok>, t: &'a ProjTok, now: f64) -> Feed<'a> {

@@ -247,31 +247,34 @@ fn names(p: &mut Pen, px: &mut Px, f: &Frame, live: &rw::Live, hits: &mut Vec<(R
     for tx in &live.tx {
         mark(&mut taken, tx.x - 1, tx.y, tx.x + tx.s.chars().count() as i32 + 1);
     }
-    // (who, its feet, its room's inside)
-    let mut who: Vec<(usize, i32, i32, Inside)> = vec![];
+    // (who, its body's middle and foot as drawn, its height, its room's inside)
+    let mut who: Vec<(usize, i32, i32, i32, Inside)> = vec![];
     let mut bodies = vec![];
     for (i, a) in f.b.agents.iter().enumerate() {
-        let (Some((x, y, _)), Some(r)) = (live.sprite(&a.id, f.t), live.inside(&a.id, f.t)) else { continue };
-        let (x, y) = (x.round() as i32, y.round() as i32);
-        // its face and crown
-        for cy in (y - 14).div_euclid(4)..=(y - 5).div_euclid(4) {
-            mark(&mut taken, (x - 6).div_euclid(2), cy, (x + 8).div_euclid(2));
+        let (Some((x, y, hw, tall)), Some(r)) = (live.body(&a.id, f.t), live.inside(&a.id, f.t)) else { continue };
+        let [x, y, hw, tall] = [x, y, hw, tall].map(|q| q.round() as i32);
+        // its face and crown (lying down, all of it)
+        let lies = tall < 14;
+        for cy in (y - tall + 3).div_euclid(4)..=(y - if lies { 1 } else { 5 }).div_euclid(4) {
+            mark(&mut taken, (x - hw + 2).div_euclid(2), cy, (x + hw).div_euclid(2));
         }
         // (in the porch they have their numbers, and the lines in the sky say who they are)
         let seated = a.waiting().is_some() && live.in_porch(&a.id, f.t);
         if !seated || f.sel == Some(i) {
-            who.push((i, x, y, r));
+            who.push((i, x, y, tall, r));
         }
         // (the worker itself can be clicked; its name first)
-        bodies.push((Rect { x: p.area.x + ((x - 6).max(0) / 2) as u16, y: p.area.y + ((y - 17).max(0) / 4) as u16, width: 6, height: 5 }, i));
+        let (bx, by) = ((x - hw + 2).max(0) / 2, (y - tall).max(0) / 4);
+        let (bw, bh) = if lies { (hw - 1, (y - 1) / 4 - by + 1) } else { (6, 5) };
+        bodies.push((Rect { x: p.area.x + bx as u16, y: p.area.y + by as u16, width: bw as u16, height: bh as u16 }, i));
     }
     // those waiting first, then left to right
-    who.sort_by_key(|q| (f.sel != Some(q.0), f.b.agents[q.0].waiting().is_none(), q.3.1, q.1));
+    who.sort_by_key(|q| (f.sel != Some(q.0), f.b.agents[q.0].waiting().is_none(), q.4.1, q.1));
     // the labels so far (first column, row, columns), and the stems from them to their workers
     let mut put_at: Vec<(i32, i32, i32)> = vec![];
     let mut stems: Vec<(i32, i32, i32)> = vec![];
-    let busy: Vec<usize> = who.iter().map(|q| who.iter().filter(|o| o.3 == q.3).count()).collect();
-    for ((i, x, y, (rx0, rc, rx1, _)), busy) in who.into_iter().zip(busy) {
+    let busy: Vec<usize> = who.iter().map(|q| who.iter().filter(|o| o.4 == q.4).count()).collect();
+    for ((i, x, y, tall, (rx0, rc, rx1, _)), busy) in who.into_iter().zip(busy) {
         let a = &f.b.agents[i];
         let picked = f.sel == Some(i);
         if !picked && (busy > 3 || a.name.starts_with('◆')) {
@@ -279,16 +282,18 @@ fn names(p: &mut Pen, px: &mut Px, f: &Frame, live: &rw::Live, hits: &mut Vec<(R
         }
         let name = if !picked { draw::gist(&a.name) } else { terse(&a.name) };
         let len = name.chars().count();
-        let head = (y - 18).div_euclid(4) - 1;
+        let head = (y - tall - 1).div_euclid(4) - 1;
         let (lo, hi) = ((rx0 + 1).div_euclid(2) + 1, rx1.div_euclid(2) - 1);
-        let rows = [head + 1, head, head - 1, head - 2];
+        // (a sleeper in its bunk with no room over it: just under it, never across the one above)
+        let (lies, under) = (tall < 14, (y + 4).div_euclid(4));
+        let rows = [head + 1, head, if lies { under } else { head }, head - 1, head - 2];
         let mut put = None;
         'fit: for n in [24usize, 18, 14, 11, 8, 6].into_iter().filter(|&n| picked || n >= len.min(18)) {
             let s = pad(&name, n.min(len));
             let m = s.chars().count() as i32;
             for &r in &rows {
                 // (in its room, and over its feet)
-                if r * 4 < rc - 4 || r * 4 >= y {
+                if r * 4 < rc - 4 || (r * 4 >= y && r != under) {
                     continue;
                 }
                 // centred, or slid along so it stays near its worker
@@ -304,7 +309,8 @@ fn names(p: &mut Pen, px: &mut Px, f: &Frame, live: &rw::Live, hits: &mut Vec<(R
                     };
                     let stem = [x, x + 2, x - 2, x + 4, x - 4].into_iter().find(free);
                     let over = |q: &(i32, i32, i32)| q.0 >= x0 - 1 && q.0 <= x0 + m && r > q.1 && r <= q.2;
-                    if r < y.div_euclid(4) && (stem.is_none() || stems.iter().any(over)) {
+                    let through = |sx: i32| lies && (r + 1..=head).any(|q| taken[(q * w + sx.div_euclid(2)) as usize]);
+                    if r < y.div_euclid(4) && (stem.is_none_or(through) || stems.iter().any(over)) {
                         continue;
                     }
                     put = Some((x0, r, s, m, stem.unwrap_or(x)));
@@ -316,10 +322,10 @@ fn names(p: &mut Pen, px: &mut Px, f: &Frame, live: &rw::Live, hits: &mut Vec<(R
         mark(&mut taken, x0 - 1, r, x0 + m + 1);
         let k = px.k;
         put_at.push((x0, r, m));
-        if r <= head {
-            // a thin stem down to its crown
+        if r <= head && !(lies && picked) {
+            // a thin stem down to its crown (a picked sleeper has its brackets, close under it)
             stems.push((sx.div_euclid(2), r, head + 1));
-            px.r(sx, (r + 1) * 4, sx + 1, y - 13, draw::LINE);
+            px.r(sx, (r + 1) * 4, sx + 1, y - tall + 4, draw::LINE);
         }
         for py in r * 4 * k..(r + 1) * 4 * k {
             for qx in (x0 * 2 - 1) * k..((x0 + m) * 2 + 1) * k {

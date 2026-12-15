@@ -291,6 +291,29 @@ impl Live {
         let top = rw.tiers.iter().find(|q| a.y as i32 <= q.1 + 1).map_or(rw.crust, |q| q.0);
         Some((a.x, a.y, top))
     }
+    /// Agent `id`'s body where it is drawn (standard px): its middle, its lowest line (its feet,
+    /// or the berth, stool or chair it is up on), half its width and its height. Lying down it is
+    /// wide and low; it goes from one to the other as it settles in.
+    pub fn body(&self, id: &str, t: f64) -> Option<(f32, f32, f32, f32)> {
+        let (x, y, _) = self.sprite(id, t)?;
+        let sim = self.sim.as_ref()?;
+        let i = self.ids.iter().position(|x| x == id)?;
+        let a = sim.at(i, t);
+        // (rate limited or compacting, it stands beside its seat)
+        let off = a.dact == Act::Work && matches!(self.ags[i].prob, Prob::Limit(_) | Prob::Compact);
+        let (up, lie) = if a.st == St::Parked && !off { let seat = sim.kind(a.room, a.spot); lift_of(seat, loop_of(seat, a.dact, a.dac), a.grip) } else { (0.0, 0.0) };
+        Some((x, y - up, 8.0 + 3.0 * lie, 17.0 - 6.0 * lie))
+    }
+    /// Whether agent `id` is in an upper berth (true) or a lower one; None: not in a bunk.
+    #[cfg(test)]
+    pub fn berth_up(&self, id: &str, t: f64) -> Option<bool> {
+        let sim = self.sim.as_ref()?;
+        let a = sim.at(self.ids.iter().position(|x| x == id)?, t);
+        match sim.kind(a.room, a.spot) { Seat::Bunk(up) if a.st == St::Parked => Some(up), _ => None }
+    }
+    /// Where the soil starts (standard px of the scene).
+    #[cfg(test)]
+    pub fn crust_y(&self) -> i32 { self.rw.as_ref().map_or(0, |r| r.crust) }
     /// Whether `id` is in its place in the porch.
     pub fn in_porch(&self, id: &str, t: f64) -> bool {
         let Some(i) = self.ids.iter().position(|x| x == id) else { return false };

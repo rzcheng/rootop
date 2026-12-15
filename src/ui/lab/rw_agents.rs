@@ -773,7 +773,7 @@ impl Sc {
         let (n, u) = lp(g.t, 45.0, g.seed, 100); let roll = u > 0.97; let side = if n % 2 == 0 { -1 } else { 1 };
         let breath = (lp(g.t, 3.2, g.seed, 101).1) < 0.5;
         if let Seat::Bunk(upper) = g.seat {
-            let berth = if upper { 15.0 } else { 4.0 }; let settle = g.grip.min(1.0); let dy = -berth * settle + 2.0;
+            let berth = berth(upper); let settle = g.grip.min(1.0); let dy = -berth * settle + 2.0;
             if settle > 0.95 { self.lie(cx.m.heat >= 2.0 && !self.calm, g, berth, breath, roll); return; }
             let mut pz = Pz { sit: true, shut: true, tip: side, gaze: side, la: 100, ra: 80, ..STAND };
             pz = self.alive(g, pz, false, 0, false);
@@ -817,6 +817,7 @@ impl Sc {
             if !roll {
                 // shut eyes: two short dashes; a blush under them
                 let ey = hy0 - 0.2;
+                #[cfg(test)] SLEEPERS.with(|f| f.borrow_mut().push(((hx0 * self.k as f32) as i32, (ey * self.k as f32) as i32)));
                 for ex in [hx0 - 1.6, hx0 + 0.9] { let ex = if self.k == 1 { ex.floor() } else { ex }; self.fpx(ex, ey, INK); self.fpx(ex + 0.5, ey, INK); }
                 self.fpa(hx0 + 1.6, ey + 1.2, hx(0xf0a0a8), 0.7);
             }
@@ -914,6 +915,20 @@ impl Sc {
     }
 }
 
+/// How high a bunk's berth is over the floor, where its sleeper's feet are (std px).
+fn berth(upper: bool) -> f32 { if upper { 15.0 } else { 4.0 } }
+/// How far over its feet (std px) a parked agent is drawn, and how far it has lain down
+/// (0 upright, 1 lying): what `do_nap` does with its berth, `do_write` with its stool, `do_read`
+/// and `do_think` with the armchair, eased as they ease it.
+fn lift_of(seat: Seat, lp: Loop, grip: f32) -> (f32, f32) {
+    match (seat, lp) {
+        (Seat::Bunk(upper), Loop::Nap) => { let u = grip.min(1.0); (berth(upper) * u, u) }
+        (Seat::Stool, Loop::Write) => (5.0 * (grip * 2.0).min(1.0), 0.0),
+        (Seat::Chair, Loop::Read | Loop::Think) => (3.0 * (grip * 2.0).min(1.0), 0.0),
+        _ => (0.0, 0.0),
+    }
+}
+
 /// What an agent does where it is parked.
 #[derive(Clone, Copy, PartialEq, Eq, Debug, Hash)]
 enum Loop { Wait, Scope, Wire, Read, Think, Write, Hammer, Conduct, Stoke, Shelf, Ponder, Press, Typeset, Hang, Tinker, Sort, File, Fetch, Gauge, Nap, Rest, None }
@@ -998,6 +1013,11 @@ thread_local! { static FACES: std::cell::RefCell<Vec<(i32, i32)>> = const { std:
 /// Where the parked agents' eyes were drawn since the last call (canvas px), and forgets them.
 #[cfg(test)]
 pub(crate) fn faces_drawn() -> Vec<(i32, i32)> { FACES.with(|f| std::mem::take(&mut *f.borrow_mut())) }
+#[cfg(test)]
+thread_local! { static SLEEPERS: std::cell::RefCell<Vec<(i32, i32)>> = const { std::cell::RefCell::new(vec![]) }; }
+/// The same for those lying in their bunks (their blankets come up to their chins).
+#[cfg(test)]
+pub(crate) fn sleepers_drawn() -> Vec<(i32, i32)> { SLEEPERS.with(|f| std::mem::take(&mut *f.borrow_mut())) }
 
 #[cfg(test)]
 mod loop_tests {

@@ -79,7 +79,7 @@ impl Source for Gemini {
     fn layout(&self) -> Layout {
         Layout::Whole
     }
-    fn whole(&self, doc: &[u8], path: &Path, _ctx: &mut Ctx, out: &mut Vec<Row>) {
+    fn whole(&self, doc: &[u8], path: &Path, ctx: &mut Ctx, out: &mut Vec<Row>) {
         let Ok(d) = serde_json::from_slice::<Doc>(doc) else { return };
         let hash = if d.project_hash.is_empty() {
             // <hash>/chats/<file>.json
@@ -88,6 +88,7 @@ impl Source for Gemini {
             d.project_hash.clone()
         };
         let cwd = self.hashes.get(&hash).cloned().unwrap_or_default();
+        ctx.session = d.session.clone();
         for m in d.messages {
             let Some(t) = m.tokens else { continue };
             // input includes the cached part; thoughts are billed as output

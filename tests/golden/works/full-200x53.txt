@@ -4,7 +4,7 @@
                                                                                                           3 ? Add a search index                    41s  │04d0a20014a5a0d8
                                                                                                           4 ? Fix the N+1 in reports                35s  │b73c4c418aa35774
                                                                                                           5 ? Cache the tokenizer                    6s  │3b917a79ed8d304e
-                                                                                                          6 ✉ ◆b22958                                1m  │0489dd8a92d635d5
+                                                                                                          6 ✉ demo-lab Gemini                        1m  │7b4026e3c347dded
                                                                                                             ● Paginate the orders query             75%  │61fa6b448b4f99bb
                                                                                                             ● Add a health endpoint                 59%  │392a662d2c253507
                                                                                                             ● Add request tracing                   74%  │fa1f5726c07764a7
@@ -38,17 +38,17 @@
   │70cf138c33a77105
           1      2      3      4      5  │760b92e636e8b9ca
                                                     Profile training step  │b22b76e9a346c7bf
-   workshop 6                                       engine 3                                                 hot spring 1                             dorm 2  │c36c13c4949183d5
-                                                                                                             Fix date formatting                              Proofread guides  │78fb95d2d0d4b123
-                                                                               Write changelog                                                        Tidy data loader  │02ce3a73824ff04b
+   workshop 6                                       engine 3                                                 hot spring 1                             dorm 2  Proofread guides  │3564f5ee4d81ffd5
+                                                                                                             Fix date formatting  │5259112374fcc1e3
+                                                                               Write changelog  │839abe21caf5450b
   │70cf138c33a77105
   │70cf138c33a77105
   │70cf138c33a77105
-  │70cf138c33a77105
+                                                                                                                                                      Tidy data loader  │33b9e383c4f5af05
   │70cf138c33a77105
   │70cf138c33a77105
                                                                                                                                                     17.5M tokens $104 today  │03f37a631840cde5
                                                                                                                                                     api-server $28    demo-lab $30  │59f631a952ab9129
                                                                                                                                                     web-app $32       docs-site $14  │975acac57c359ba5
  swap 1.7/4G           cpu 54% · load 9.8 · 645 procs  8P 4E  │c1b86efd9e7290ad
-art 400x208 at 0,1 200x52 cells: f621b919720b46f1
+art 400x208 at 0,1 200x52 cells: b20e22acc192dceb
