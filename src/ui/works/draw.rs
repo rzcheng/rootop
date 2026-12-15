@@ -752,7 +752,12 @@ pub fn card_in(p: &mut Pen, px: Option<&mut Px>, f: &Card, r: Rect) {
     }
     let pm = format!("{} {}", a.provider, a.model);
     if ((x - x0) as usize) < w {
-        p.put_bg(x, y, &pad(&pm, (w - (x - x0) as usize).min(pm.chars().count())), DIM, bg, false);
+        x = p.put_bg(x, y, &pad(&pm, (w - (x - x0) as usize).min(pm.chars().count())), DIM, bg, false) + 2;
+    }
+    // (with no title of its own, its id tells which it is)
+    let id = board::short_id(&a.id);
+    if !a.titled && (x - x0) as usize + id.chars().count() <= w {
+        p.put_bg(x, y, &id, FAINT, bg, false);
     }
     y += 1;
     // branch · ctx

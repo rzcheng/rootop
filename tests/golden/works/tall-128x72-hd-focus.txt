@@ -4,7 +4,7 @@
                     Cache the tokenizer  demo-lab  claude opus-5.5               3 ? Add a search index                    41s  │335642b4ee2370ff
                     branch fix/cache-the-tokenizer   ctx 38%                     4 ? Fix the N+1 in reports                35s  │a24d059bc919df10
                     asks   run python train.py --lr 3e-4                         5 ? Cache the tokenizer                    6s  │32e2acf268867389
-                    last   "I need your go-ahead for the next step."             6 ✉ ◆b22958                                1m  │c5df998df0d8b78b
+                    last   "I need your go-ahead for the next step."             6 ✉ demo-lab Gemini                        1m  │d8bb04eb224729b3
                     spend  ≈$1.98 · 30m running                                    ● Paginate the orders query             75%  │0ae2263a57a8c133
                     ⏎ details   esc close                                          ● Add a health endpoint                 59%  │41ae4b93222f719b
                                                                                    ● Add request tracing                   74%  │f2612ed69883a493
@@ -57,17 +57,17 @@
   │5bbd4ba891b3e125
   │5bbd4ba891b3e125
    Profile training step  │38704e9ba3318823
-   engine 2                                        hot spring 1                             dorm 2  │d593a61e316e5bb3
-                                                   Fix date formatting                              Proofread guides  │53f037abda1da64b
+   engine 2                                        hot spring 1                             dorm 2  Proofread guides  │2211a6efbb47b7f3
+                                                   Fix date formatting  │a92c3624e2c5e20b
+  │5bbd4ba891b3e125
+  │5bbd4ba891b3e125
+  │5bbd4ba891b3e125
+  │5bbd4ba891b3e125
                                                                                             Tidy data loader  │f79189147e927c25
-  │5bbd4ba891b3e125
-  │5bbd4ba891b3e125
-  │5bbd4ba891b3e125
-  │5bbd4ba891b3e125
   │5bbd4ba891b3e125
   │5bbd4ba891b3e125
                                                                                 17.5M tokens $104 today  │dd5397b81969f405
   │5bbd4ba891b3e125
   │5bbd4ba891b3e125
  swap 1.7/4G     cpu 54% · load 9.8 · 645 procs  8P 4E  │00e9be4792dac355
-art 512x568 at 0,1 128x71 cells: 9be9f57b03c66f0f
+art 512x568 at 0,1 128x71 cells: 187492f678eb683c

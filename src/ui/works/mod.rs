@@ -390,9 +390,10 @@ pub fn draw(p: &mut Pen, inp: &Inputs, v: &mut View) {
         let f = rooms::Frame { b: &b, now, t: inp.t, calm: inp.calm, sel, lamps: &lamp_cols, sky, open: v.all, tall };
         let mut px = draw::Px { cv: &mut v.art, k };
         let hits = rooms::draw(&mut sub, &mut px, &f, &v.live);
-        if let Some((i, r, sprite)) = focus {
-            if let Some((sx, sy, _)) = sprite {
-                let (x0, y0, x1, y1) = (sx - 8, sy - 17, sx + 8, sy + 1);
+        if let Some((i, r, _)) = focus {
+            // (round its body where it is drawn: up in its berth, not at the bunk's foot)
+            if let Some((bx, by, hw, tall)) = v.live.body(&b.agents[i].id, inp.t) {
+                let [x0, y0, x1, y1] = [bx - hw, by - tall, bx + hw, by + 1.0].map(|q| q.floor() as i32);
                 for (cx0, cy0, dx, dy) in [(x0, y0, 1, 1), (x1, y0, -1, 1), (x0, y1, 1, -1), (x1, y1, -1, -1)] {
                     px.r(cx0.min(cx0 + 3 * dx), cy0, cx0.max(cx0 + 3 * dx) + 1, cy0 + 1, draw::LINE);
                     px.r(cx0, cy0.min(cy0 + 3 * dy), cx0 + 1, cy0.max(cy0 + 3 * dy) + 1, draw::LINE);

@@ -179,6 +179,7 @@ mod tests {
                     project: format!("p{k}"),
                     model: String::new(),
                     name: String::new(),
+                    titled: true,
                     doing: super::super::board::Doing::Idle,
                     act: Default::default(),
                     since: 0.0,

@@ -490,11 +490,11 @@ fn anyone_in_the_rooms_can_be_picked() {
         // a click in the middle of every worker picks it, or a name over it
         draw(&mut v);
         for (id, _, _) in v.spots.clone() {
-            let (x, y, _) = v.live.sprite(&id, 30.0).unwrap();
+            let (x, y, ..) = v.live.body(&id, 30.0).unwrap();
             let area = v.art_at.unwrap();
             assert!(click(&mut v, area.x + x as u16 / 2, area.y + (y as u16 - 5) / 4) || v.sel.is_some());
             let got = v.sel.clone().unwrap();
-            let (gx, gy, _) = v.live.sprite(&got, 30.0).unwrap();
+            let (gx, gy, ..) = v.live.body(&got, 30.0).unwrap();
             assert!((gx - x).abs() <= 8.0 && (gy - y).abs() <= 14.0, "{size:?}: a click on {id} picked {got}");
         }
         // the list: "+N more" opens it, a line picks and closes it, a click beside it closes it
@@ -917,6 +917,102 @@ fn warm_is_for_waiting_over_the_whole_scene() {
                 }
                 assert!(hot.len() <= 20, "hd={hd} heat={heat} hour={hour}: {} warm px, e.g. {cols:?}", hot.len());
             }
+        }
+    }
+}
+
+/// The first `n` of the crowd, all asleep for a while.
+fn nappers(n: usize, now: f64) -> Crowd {
+    let mut c = crowd(now);
+    c.s.truncate(n);
+    for x in &mut c.s {
+        (x.state, x.last_ts, x.rate) = (crate::tokens::AgentState::Idle, now - 1500.0, 0.0);
+        (x.state_since, x.log_ts) = (x.last_ts, x.last_ts);
+    }
+    c
+}
+
+/// Picked in its bunk, upper berth or lower, a sleeper has the brackets round itself, its click
+/// box over itself, and its name clear of its face; the one in the other berth has none of them.
+#[test]
+fn the_brackets_go_round_a_sleeper_in_either_berth() {
+    let (mut high, mut low) = (0, 0);
+    for size in [(200u16, 53u16), (128, 72), (240, 66)] {
+        for hd in [true, false] {
+            let k = if hd { 2 } else { 1 };
+            for n in [2usize, 6] {
+                let c = nappers(n, T0 + 30.0);
+                let mut v = View::default();
+                frame(&c, &mut v, size, (true, hd), 30.0);
+                for id in v.cabinet.clone() {
+                    let at = format!("{size:?} hd={hd}, {id} of {n}");
+                    v.sel = Some(id.clone());
+                    crate::ui::lab::rw::sleepers_drawn();
+                    frame(&c, &mut v, size, (true, hd), 30.0);
+                    // (std px: the eyes drawn, and whose they are: by their bunk, then their berth)
+                    let mut eyes = crate::ui::lab::rw::sleepers_drawn();
+                    eyes.iter_mut().for_each(|e| *e = (e.0 / k, e.1 / k));
+                    let (x, y, _) = v.live.sprite(&id, 30.0).unwrap();
+                    let up = v.live.berth_up(&id, 30.0).unwrap_or_else(|| panic!("{at}: not in a bunk"));
+                    *(if up { &mut high } else { &mut low }) += 1;
+                    let mine = |e: &(i32, i32)| (e.0 - x as i32).abs() <= 8 && (y as i32 - e.1 > 13) == up;
+                    let &(ex, ey) = eyes.iter().find(|e| mine(e)).unwrap_or_else(|| panic!("{at}: no face"));
+                    // the brackets: what is in their colour, but for the name's plate and its stem
+                    let pic = v.art_at.unwrap();
+                    let tag = v.hits.iter().find(|h| h.1 == id && h.0.height == 1 && (h.0.y - pic.y) as i32 * 4 > v.live.crust_y()).map(|h| h.0);
+                    let tag = tag.unwrap_or_else(|| panic!("{at}: no name"));
+                    let (tx0, ty0) = ((tag.x - pic.x) as i32 * 2, (tag.y - pic.y) as i32 * 4);
+                    let (tx1, ty1) = (tx0 + tag.width as i32 * 2, ty0 + 4);
+                    let (mut x0, mut x1, mut y1) = (i32::MAX, 0, 0);
+                    for py in v.live.crust_y() * k..v.art.h {
+                        for px in 0..v.art.w {
+                            let (qx, qy) = (px / k, py / k);
+                            let plate = qy >= ty0 && qy < ty1 && qx >= tx0 - 1 && qx <= tx1;
+                            if !plate && v.art.px[(py * v.art.w + px) as usize] == draw::LINE {
+                                (x0, x1, y1) = (x0.min(qx), x1.max(qx), y1.max(qy));
+                            }
+                        }
+                    }
+                    assert!(x0 <= ex - 3 && x1 >= ex + 9 && x1 - x0 <= 24, "{at}: its eyes at {ex}, the brackets from {x0} to {x1}");
+                    assert!((4..=8).contains(&(y1 - ey)), "{at}: its eyes at {ey}, the brackets' foot at {y1}");
+                    // its name is off its face
+                    assert!(tx1 < ex - 4 || tx0 > ex + 4 || ty1 <= ey - 2 || ty0 > ey + 3, "{at}: its name is on its face");
+                    // a click on a face picks whose it is
+                    let cell = |e: &(i32, i32)| (pic.x + e.0 as u16 / 2, pic.y + e.1 as u16 / 4);
+                    for e in &eyes {
+                        v.sel = None;
+                        let (cx, cy) = cell(e);
+                        assert!(click(&mut v, cx, cy), "{at}: nobody at {e:?}");
+                        assert_eq!(v.sel.as_ref() == Some(&id), mine(e), "{at}: a click on the face at {e:?}");
+                    }
+                }
+            }
+        }
+    }
+    assert!(high >= 10 && low >= 10, "{high} in upper berths, {low} in lower ones");
+}
+
+/// Sleepers in both berths, each picked in turn, to look at (ignored): `WORKS_OUT=dir cargo test
+/// --release works_dorm_sheet -- --ignored` writes `dorm-{hd,sd}-{i}.mvg`.
+#[test]
+#[ignore]
+fn works_dorm_sheet() {
+    let Ok(dir) = std::env::var("WORKS_OUT") else { return };
+    std::fs::create_dir_all(&dir).unwrap();
+    let font = std::env::var("ROOTOP_FONT").unwrap_or("/System/Library/Fonts/Menlo.ttc".into());
+    let n: usize = std::env::var("WORKS_NAPS").ok().and_then(|v| v.parse().ok()).unwrap_or(2);
+    let mut c = nappers(n, T0 + 30.0);
+    // (the last one has no title)
+    let x = c.s.last_mut().unwrap();
+    (x.agent, x.peek) = ("codex".into(), None);
+    for hd in [true, false] {
+        let mut v = View::default();
+        frame(&c, &mut v, (200, 53), (true, hd), 30.0);
+        for (i, id) in v.cabinet.clone().into_iter().enumerate() {
+            v.sel = Some(id);
+            let buf = frame(&c, &mut v, (200, 53), (true, hd), 30.0);
+            let imgs: Vec<(&Canvas, Rect)> = v.art_at.map(|r| (&v.art, r)).into_iter().collect();
+            crate::render::buffer_mvg(&format!("{dir}/dorm-{}-{i}.mvg", if hd { "hd" } else { "sd" }), &buf, &imgs, &font).unwrap();
         }
     }
 }
