@@ -15,7 +15,7 @@ pub fn mode() -> u8 {
 }
 
 /// Each project's own colour (cool ones: warm stays with waiting).
-const HUES: [(u32, u32); 6] =
+pub(super) const HUES: [(u32, u32); 6] =
     [(0x2f8f86, 0x57c4b4), (0x6a58b8, 0x9a88e6), (0x3a72c0, 0x6ea8ee), (0xa8508a, 0xd884bc), (0x4c8a3c, 0x86c45e), (0x5a6c88, 0x92a6c4)];
 
 /// the rock's underside at `x`
@@ -25,19 +25,19 @@ fn under(w: f32, x: f32) -> f32 {
     (w * 0.62 * (1.0 - u * u).max(0.0).powf(1.3) + drip) * (1.0 - 0.15 * u.abs()) + 1.0
 }
 
-struct Art<'a> {
-    cv: &'a mut Canvas,
-    l: &'a Light,
-    s: f32,
+pub(super) struct Art<'a> {
+    pub cv: &'a mut Canvas,
+    pub l: &'a Light,
+    pub s: f32,
     /// the ground's middle (canvas px)
-    ox: f32,
-    oy: f32,
-    t: f64,
-    hue: (Rgb, Rgb),
+    pub ox: f32,
+    pub oy: f32,
+    pub t: f64,
+    pub hue: (Rgb, Rgb),
 }
 
 impl Art<'_> {
-    fn raw(&mut self, x0: f32, y0: f32, x1: f32, y1: f32, c: Rgb, a: f32) {
+    pub fn raw(&mut self, x0: f32, y0: f32, x1: f32, y1: f32, c: Rgb, a: f32) {
         let (s, ox, oy) = (self.s, self.ox, self.oy);
         let (ax, ay) = ((ox + x0 * s).round() as i32, (oy + y0 * s).round() as i32);
         let (bx, by) = (((ox + x1 * s).round() as i32).max(ax + 1), ((oy + y1 * s).round() as i32).max(ay + 1));
@@ -50,18 +50,18 @@ impl Art<'_> {
         }
     }
     /// a lit box: `d` how much it faces the light
-    fn b(&mut self, x0: f32, y0: f32, x1: f32, y1: f32, c: u32, d: f32) {
+    pub fn b(&mut self, x0: f32, y0: f32, x1: f32, y1: f32, c: u32, d: f32) {
         let c = self.l.sh(hx(c), d);
         self.raw(x0, y0, x1, y1, c, 1.0);
     }
-    fn night(&self) -> f32 {
+    pub fn night(&self) -> f32 {
         self.l.m.night
     }
     /// the grass at `x`
     fn gy(&self, w: f32, x: f32) -> f32 {
         -5.0 * (1.0 - (x / w).powi(2))
     }
-    fn window(&mut self, x: f32, y: f32, w: f32, h: f32) {
+    pub fn window(&mut self, x: f32, y: f32, w: f32, h: f32) {
         // (lit at night, a pale light: amber is for waiting)
         let c = mix(self.l.sh(hx(0x4a6a8a), 0.8), hx(0xf4f2cc), 0.15 + 0.85 * self.night());
         self.raw(x - 1.0, y - 1.0, x + w + 1.0, y + h + 1.0, self.l.sh(hx(0x5a4030), 0.5), 1.0);
@@ -75,7 +75,7 @@ impl Art<'_> {
             }
         }
     }
-    fn roof(&mut self, x0: f32, x1: f32, y: f32, h: f32) {
+    pub fn roof(&mut self, x0: f32, x1: f32, y: f32, h: f32) {
         let n = h as i32;
         for j in 0..n {
             let f = j as f32 / h;
@@ -87,7 +87,7 @@ impl Art<'_> {
             self.raw(m, y - j as f32 - 1.0, b, y - j as f32, r, 1.0);
         }
     }
-    fn house(&mut self, x: f32, y: f32, w: f32, h: f32, smoke: bool) {
+    pub fn house(&mut self, x: f32, y: f32, w: f32, h: f32, smoke: bool) {
         // (its feet go into the grass)
         self.b(x - w / 2.0 + w * 0.22 - 1.0, y - h - h * 0.8, x - w / 2.0 + w * 0.22 + 3.0, y - h, 0x8a7468, 0.7);
         self.b(x - w / 2.0, y - h, x + 1.0, y + 2.0, 0xe8dcc0, 0.95);
@@ -121,7 +121,7 @@ impl Art<'_> {
             world::foliage_ball(self.cv, self.l, i, q, bx, &|h, _| greens[((h * 4.0) as usize).min(3)], false, 0.0, None);
         }
     }
-    fn line(&mut self, a: (f32, f32), b: (f32, f32), w: f32, c: Rgb) {
+    pub fn line(&mut self, a: (f32, f32), b: (f32, f32), w: f32, c: Rgb) {
         let n = ((b.0 - a.0).hypot(b.1 - a.1) * 1.5).ceil().max(1.0) as i32;
         for j in 0..=n {
             let u = j as f32 / n as f32;
@@ -307,7 +307,10 @@ impl Art<'_> {
     fn lantern(&mut self, w: f32) {
         // (hung under the rim, clear of everything on top)
         let x = -w * 0.84;
-        let y = under(w, x) - 2.0;
+        self.lantern_at(x, under(w, x) - 2.0);
+    }
+    /// (hung from (`x`, `y`))
+    pub fn lantern_at(&mut self, x: f32, y: f32) {
         self.b(x - 0.5, y, x + 0.5, y + 10.0, 0x4a3424, 0.7);
         let (x, y) = (x - 4.0, y + 10.0);
         let on = if (self.t * 0.9).fract() < 0.6 { 1.0 } else { 0.55 };
@@ -377,7 +380,7 @@ impl Art<'_> {
 }
 
 #[allow(clippy::too_many_arguments)]
-fn plate(p: &mut Pen, cv: &mut Canvas, k: i32, x: i32, y: i32, w: i32, rows: i32, edge: Rgb) {
+pub(super) fn plate(p: &mut Pen, cv: &mut Canvas, k: i32, x: i32, y: i32, w: i32, rows: i32, edge: Rgb) {
     let (x0, y0, x1, y1) = (x * 2 * k, y * 4 * k, (x + w) * 2 * k, (y + rows) * 4 * k);
     for yy in y0 - k..y1 + k {
         for xx in x0..x1 {
@@ -396,6 +399,8 @@ pub struct At {
     pub t: f64,
     pub k: i32,
     pub sky: i32,
+    /// the grass line (std px)
+    pub ground: i32,
 }
 
 /// The islands over the scene: `p` its cells, `cv` its picture, `right` the column the list and
@@ -404,6 +409,9 @@ pub fn scene(p: &mut Pen, cv: &mut Canvas, b: &Board, at: &At, right: i32) {
     let m = mode();
     if m == 0 || m == 3 {
         return;
+    }
+    if m >= 4 {
+        return super::rivals::scene(p, cv, b, at, right, m);
     }
     let (k, s) = (at.k, at.k as f32 / 2.0);
     let w = p.area.width as i32;
