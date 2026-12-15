@@ -52,14 +52,14 @@
        3 ? Add a search index                              41s     ● Port the eval script                            42%  │f2fdbe09a693e5fe
        4 ? Fix the N+1 in reports                          35s     ● Plot the loss curves                            78%  │495b7c65ba627602
        5 ? Cache the tokenizer                              6s     ● Write the onboarding tour                       30%  │9c6285de92a9256c
-       6 ✉ ◆b22958                                          1m     ● Shrink the bundle                               61%  │8ddd6425370c9f83
+       6 ✉ demo-lab Gemini                                  1m     ● Shrink the bundle                               61%  │13967995232d61bb
          ● Paginate the orders query                       75%     ● Migrate to the new router                       56%  │ffc338f681444bd5
          ● Add a health endpoint                           59%     ● Add a billing page                              76%  │ec41215e484f2b01
          ● Add request tracing                             74%     ● Dark mode for settings                          93%  │ba3da82697c82bd6
          ● Retry failed webhooks                           19%     ● Speed up the search box                         19%  │76ac68dd01ce1071
    en    ● Rate-limit the upload API                       93%     ● Fix date formatting                           limit  │4866195dc9e660bf
          ● Write the ablation table                        6m…     ● Proofread the guides                            40%  │15825119b33328d5
-         ● Sweep the learning-rate grid                    67%     ● ◆479327                                         63%  │12d3d08f98c6d5d1
+         ● Sweep the learning-rate grid                    67%     ● docs-site Gemini                                63%  │241a3eaa2db6fa21
          ● Profile the training step                       34%     ● Add API reference pages                           ✗  │ca822aba47c70e7d
          ● Fix the flaky seed test                         47%     ● Write the changelog                             52%  │7a2a007a302bf341
   │32e812d054620585

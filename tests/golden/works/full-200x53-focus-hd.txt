@@ -4,7 +4,7 @@
                                              Fix the login redirect  web-app  claude opus-5.5             3 ? Add a search index                    41s  │bad7dca4481e7978
                                              branch feat/fix-the-login   ctx 43%                          4 ? Fix the N+1 in reports                35s  │0a3a364f3d184ea8
                                              asks   run python train.py --lr 3e-4                         5 ? Cache the tokenizer                    6s  │9e0e5e188c6b09e9
-                                             last   "I need your go-ahead for the next step."             6 ✉ ◆b22958                                1m  │27eb2308718850f7
+                                             last   "I need your go-ahead for the next step."             6 ✉ demo-lab Gemini                        1m  │f7c72aada99bb5ef
                                              spend  ≈$6.89 · 1h25m running                                  ● Paginate the orders query             75%  │73956defd5df487f
                                              ⏎ details   esc close                                          ● Add a health endpoint                 59%  │58bfc12b0d54bdb7
                                                                                                             ● Add request tracing                   74%  │509b14dbceee85ef
@@ -38,17 +38,17 @@
   │70cf138c33a77105
           1      2      3      4      5  │760b92e636e8b9ca
                                                     Profile training step  │b22b76e9a346c7bf
-   workshop 6                                       engine 3                                                 hot spring 1                             dorm 2  │c36c13c4949183d5
-                                                                                                             Fix date formatting                              Proofread guides  │78fb95d2d0d4b123
-                                                                               Write changelog                                                        Tidy data loader  │02ce3a73824ff04b
+   workshop 6                                       engine 3                                                 hot spring 1                             dorm 2  Proofread guides  │3564f5ee4d81ffd5
+                                                                                                             Fix date formatting  │5259112374fcc1e3
+                                                                               Write changelog  │839abe21caf5450b
   │70cf138c33a77105
   │70cf138c33a77105
   │70cf138c33a77105
-  │70cf138c33a77105
+                                                                                                                                                      Tidy data loader  │33b9e383c4f5af05
   │70cf138c33a77105
   │70cf138c33a77105
                                                                                                                                                     17.5M tokens $104 today  │03f37a631840cde5
                                                                                                                                                     api-server $28    demo-lab $30  │59f631a952ab9129
                                                                                                                                                     web-app $32       docs-site $14  │975acac57c359ba5
  swap 1.7/4G           cpu 54% · load 9.8 · 645 procs  8P 4E  │c1b86efd9e7290ad
-art 800x416 at 0,1 200x52 cells: 5dc1f7fccfdd8479
+art 800x416 at 0,1 200x52 cells: ad10cdb3b0636ef9

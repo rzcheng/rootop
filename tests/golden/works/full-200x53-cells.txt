@@ -5,12 +5,12 @@
    3 ? Add search index     docs-site    write migrations/0042.sql                                                                                                                                 41s  │fd9e3d2c479172fa
    4 ? Fix N+1 in reports   api-server   run cargo test --workspace                                                                                                                                35s  │fd9e3d2c479172fa
    5 ? Cache tokenizer      demo-lab     run python train.py --lr 3e-4                                                                                                                              6s  │87d9be6b694f3d3d
-   6 ✉ ◆b22958              demo-lab     done · your turn                                                                                                                                           1m  │5a429b0fc86498c3
+   6 ✉ demo-lab Gemini      demo-lab     done · your turn                                                                                                                                           1m  │5a429b0fc86498c3
   │b933a70270d0d355
   api-server 7 ●2    $27.81   demo-lab 10 ●2     $30.24   web-app 8 ●1       $31.70   docs-site 5 ●1     $13.98  │2beb98e37554d9a3
  ▄ ● Paginate orders query     ● Write ablation table      ● Write onboarding tour     ● Proofread guides  │ee4ffbcbc0fad7d7
  █   think              75%  █   quiet 6m                ▅   helpers                 ▆   nap  │804eebb81d62dca8
-   ● Fix N+1 in reports      ▃ ● Sweep learning-rate gr… ▂ ● Shrink bundle           ▂ ● ◆479327  │f82e8ec742f8c314
+   ● Fix N+1 in reports      ▃ ● Sweep learning-rate gr… ▂ ● Shrink bundle           ▂ ● docs-site Gemini  │f82e8ec742f8c314
  █   asks 35s                █   write                   █   read                    █   work  │b5db7225a72047fa
  ▂ ● Add health endpoint       ● Profile training step     ● Fix login redirect        ● Add API reference pages  │ae27c8dc4ee39f03
  █   think                   ▅   run                     ▇   asks 43s                ▅   ✗ crashed 2m  │015302cbe930941a
@@ -24,7 +24,7 @@
  █   web                93%  ▅   nap                     ▃   think  │51b630c8993f54ae
                                ● Port eval script          ● Fix date formatting  │86bb6af2d46529e7
                              ▇   work                    ▂   limited till 4pm  │bbf2cce186686289
-                             ▄ ● ◆b22958  │c41a3d4dadb18d97
+                             ▄ ● demo-lab Gemini  │c41a3d4dadb18d97
                              █   done 1m  │6517401d280e4946
                              ▄ ● Plot loss curves  │66dd0f2801b13b0e
                              █   think              78%  │fdcc3b4a008ada1e
