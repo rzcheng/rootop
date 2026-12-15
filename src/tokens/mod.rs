@@ -399,6 +399,8 @@ struct Scanner {
     chat: u8,
     /// present sessions' peeks by log path: (size when peeked, when, the peek); memory only
     peeks: HashMap<String, (u64, f64, Arc<peek::Peek>)>,
+    /// Codex's own names for its threads
+    names: peek::Names,
 }
 
 /// The "chatgpt" agent's index among the sources.
@@ -423,6 +425,7 @@ impl Scanner {
             dirty: false,
             pacer: Pacer { duty: 0.15, start: thread_cpu() },
             peeks: HashMap::new(),
+            names: Default::default(),
         };
         let load = |p: PathBuf| -> Option<Cache> {
             let f = std::fs::File::open(p).ok()?;
@@ -866,7 +869,7 @@ impl Scanner {
         let mut keep = std::collections::HashSet::new();
         for f in self.files.values() {
             let src = self.srcs.get(f.agent as usize).map(|s| s.name());
-            if f.ctx.session.is_empty() || t - f.mtime > 3600.0 || !matches!(src, Some("claude" | "codex")) {
+            if f.ctx.session.is_empty() || t - f.mtime > 3600.0 || !matches!(src, Some("claude" | "codex" | "gemini")) {
                 continue;
             }
             // Claude: the main transcript (sub-agents write `agent-*.jsonl` beside it)
@@ -874,12 +877,23 @@ impl Scanner {
                 continue;
             }
             keep.insert(f.path.clone());
-            let fresh = match self.peeks.get(&f.path) {
-                Some((size, at, _)) => *size == f.size || t - at < peek::EVERY_S,
-                None => false,
+            // (Codex names a thread some time after it began, or you do: no log grows for it)
+            let name = if src == Some("codex") {
+                self.names.refresh(&f.path);
+                self.names.of(&f.ctx.session)
+            } else {
+                None
             };
+            let last = self.peeks.get(&f.path);
+            let fresh = last.is_some_and(|(size, at, p)| (*size == f.size || t - at < peek::EVERY_S) && (name.is_none() || name == p.title.as_ref()));
             if !fresh {
-                let p = if src == Some("claude") { peek::claude(&f.path) } else { peek::codex(&f.path) };
+                let seen = last.map(|(size, _, p)| (*size, &**p));
+                let p = match src {
+                    Some("claude") => peek::claude(&f.path, seen),
+                    Some("codex") => peek::codex(&f.path, name, seen),
+                    _ if f.size <= WHOLE_CAP => peek::gemini(&f.path, seen),
+                    _ => Default::default(),
+                };
                 self.peeks.insert(f.path.clone(), (f.size, t, Arc::new(p)));
             }
             if let Some((_, _, p)) = self.peeks.get(&f.path) {
@@ -1221,6 +1235,7 @@ mod bench {
             dirty: false,
             pacer: Pacer { duty: 1.0, start: thread_cpu() },
             peeks: HashMap::new(),
+            names: Default::default(),
         };
         let t0 = std::time::Instant::now();
         let c0 = thread_cpu();
