@@ -22,6 +22,7 @@ pub mod demo;
 mod draw;
 mod isles;
 pub mod layout;
+mod rivals;
 mod rooms;
 mod text;
 
@@ -331,7 +332,7 @@ pub fn draw(p: &mut Pen, inp: &Inputs, v: &mut View) {
             let mut sub = Pen { buf: &mut *p.buf, area: pic, pal: p.pal, fade: p.fade };
             let sky = z.garden_rows();
             let right = if w >= 170 { w as i32 - 48 } else { w as i32 - 34 };
-            isles::scene(&mut sub, &mut v.art, &b, &isles::At { hour: inp.hour, t: inp.t, k, sky }, right);
+            isles::scene(&mut sub, &mut v.art, &b, &isles::At { hour: inp.hour, t: inp.t, k, sky, ground: z.crust }, right);
         }
         // the picked one: brackets round its sprite, and its card in the sky (or by it, where
         // there is no sky to speak of); the scene's words under the card go
