@@ -378,6 +378,11 @@ impl Play {
         self.actors.get(key).map(|a| format!("{:?} x={:.1} home={:.1}", a.mode, a.x, a.home)).unwrap_or_default()
     }
 
+    /// Where each sprout was last drawn, along the ground (scene px of the standard look, half of HD's).
+    pub fn out_at(&self) -> Vec<f32> {
+        self.drawn.borrow().values().map(|p| p.0 / 2.0).collect()
+    }
+
     /// How far below the walking line it was last drawn (0 when it stood on the ground).
     fn drawn_y0(&self, a: &Actor, c: &Ctx) -> f32 {
         let x = self.drawn_x(a);

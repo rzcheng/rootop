@@ -20,18 +20,30 @@ pub(crate) struct Wild {
     busy: f32,
     /// when the cat was last woken
     wake: f64,
-    /// the mole's spell, and its patch of the garden as it was when that began
-    mole: (i32, Vec<Rgb>),
+    /// the window the hill was laid out for (who was placed by it starts afresh in another)
+    size: (i32, i32),
+    /// the mole's latest dig
+    mole: Option<Dig>,
     /// the moth's visit, and the lamp it came to
     moth: (i32, Option<(i32, i32)>),
-    /// the garden over the hill, if there is one: its season, and where its beds end (std px)
-    pub sky: Option<(crate::ui::garden::Season, i32)>,
+    /// the garden over the hill, if there is one
+    pub sky: Option<Sky>,
     /// tests: who was drawn where (std px), and how solid
     #[cfg(test)]
     seen: Vec<(&'static str, f32, f32, f32)>,
     #[cfg(test)]
     off: bool,
 }
+
+/// The garden over the hill, as the small life knows it: its season, where its beds end, and where anyone
+/// out on its grass is (std px).
+#[derive(Clone)]
+pub(crate) struct Sky { pub season: crate::ui::garden::Season, pub beds: i32, pub out: Vec<f32> }
+
+/// A mole's dig: which of its spells it is, whether the grass was free for it, where it runs from and where
+/// it comes up (std px), and that patch of the garden as it was when it began.
+#[derive(Clone, Default)]
+struct Dig { n: i32, on: bool, from: f32, site: f32, was: Vec<Rgb> }
 
 /// The cat's nap after it is woken: how long it takes to settle again (s).
 const CAT_UP: f64 = 14.0;
@@ -65,7 +77,7 @@ const CAT_CURL: [&[&str]; 2] = [
         "owbbbdbbbdbbbdbbbdbo",
         ".oooooooooooooooooo.",
     ],
-    &["...bllb...", ".bldbdbbb.", "bbbdbdbdbb", "bbbbbbbbbd", "wbdbbdbbd."],
+    &["...llll...", ".bblblbbb.", "bbbdbbdbbb", "bbbdbbdbbd", "wbbbbbbbd."],
 ];
 const CAT_HEAD: [&[&str]; 2] = [
     &[".o......o.", "olo....olo", "olpo..oplo", "obdboobdbo", "obEbbbbEbo", "obEbppbEbo", "obwwddwwbo", ".obwwwwbo.", "..oooooo.."],
@@ -73,7 +85,7 @@ const CAT_HEAD: [&[&str]; 2] = [
 ];
 const CAT_YAWN: [&[&str]; 2] = [
     &[".o......o.", "olo....olo", "olpo..oplo", "obbboobbbo", "oeebbbbeeo", "obbwppwbbo", "obweeeewbo", ".owepppew.", "..owwwwo.."],
-    &["l...l", "bbbbb", "ebbbe", ".wew."],
+    &["l...l", "bbbbb", "bdbdb", ".pep."],
 ];
 const CAT_SIT: [&[&str]; 2] = [
     &[
@@ -88,7 +100,7 @@ const CAT_SIT: [&[&str]; 2] = [
         "..owwbowwwbbo",
         "...oooooooooo",
     ],
-    &[".bwbb.", ".wwbdb", ".bwbbd", ".wbwbb"],
+    &[".wbb..", ".wwbb.", ".wwbdb", ".wbbdb", ".wbwwb"],
 ];
 /// Between lying and sitting: its front is up, its back not yet.
 const CAT_RISE: [&[&str]; 2] = [
@@ -103,13 +115,13 @@ const CAT_RISE: [&[&str]; 2] = [
         "..owwbowwwbbbbbo",
         "...oooooooooooo.",
     ],
-    &[".bwbbb..", ".wwbdbbb", ".wbbbdbd"],
+    &[".wbbb...", ".wwbbbb.", ".wbbdbdb", ".wbwbwwb"],
 ];
 const CAT_BODY: [&[&str]; 2] = [
     &["..oooooooooooo..", ".oblllblllblllo.", "obbdbbbdbbbdbbbo", "obbdbbbdbbbdbbbo", "obbbbbbbbbbbbbbo", ".owwwbbbbbbwwbo."],
-    &["lblblblb", "bdbdbdbb", "wwbbbbwb"],
+    &["dllllllb", "dbdbbdbb", "dwwbbwwb"],
 ];
-const MOUSE: [&[&str]; 2] = [&["..oo......", ".oppo.ooo.", "obpbbblbbo", "ebbbbbbbbo", "pbbbbbbbbo", ".owwwwwwo."], &[".p...", "ebbbb", "pwbbb"]];
+const MOUSE: [&[&str]; 2] = [&["..oo......", ".oppo.ooo.", "obpbbblbbo", "ebbbbbbbbo", "pbbbbbbbbo", ".owwwwwwo."], &["..p..", "bebbl", "pbwwb"]];
 const MOLE: [&[&str]; 2] = [
     &[
         "......oooooo......",
@@ -126,7 +138,7 @@ const MOLE: [&[&str]; 2] = [
     ],
     &["...lll...", "..lbbbb..", ".lbebebb.", ".bbbpbbb.", "ppbwwwbpp", "ppbbbbbpp"],
 ];
-const SPIDER: [&[&str]; 2] = [&["l.o.o.l", ".lbbbl.", "lobwbol", ".lbbbl.", "l.l.l.l"], &["bbb", "lbl"]];
+const SPIDER: [&[&str]; 2] = [&["l.o.o.l", ".lbbbl.", "lobwbol", ".lbbbl.", "l.l.l.l"], &["l.b.l", ".bwb.", "l.b.l"]];
 
 impl Sc {
     /// Sprite rows with their feet's middle at (x, y) std px, each density in its own px, mirrored if `flip`,
@@ -145,6 +157,9 @@ impl Sc {
             }
         }
     }
+    /// How far the sky is from burning (1: as ever; 0: on fire). What comes from it, and who looks up at it,
+    /// goes as the fire comes and returns after it.
+    fn cool_sky(&self) -> f32 { 1.0 - sstep((self.heat - 1.9) / 0.6) }
     /// One device px of something small, under the room's light.
     fn lit_px(&mut self, lm: &[Rgb], (x, y): (i32, i32), w: i32, c: Rgb, a: f32, lit: f32) {
         if x < 0 || x >= w || y < 0 || y >= self.cv.h { return; }
@@ -174,7 +189,8 @@ impl Wild {
     /// The little that adds up from frame to frame: the ants' way, the cat's waking.
     fn step(&mut self, cx: &Cx) {
         let dt = (cx.t - self.t).clamp(0.0, 0.5);
-        if self.t == 0.0 { (self.wake, self.mole.0, self.moth.0) = (f64::MIN, -1, -1); }
+        if self.t == 0.0 { self.wake = f64::MIN; }
+        if self.size != (cx.rw.w, cx.rw.h) { (self.size, self.mole, self.moth) = ((cx.rw.w, cx.rw.h), None, (-1, None)); }
         self.t = cx.t;
         let net = ((cx.m.net + cx.m.net_in) / 6.0).clamp(0.0, 1.0);
         self.busy += (net - self.busy) * (1.0 - (-dt as f32 / 2.0).exp());
@@ -272,8 +288,8 @@ impl Sc {
         let lift = if awake { over(0.3, 1.0, s) * (1.0 - over(12.4, 13.6, s)) } else { 0.0 };
         let yawn = (8.6..10.2).contains(&s);
         let blink = (t * 0.37 + 0.2).fract() < 0.05 || (5.0..5.15).contains(&s);
-        let eye = if !awake || s < 0.5 || s > 12.8 || blink { hx(0x1a1d36) } else { hx(0xbfeac0) };
-        let shut = eye[0] < 100.0;
+        let shut = !awake || s < 0.5 || s > 12.8 || blink;
+        let eye = if !shut { hx(0xbfeac0) } else if hd { hx(0x1a1d36) } else { hx(0x4a527a) };
         // (its head turns a little toward the porch, where the news is, and back)
         let look = -1.0 * over(3.8, 4.6, s) as f32 * (1.0 - over(7.4, 8.2, s)) / k * if awake { 1.0 } else { 0.0 };
         let pal = |c: u8| if c == b'E' { eye } else { cat_pal(c) };
@@ -420,9 +436,9 @@ impl Sc {
             let x = x0 + if rev { len - dd } else { dd } as f32; let (px, m) = ((x * k as f32).round() as i32, if rev { -1 } else { 1 });
             let step = (dd * 1.3).fract() < 0.5;
             if k == 2 {
-                for (i, c) in [(-2, 0x1a1020), (-1, 0x2a1a30), (0, 0x1a1020), (1, 0x3a2844)] { self.lit_px(lm, (px + i * m, y), w, hx(c), edge, 1.0); }
-                for i in if step { [-2, 1] } else { [-1, 0] } { self.lit_px(lm, (px + i * m, y + 1), w, hx(0x1a1020), 0.8 * edge, 1.0); }
-            } else { for i in 0..2 { self.lit_px(lm, (px + i * m, y), w, hx(0x1a1020), edge, 1.0); } }
+                for (i, c) in [(-2, 0x6a5a88), (-1, 0x8474a4), (0, 0x6a5a88), (1, 0x9c8cba)] { self.lit_px(lm, (px + i * m, y), w, hx(c), edge, 1.0); }
+                for i in if step { [-2, 1] } else { [-1, 0] } { self.lit_px(lm, (px + i * m, y + 1), w, hx(0x6a5a88), 0.8 * edge, 1.0); }
+            } else { for i in 0..2 { self.lit_px(lm, (px + i * m, y), w, hx(0x6a5a88), edge, 1.0); } }
             if id % 3 == 0 { let c = if id % 2 == 0 { hx(0xe6e8f4) } else { hx(0x7cc06a) }; for i in 0..k { for jj in 0..k { if i + jj < 2 * k - 1 || k == 1 { self.lit_px(lm, (px + i * m, y - 1 - jj), w, mix(c, hx(0x101028), 0.25 * (i + jj) as f32 / k as f32), edge, 0.9); } } } }
         }
     }
@@ -452,7 +468,7 @@ impl Sc {
         if self.nf < 0.05 { return; }
         // (it keeps to the lamp it chose when it came, and to no lamp if none was lit)
         if l.moth.0 != n {
-            let ls: Vec<(i32, i32)> = cx.rw.rooms.iter().filter(|q| cx.lit(q.r) > 0.5 || cfg!(test)).flat_map(|q| lamps(q).into_iter().map(|z| (z.0, z.1))).collect();
+            let ls: Vec<(i32, i32)> = cx.rw.rooms.iter().filter(|q| cx.lit(q.r) > 0.5).flat_map(|q| lamps(q).into_iter().map(|z| (z.0, z.1))).collect();
             l.moth = (n, (!ls.is_empty()).then(|| ls[(hsh(n, 671) * ls.len() as f32) as usize % ls.len()]));
         }
         let Some((lx, ly)) = l.moth.1 else { return };
@@ -502,16 +518,18 @@ impl Sc {
     fn life_beams(&mut self, cx: &Cx) {
         let rw = cx.rw; let (k, kf) = (self.k, self.k as f32); let (c, f) = rw.tiers[0];
         let nf = self.nf; let col = mix(hx(0xe8f0ff), hx(0x8fb0ff), nf); let t = if self.calm { 0.0 } else { cx.t };
+        let cool = self.cool_sky(); if cool <= 0.0 { return; }
         for (ri, q) in rw.rooms.iter().filter(|q| q.fy == f && !matches!(q.r, R::Front | R::Lounge)).enumerate() {
             for b in 0..2 {
                 let i = ri as i32 * 2 + b;
                 let x0 = q.x0 as f32 + (q.x1 - q.x0) as f32 * (0.16 + 0.5 * b as f32 + 0.16 * hsh(i, 690)); let wd = 2.0 + 3.0 * hsh(i, 691);
                 let pass = 0.55 + 0.45 * (t * (0.07 + 0.04 * hsh(i, 692) as f64) + i as f64 * 2.1).sin() as f32;
-                let a = (0.08 + 0.20 * nf) * pass; let slant = 0.42; let h = (f - c) as f32 * (0.78 + 0.2 * hsh(i, 693));
+                let pass = pass * cool; let a = (0.08 + 0.24 * nf) * pass; let slant = 0.42; let h = (f - c) as f32 * (0.78 + 0.2 * hsh(i, 693));
                 if a < 0.01 { continue; }
                 for y in ((c + 2) * k)..((c as f32 + h) * kf) as i32 {
                     let d = (y as f32 + 0.5) / kf - c as f32; let hw = wd * (0.5 + 0.35 * d / h); let mid = x0 + d * slant;
-                    let fade = 1.0 - d / h;
+                    // (brightest at the crack it comes in by)
+                    let fade = 1.0 - d / h + if y < (c + 3) * k { 1.3 } else { 0.0 };
                     for x in ((mid - hw) * kf) as i32..((mid + hw) * kf) as i32 {
                         if x < (q.x0 + 3) * k || x >= (q.x1 - 3) * k { continue; }
                         let e = (((x as f32 + 0.5) / kf - mid) / hw).abs();
@@ -532,21 +550,25 @@ impl Sc {
     /// in summer; they sway down the shaft and fade on the porch floor (the snow lies there a little).
     fn life_hatch(&mut self, cx: &Cx, l: &mut Wild) {
         use crate::ui::garden::Season as S;
-        let Some((season, _)) = l.sky else { return };
+        let Some(season) = l.sky.as_ref().map(|s| s.season) else { return };
         let rw = cx.rw; let (k, w) = (self.k, self.cv.w); let kf = k as f32; let x = rw.hatch as f32 + 0.5;
         let (y0, y1) = (rw.crust as f32 - 1.0, rw.tiers[0].1 as f32 - 0.5);
+        let cool = self.cool_sky(); if cool <= 0.0 { return; }
         let (n, c, d, v) = match season { S::Winter => (9, hx(0xf0f5ff), hx(0xb4c4ee), 5.0), S::Spring => (4, hx(0xf2c6dc), hx(0xc48ab0), 4.0), S::Autumn => (3, hx(0xa8b060), hx(0x6c7a48), 4.4), S::Summer => (2, hx(0xe4ecf4), hx(0x9eb0c4), 2.6) };
         if season == S::Winter {
             // a little drift at the ladder's foot
-            for i in -5 * k..=5 * k { let h = ((1.0 - (i as f32 / (5.2 * kf)).powi(2)).max(0.0).sqrt() * 1.6 * kf * (0.75 + 0.25 * hsh(i / k, 702))).round() as i32; for j in 0..h { self.lit_px(&[], ((x * kf) as i32 + i, (y1 + 0.5) as i32 * k - 1 - j), w, mix(mix(c, d, if j + 1 == h { 0.0 } else { 0.7 }), hx(0x5068b0), 0.45 * self.nf), 0.92, 1.0); } }
+            for i in -5 * k..=5 * k { let h = ((1.0 - (i as f32 / (5.2 * kf)).powi(2)).max(0.0).sqrt() * 1.6 * cool * kf * (0.75 + 0.25 * hsh(i / k, 702))).round() as i32; for j in 0..h { self.lit_px(&[], ((x * kf) as i32 + i, (y1 + 0.5) as i32 * k - 1 - j), w, mix(mix(c, d, if j + 1 == h { 0.0 } else { 0.7 }), hx(0x5068b0), 0.45 * self.nf), 0.92, 1.0); } }
+        } else if season != S::Summer {
+            // a few petals, or leaves, that have come to rest there
+            for i in 0..6 { let px = ((x + 10.0 * (hsh(i, 706) - 0.5)) * kf) as i32; for o in 0..k { self.lit_px(&[], (px + o, (y1 + 0.5) as i32 * k - 1), w, mix(if i % 2 == 0 { c } else { d }, hx(0x5068b0), 0.4 * self.nf), 0.85 * cool, 1.0); } }
         }
         if self.calm { return; }
         let fall = (y1 - y0) as f64 / v;
         for i in 0..n {
             let p = cx.t / fall + i as f64 / n as f64 + 0.3 * hsh(i, 703) as f64; let u = p.fract() as f32; let id = p.floor() as i32 % 9973;
             let y = y0 + (y1 - y0) * u; let spread = 1.6 + 2.6 * u;
-            let px = x + spread * (hsh(i * 31 + id, 704) * 2.0 - 1.0) * 0.8 + 0.9 * (p as f32 * fall as f32 * 1.1 + i as f32).sin() * (u * 4.0).min(1.0);
-            let a = (u * 8.0).min(1.0) * ((1.0 - u) * 9.0).min(1.0) * 0.95;
+            let px = x + spread * (hsh(i * 31 + id, 704) * 2.0 - 1.0) * 0.8 + 0.9 * (p * fall * 1.1 + i as f64).sin() as f32 * (u * 4.0).min(1.0);
+            let a = (u * 8.0).min(1.0) * ((1.0 - u) * 9.0).min(1.0) * 0.95 * cool;
             let (dx, dy) = ((px * kf).round() as i32, (y * kf).round() as i32);
             self.cv.blend(dx, dy, c, a);
             let turn = (cx.t * 1.2 + i as f64 * 0.7).fract() < 0.5;
@@ -578,16 +600,25 @@ impl Sc {
         let rw = cx.rw; const LEN: f64 = 34.0;
         #[cfg(test)]
         if l.off { return; }
-        if self.calm || cx.m.heat > 2.2 || garden.w != self.cv.w { return; }
+        let cool = self.cool_sky();
+        if self.calm || cool <= 0.0 || garden.w != self.cv.w { return; }
         let Some((n, s)) = spell(cx.t, 720, 140.0, LEN) else { return };
-        let Some((a, b)) = mole_lawn(rw, l.sky.map_or(0, |s| s.1)) else { return };
         let (k, w) = (self.k, self.cv.w); let kf = k as f32;
-        let left = hsh(n, 721) > 0.5; let run = 16.0f32.min(b - a - 12.0);
-        let site = a + 6.0 + (b - a - 12.0 - run) * hsh(n, 722) + if left { 0.0 } else { run }; let from = site + if left { run } else { -run };
-        let (gx0, gx1, gy0) = (((from.min(site) - 9.0) as i32 * k).max(0), ((from.max(site) + 9.0) as i32 * k).min(w), ((rw.crust - 14) * k).max(0));
-        let gy1 = garden.h.min(rw.crust * k);
-        let patch = |y: i32| (y * w + gx0) as usize..(y * w + gx1) as usize;
-        if l.mole.0 != n || l.mole.1.len() != ((gx1 - gx0) * (gy1 - gy0)) as usize { l.mole = (n, (gy0..gy1).flat_map(|y| garden.px[patch(y)].iter().copied()).collect()); }
+        let (gy0, gy1) = (((rw.crust - 14) * k).max(0), garden.h.min(rw.crust * k));
+        // (its columns, from 9 px before where it starts or comes up to 9 px after)
+        let span = |from: f32, site: f32| (((from.min(site) - 9.0) as i32 * k).max(0), ((from.max(site) + 9.0) as i32 * k).min(w));
+        if l.mole.as_ref().is_none_or(|d| d.n != n) {
+            let Some((a, b)) = mole_lawn(rw, l.sky.as_ref().map_or(0, |s| s.beds)) else { return };
+            let left = hsh(n, 721) > 0.5; let run = 16.0f32.min(b - a - 12.0);
+            let site = a + 6.0 + (b - a - 12.0 - run) * hsh(n, 722) + if left { 0.0 } else { run }; let from = site + if left { run } else { -run };
+            let (gx0, gx1) = span(from, site);
+            // (not where somebody is out on the grass already: it would come up in front of them)
+            let on = !l.sky.iter().flat_map(|s| &s.out).any(|&x| x > from.min(site) - 14.0 && x < from.max(site) + 14.0);
+            l.mole = Some(Dig { n, on, from, site, was: (gy0..gy1).flat_map(|y| garden.px[(y * w + gx0) as usize..(y * w + gx1) as usize].iter().copied()).collect() });
+        }
+        if !l.mole.as_ref().is_some_and(|d| d.on) { return; }
+        let Some(dig) = l.mole.take() else { return };
+        let (from, site) = (dig.from, dig.site); let (gx0, gx1) = span(from, site);
         // where the ground is, column by column, is the garden's; it is pushed up by lifting its own px
         let gy = (rw.crust - 1) * k;
         let swell = |sc: &mut Sc, x: f32, hw: f32, h: f32| {
@@ -599,14 +630,14 @@ impl Sc {
         };
         // the run: a bump that travels, with crumbs thrown off it
         let go = ((s - 0.5) / 4.5).clamp(0.0, 1.0) as f32; let bx = from + (site - from) * go;
-        let bump = over(0.0, 0.8, s) * (1.0 - over(5.0, 6.5, s));
+        let bump = over(0.0, 0.8, s) * (1.0 - over(5.0, 6.5, s)) * cool;
         if bump > 0.02 { swell(self, bx, 5.0, 1.6 * bump); l.saw("bump", bx, rw.crust as f32, bump); }
         // the hill: it grows in three pushes, and sinks at the end
-        let hill = (0.4 * over(5.0, 5.7, s) + 0.3 * over(6.2, 6.8, s) + 0.3 * over(7.3, 8.0, s)) * (1.0 - over(LEN - 8.0, LEN - 0.5, s));
+        let hill = (0.4 * over(5.0, 5.7, s) + 0.3 * over(6.2, 6.8, s) + 0.3 * over(7.3, 8.0, s)) * (1.0 - over(LEN - 8.0, LEN - 0.5, s)) * cool;
         let nf = self.nf; let night = 1.0 - 0.42 * nf; let soil = |c: u32| { let c = hx(c); [c[0] * night * (1.0 - 0.15 * nf), c[1] * night, c[2] * (night + 0.14 * nf)] };
         let (hw, hh) = (6.5, 3.4 * hill); let base = gy as f32 / kf - 0.5;
         // up it comes behind the crest of its hill: eyes, nose, paws on the edge
-        let up = over(9.0, 10.4, s) * (1.0 - over(22.0, 23.0, s)) - 0.35 * over(15.0, 15.4, s) * (1.0 - over(16.2, 16.8, s));
+        let up = (over(9.0, 10.4, s) * (1.0 - over(22.0, 23.0, s)) - 0.35 * over(15.0, 15.4, s) * (1.0 - over(16.2, 16.8, s))) * cool;
         let rows = MOLE[if k == 2 { 0 } else { 1 }];
         if up > 0.02 {
             let show = ((rows.len() as f32) * up).round() as usize; let sniff = (11.5..14.5).contains(&s) || (17.5..20.0).contains(&s);
@@ -630,17 +661,23 @@ impl Sc {
         for i in 0..7 {
             let t0 = if i < 3 { 1.0 + 1.3 * i as f64 } else { 5.0 + 0.7 * (i - 3) as f64 }; let u = ((s - t0) / 0.9) as f32; if !(0.0..1.6).contains(&u) { continue; }
             let x0 = if i < 3 { from + (site - from) * (((t0 - 0.5) / 4.5) as f32) } else { site }; let dir = if hsh(n + i, 725) > 0.5 { 1.0 } else { -1.0 };
-            let v = u.min(1.0); let x = x0 + dir * (2.0 + 4.5 * v); let y = base - 2.0 * hill - 9.0 * v * (1.0 - v); let a = (1.6 - u).min(0.4) / 0.4;
+            let v = u.min(1.0); let x = x0 + dir * (2.0 + 4.5 * v); let y = base - 2.0 * hill - 9.0 * v * (1.0 - v); let a = (1.6 - u).min(0.4) / 0.4 * cool;
             for ox in 0..k { for oy in 0..k { self.cv.blend((x * kf) as i32 + ox, (y * kf) as i32 + oy, if oy == 0 { soil(0x8a6f78) } else { soil(0x4c3a44) }, a); } }
         }
-        // whoever has come into the patch since passes in front (someone solid: not a blade of grass that sways)
-        let pw = gx1 - gx0;
-        let new = |x: i32, y: i32| (gx0..gx1).contains(&x) && (gy0..gy1).contains(&y) && {
-            let (p, c) = (l.mole.1[((y - gy0) * pw + x - gx0) as usize], garden.px[(y * w + x) as usize]); (0..3).map(|q| (p[q] - c[q]).abs()).sum::<f32>() > 70.0
-        };
-        for y in gy0..gy1 { for x in gx0..gx1 {
-            if new(x, y) && [-2, -1, 1, 2].iter().filter(|&&d| new(x + d * k, y)).count() >= 2 && (new(x, y - 2 * k) || new(x, y + 2 * k)) { self.cv.px[(y * w + x) as usize] = garden.px[(y * w + x) as usize]; }
-        } }
+        // whoever has come into the patch since passes in front: someone solid, not a blade of grass that
+        // sways, nor the whole garden in another light (how much most of it has changed does not count)
+        if !dig.was.is_empty() && dig.was.len() == ((gx1 - gx0) * (gy1 - gy0)) as usize {
+            let now = |i: usize| garden.px[((gy0 + i as i32 / (gx1 - gx0)) * w + gx0 + i as i32 % (gx1 - gx0)) as usize];
+            let mut d: Vec<f32> = Vec::with_capacity(dig.was.len());
+            let light = [0, 1, 2].map(|q| { d.clear(); d.extend(dig.was.iter().enumerate().map(|(i, p)| now(i)[q] - p[q])); let m = d.len() / 2; *d.select_nth_unstable_by(m, f32::total_cmp).1 });
+            let new = |x: i32, y: i32| (gx0..gx1).contains(&x) && (gy0..gy1).contains(&y) && {
+                let i = ((y - gy0) * (gx1 - gx0) + x - gx0) as usize; let (p, c) = (dig.was[i], now(i)); (0..3).map(|q| (c[q] - p[q] - light[q]).abs()).sum::<f32>() > 70.0
+            };
+            for y in gy0..gy1 { for x in gx0..gx1 {
+                if new(x, y) && [-2, -1, 1, 2].iter().filter(|&&d| new(x + d * k, y)).count() >= 2 && (new(x, y - 2 * k) || new(x, y + 2 * k)) { let i = (y * w + x) as usize; self.cv.px[i] = garden.px[i]; }
+            } }
+        }
+        l.mole = Some(dig);
     }
 }
 
@@ -683,6 +720,16 @@ mod life_tests {
         let rgb: Vec<u8> = (0..h).flat_map(|y| (0..w).map(move |x| (x, y))).flat_map(|(x, y)| sheet.get(x / big, y / big).map(|v| v.clamp(0.0, 255.0) as u8)).collect();
         crate::render::write_png(&out, w as usize, h as usize, &rgb).unwrap();
     }
+    /// The whole page with the demo's agents, as `--demo --view 8 --png` writes it, from the test build:
+    /// `LIFE_PAGE=file.mvg LIFE_SIZE=128x72` and the `ROOTOP_SNAP_*`, `ROOTOP_DEMO_*` settings (ignored).
+    #[test]
+    #[ignore]
+    fn life_page() {
+        let Ok(out) = std::env::var("LIFE_PAGE") else { return }; let size = std::env::var("LIFE_SIZE").unwrap_or("128x72".into());
+        let (w, h) = size.split_once('x').map(|(a, b)| (a.parse().unwrap(), b.parse().unwrap())).unwrap();
+        crate::ui::DEMO.store(true, std::sync::atomic::Ordering::Relaxed);
+        crate::ui::snapshot_png(Default::default(), 8, w, h, &out).unwrap();
+    }
     const SIZES: [(u16, u16); 4] = [(128, 71), (200, 52), (120, 37), (240, 65)];
     fn ag(id: &str, wait: Option<f64>) -> LiveAg {
         LiveAg { id: id.into(), provider: "claude".into(), project: "demo-lab".into(), model: "opus-5.5".into(), work: wait.is_none().then_some(crate::tokens::state::Activity::Writing), wait: wait.map(|t| (false, t)), ..LiveAg::default() }
@@ -691,7 +738,7 @@ mod life_tests {
     fn hill((w, h): (u16, u16), k: i32, t: f64) -> (Live, Canvas, LiveSize) {
         let z = LiveSize::fit(w as i32, h as i32, |h| h - 8).unwrap();
         let mut garden = Canvas::new(w as i32 * 2 * k, z.garden_rows() * 4 * k); garden.px.fill([40.0, 60.0, 110.0]);
-        let mut l = Live::default(); l.life.sky = Some((crate::ui::garden::Season::Winter, 60));
+        let mut l = Live::default(); l.life.sky = Some(Sky { season: crate::ui::garden::Season::Winter, beds: 60, out: vec![] });
         live_frame(&mut l, z, k, &[ag("a1", None), ag("b2", None), ag("c3", None)], &LiveMach::default(), &garden, t, 23.0, false);
         (l, garden, z)
     }
@@ -712,7 +759,10 @@ mod life_tests {
             let mut s = Sc::new(size.0 as i32, size.1 as i32, 1, true, 0.0); s.top = 0;
             let mut had: std::collections::BTreeMap<&str, (f32, f32, f32)> = Default::default(); let mut met = std::collections::BTreeSet::new();
             for f in 0..if i == 0 { 1800 * 16 } else { 500 * 16 } {
-                let t = 10.0 + f as f64 / 16.0; let now: std::collections::BTreeMap<_, _> = alone(&mut l, &mut s, &garden, t).into_iter().map(|q| (q.0, (q.1, q.2, q.3))).collect();
+                let t = 10.0 + f as f64 / 16.0;
+                // (in the second, the sky burns for a while every minute and a half: it comes on in 4 s)
+                if i == 1 { let u = t % 90.0; s.heat = 1.0 + 2.0 * (((u - 40.0) / 4.0).clamp(0.0, 1.0) - ((u - 60.0) / 8.0).clamp(0.0, 1.0)) as f32; }
+                let now: std::collections::BTreeMap<_, _> = alone(&mut l, &mut s, &garden, t).into_iter().map(|q| (q.0, (q.1, q.2, q.3))).collect();
                 for (who, &(x, y, a)) in &now {
                     met.insert(*who);
                     let faint = |a: f32| a <= 0.25;
@@ -752,6 +802,15 @@ mod life_tests {
             let paint = |hw: i32| { let mut g = Canvas::new(garden.w, garden.h); g.px.clone_from(&garden.px); for yy in y - 5 * k..y + k { for xx in x - hw..=x + hw { g.set(xx, yy, [250.0, 250.0, 250.0]); } } g };
             assert!(shot(&paint(0), t + 14.0).0.px == plain.px, "k {k}: a blade of grass over the mole");
             assert_eq!(shot(&paint(4 * k), t + 14.0).0.get(x, y - 2 * k), [250.0, 250.0, 250.0], "k {k}: the mole over a passer-by");
+            // (the sun comes up while it is out: the garden is another colour all over, and it is still there)
+            let mut dawn = Canvas::new(garden.w, garden.h); dawn.px.fill([150.0, 130.0, 120.0]);
+            assert_eq!(shot(&dawn, t + 14.0).0.get(x, y - 2 * k), plain.get(x, y - 2 * k), "k {k}: the mole gone with the light");
+            // (somebody stands there when it would begin: not this time, even after they have gone)
+            for out in [vec![(x / k) as f32], vec![]] {
+                let began = out.is_empty(); l.life.sky.as_mut().unwrap().out = out; if !began { l.life.mole = None; }
+                let mut s = Sc::new(128, 71, k, true, 0.0); s.top = 0;
+                assert!(!alone(&mut l, &mut s, &garden, t + 14.0).iter().any(|z| z.0 == "mole"), "k {k}: the mole in front of someone");
+            }
         }
     }
 
