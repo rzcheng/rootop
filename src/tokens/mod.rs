@@ -50,7 +50,21 @@ pub struct ProjTok {
     /// estimated USD today (known models only); `cost_unknown` = some tokens had no price
     pub cost_today: f64,
     pub cost_unknown: bool,
+    /// turns its agents finished today (see `store::Fin`), and the latest few, newest first
+    pub done: u32,
+    pub fins: Vec<Finish>,
 }
+
+/// A turn an agent finished: when it ended and how long it took (seconds), and whose it was (the
+/// session's id, hashed with `util::fnv`).
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct Finish {
+    pub end: f64,
+    pub secs: f64,
+    pub sess: u64,
+}
+/// How many of the latest ones a project keeps.
+pub const FINS: usize = 8;
 
 /// v2: what an agent session is doing right now, from the tail of its own log.
 #[derive(Clone, Copy, PartialEq, Eq, Debug, Default)]
@@ -192,6 +206,7 @@ pub(crate) fn demo_summary(t: f64, phase: f64) -> Summary {
             models_today: mt,
             cost_today: today as f64 * 6e-6,
             cost_unknown: false,
+            ..Default::default()
         }
     };
     let lab = mk(
@@ -605,6 +620,9 @@ impl Scanner {
                     last_save = now();
                 }
             }
+            if !self.store.fins_read {
+                self.read_fins();
+            }
             if !self.store.carry.is_empty() {
                 // first pass after an upgrade is complete: keep the old days the logs no longer cover
                 self.store.merge_carry();
@@ -677,7 +695,8 @@ impl Scanner {
             st.ctx = Ctx::default();
         }
         let first_pass = st.offset == 0;
-        st.ctx.live = now() - mtime < state::LIVE_S;
+        // (today's are read too: their finished turns count)
+        st.ctx.live = now() - mtime < state::LIVE_S || mtime >= util::midnight(now());
         let Ok(mut f) = std::fs::File::open(&st.path) else { return false };
         if f.seek(SeekFrom::Start(st.offset)).is_err() {
             return false;
@@ -776,6 +795,38 @@ impl Scanner {
         more
     }
 
+    /// A cache from before finished turns were counted: read today's logs once more for them.
+    fn read_fins(&mut self) {
+        use std::io::BufRead;
+        let from = util::midnight(now());
+        let files: Vec<(String, u8)> =
+            self.files.values().filter(|f| !f.gone && f.mtime >= from && !f.path.contains("/subagents/")).map(|f| (f.path.clone(), f.agent)).collect();
+        for (path, agent) in files {
+            if self.srcs[agent as usize].layout() != Layout::Lines {
+                continue;
+            }
+            let Ok(f) = std::fs::File::open(&path) else { continue };
+            let mut r = std::io::BufReader::with_capacity(64 << 10, f);
+            let (mut ctx, mut line, mut rows) = (Ctx { live: true, ..Default::default() }, vec![], vec![]);
+            while matches!(r.read_until(b'\n', &mut line), Ok(n) if n > 0) {
+                if line.len() <= LINE_CAP
+                    && let Ok(s) = std::str::from_utf8(&line)
+                {
+                    let was = ctx.tail.last;
+                    self.srcs[agent as usize].line(s.trim_end(), &mut ctx, &mut rows);
+                    rows.clear();
+                    if let Some((turn, end)) = ctx.tail.finished(was).filter(|t| t.1 >= from) {
+                        self.store.finish(&ctx.cwd, &self.roots, turn, end, &ctx.session);
+                    }
+                }
+                line.clear();
+                self.pacer.step();
+            }
+        }
+        self.store.fins_read = true;
+        self.dirty = true;
+    }
+
     fn pacer_due(&self) -> bool {
         thread_cpu() - self.pacer.start >= 0.004
     }
@@ -784,9 +835,13 @@ impl Scanner {
         let Ok(s) = std::str::from_utf8(line) else { return };
         self.rows.clear();
         let mut rows = std::mem::take(&mut self.rows);
+        let was = st.ctx.tail.last;
         self.srcs[st.agent as usize].line(s, &mut st.ctx, &mut rows);
         let t = now();
         let sub = st.path.contains("/subagents/");
+        if !sub && let Some((turn, end)) = st.ctx.tail.finished(was).filter(|x| t - x.1 < 2.0 * 86400.0) {
+            self.store.finish(&st.ctx.cwd, &self.roots, turn, end, &st.ctx.session);
+        }
         for mut r in rows.drain(..) {
             if r.ts == 0.0 {
                 r.ts = mtime;
@@ -975,6 +1030,17 @@ fn summarize(
         e.models_today.sort_by_key(|m| std::cmp::Reverse(m.2));
         e.models_week.sort_by_key(|m| std::cmp::Reverse(m.2));
     }
+    // finished turns: today's, the latest first
+    let from = util::midnight(t);
+    for f in store.fins.iter().rev().filter(|f| f.end >= from) {
+        let e = out.projects.entry(store.projects.get(f.proj as usize).cloned().unwrap_or_default()).or_default();
+        for e in [e, &mut out.total] {
+            e.done += 1;
+            if e.fins.len() < FINS {
+                e.fins.push(Finish { end: f.end, secs: f.end - f.turn, sess: f.sess });
+            }
+        }
+    }
     // live rate
     let mut srate: HashMap<u64, f32> = HashMap::new();
     for (ts, _a, p, sh, w) in &store.recent {
@@ -1141,6 +1207,44 @@ mod tests {
         while s.process(k) {}
         assert_eq!(total(&s), 1117, "totals never go down, nothing counted twice");
         let _ = std::fs::remove_file(&p);
+    }
+
+    /// A finished turn counts for its project, once, also when its history is copied into another
+    /// log, and whether it was read as it came or in one go for an older cache.
+    #[test]
+    fn finished_turns_count_once_per_project() {
+        let turn = |id: &str, from: f64, to: f64| {
+            format!(
+                "{{\"type\":\"user\",\"timestamp\":\"{}\",\"cwd\":\"/h/code/app\",\"sessionId\":\"{id}\",\"message\":{{\"role\":\"user\",\"content\":\"made-up\"}}}}\n{{\"type\":\"assistant\",\"timestamp\":\"{}\",\"cwd\":\"/h/code/app\",\"sessionId\":\"{id}\",\"message\":{{\"stop_reason\":\"end_turn\",\"content\":[{{\"type\":\"text\",\"text\":\"made-up\"}}]}}}}\n",
+                now_iso(from),
+                now_iso(to)
+            )
+        };
+        // (just after midnight, some of these are yesterday's)
+        let today = |v: &[f64]| v.iter().filter(|&&x| now() + x >= util::midnight(now()) + 1.0).count() as u32;
+        let (a, b) = (tmpfile("fin-a.jsonl"), tmpfile("fin-b.jsonl"));
+        std::fs::write(&a, turn("s1", -300.0, -200.0) + &turn("s1", -100.0, -95.0)).unwrap();
+        std::fs::write(&b, turn("s2", -300.0, -200.0) + &turn("s2", -90.0, -30.0)).unwrap();
+        let mut s = scanner();
+        for p in [&a, &b] {
+            s.register(0, p);
+        }
+        for k in s.changed(false) {
+            s.process(k);
+        }
+        let read = |s: &Scanner| summarize(&s.store, &s.srcs, &s.files, &HashMap::new(), false, 0).total;
+        let want = today(&[-200.0, -30.0]);
+        assert_eq!((read(&s).done, s.store.fins.len()), (want, 2));
+        s.store.fins.clear();
+        s.read_fins();
+        let t = read(&s);
+        assert_eq!(t.done, want);
+        if want == 2 {
+            assert_eq!(t.fins[0].sess, util::fnv(b"s2"), "the latest first");
+        }
+        for p in [a, b] {
+            let _ = std::fs::remove_file(p);
+        }
     }
 
     #[test]
