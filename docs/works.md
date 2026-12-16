@@ -32,7 +32,14 @@ The last two rows are problems, drawn grey and still so that they don't compete 
 
 ## The top line
 
-On the left: how many agents, how many need you, the oldest wait, how many ask, and the counts of quiet (stalled), crashed and limited ones. On the right: ≈$ today, and ≈$ per hour (the last 60 minutes, at today's price per token).
+Four groups, from the left:
+
+1. **Who needs you:** how many, the oldest wait, how many of them ask. With no one waiting it says so.
+2. **How the rest are:** working, quiet (stalled), crashed, limited, idle.
+3. **The projects** by colour, each with its agents and how many of those wait. A click on one, or `f`, lights only that project.
+4. **Today:** turns finished, ≈$ spent, and ≈$ per hour (the last 60 minutes, at today's price per token).
+
+A narrow window drops the least useful first. Who needs you always stays.
 
 ## The rooms
 
@@ -77,17 +84,31 @@ The porch is a line you can count.
 - Each ticket number is cut out of a small lit plate: the front row's on the floor beam at its feet, the back row's on its owner.
 - Once answered, an agent leaves with a green check over its head.
 
-### The list, the signs and the card
+### The list
 
-- **The slim list** hangs in the sky, one line per session, those waiting first. It is as tall as it needs to be, up to two fifths of the sky (18 rows at most). Its last line, "+N more", opens all of it over the rooms.
+A notice board hangs in the sky on two ropes, with a plank per session: its project's colour, its ticket number or lamp, the task, what it asks or is at, for how long, and its context as a small vial. Those waiting come first, then those in trouble, the working and the idle, each kind by project. The planks of those who wait are lit by the lantern under the board.
+
+The board is as tall as it needs to be, up to two fifths of the sky (18 rows at most). Its last line, "+N more", or `o`, opens the whole list over the rooms.
+
+### Signs and name tags
+
 - **A name board** hangs under each room's ceiling, in the room's own colour, clear of the ladders, pipes and high seats. It has the head count, and a pip for each agent there in its project's colour. Where the number doesn't fit between two pipes, the pips say it alone.
 - **A name tag** says what a worker is on, in two or three words cut from the session's title, with its project's colour along the edge. The picked one's, and those of agents waiting on you, are on paper. There is none for sessions with no title, unless picked.
   - A tag goes over the head if it can, else on the floor beam under the feet or beside the worker. It never covers another tag, a sign, a ticket or a face.
-  - A name loses whole words before it goes. Where there is no room for everyone, the least useful goes first: a sleeper's, then an idle one's, never the picked one's. The porch's line is named whole or not at all, which in practice is while one or two wait: some names out of six would look like a choice, and everyone there has a number.
+  - A name loses whole words before it goes. Where there is no room for everyone, the least useful goes first: a sleeper's, then an idle one's, never the picked one's. The porch's line is named whole or not at all, which in practice is while one or two wait: everyone there has a number.
   - Places are worked out again only when someone settles or leaves, and a tag that can stay does. One that moves, or makes way for someone walking by, fades in 0.22 s.
-- **The card** for the picked agent opens in the sky, so it hides no room. It has the branch, context, ask, last message, spend and running time.
 
 A session with no title is called by its project and agent, such as "web-app Codex 2".
+
+### The card
+
+Pick someone and their card opens in the sky, so it hides no room. It answers "do I go there now": the task, project, branch and model; since when it waits and what it asks, in full; its last message; its tool calls so far; its context, its ≈$ and how long it has run; the turns its project finished today. What an agent's log doesn't report is left out.
+
+`y` copies the command that resumes the session, such as `claude --resume ID`. rootop asks the terminal to do that (OSC 52) and runs nothing itself; a terminal that doesn't allow it ignores it. The footer says which project's folder to run it in. A ChatGPT work chat has no such command.
+
+### While you were away
+
+After 5 minutes without a key or a click, the next one brings a short note: who asks you now, who finished, crashed or started since, what was spent, and who to go to first. It goes after 16 seconds or at `Esc`, and doesn't come if nothing changed. It is kept in memory only.
 
 ### Walking
 
@@ -101,16 +122,37 @@ Only agents with nothing to do take part. When either one is called away, the sc
 
 ## The machine in the picture
 
+A vaulted cellar runs the length of the house, under the rooms. From the left:
+
 | Part | Shows |
 |---|---|
-| kilns under the rooms | one per CPU core. The clay glows as high as that core's load, and the fire grows with it. Performance cores have tall domes of red clay, efficiency cores small grey pots |
-| memory pipe in the soil | memory in use, by kind |
-| network pipe | bytes per second in and out: the physical interfaces on macOS, everything but loopback on Linux |
 | cistern | swap |
-| engine room flywheel | turns faster with the CPU; its hub shows the GPU |
-| flask at the right end | today's tokens |
+| kilns | one per CPU core. The fire stands in its window as high as the core's load: the top is 100%, the pale stones at the sides are 50%. It goes from violet embers to rose to coral with a white heart, and comes out of the chimney when the core is flat out. A performance core's kiln is a broad bottle of red clay, an efficiency core's a slim one under a green glaze |
+| crystals | the GPU |
+| rack of 24 vials | today's tokens, one vial an hour. Each is as full as its hour was busy, in layers of the projects' own colours. A scratch on the glass is what that hour usually has |
+| round flask | the whole day, against the busiest day of the last month, in the same layers. The tick on the glass is a usual day |
 
-The strain level (see [garden.md](garden.md#the-weather-is-the-cpu)) reaches the rooms too: a red underglow from below as it rises, then cracks and embers through the soil when the garden is on fire. At night the rooms go dark and the lamps over occupied seats carry the light.
+In the rooms and the soil above:
+
+| Part | Shows |
+|---|---|
+| memory vein | memory in use, by kind |
+| network pipes in the periscope room | bytes per second in and out: the physical interfaces on macOS, everything but loopback on Linux |
+| flywheel in the engine room | turns faster with the CPU; its hub shows the GPU |
+
+The strain level (see [garden.md](garden.md#the-weather-is-the-cpu)) reaches the rooms too: a red underglow from below as it rises, then cracks and embers through the soil when the garden is on fire.
+
+## Light
+
+Every room has a dim light of its own colour, and lamps that brighten as someone comes near. By day the rooms are evenly lit; as it gets dark the lamps over occupied seats carry the light, and it falls on the workers too. The sky finds its way in through cracks in the turf, blue by moonlight and pale by day.
+
+## Small life
+
+A few creatures live in the hill without being anyone's agent. Each does one small thing, then rests for a long while: a cat on its cushion, a mouse that carries sheets home from the press, ants on a beam, a spider, a moth at a lamp, fireflies in the dorm after dark, and a mole out on the grass.
+
+Some of it means something. The cat wakes and looks over when a turn finishes or someone crashes. The ants hurry when the network is busy. Snow, petals, thistledown or leaves come down the hatch with the season.
+
+They are always drawn behind the agents.
 
 ## The ground
 
@@ -131,16 +173,18 @@ Drawers take one line from about 120x40 and two from about 180x52. Smaller windo
 
 | Key | Does |
 |---|---|
+| `n` | the next who needs you: those who ask first, the longest wait first |
 | `1`–`9` | pick a ticket |
 | arrows | in the picture, go to whoever stands there; the first press picks whoever has waited longest. On the board, `↑` `↓` step through the drawers |
 | `Tab`, `Shift-Tab` | in the picture, down and up the list while someone is picked; otherwise the next or previous view |
 | click | pick a worker, its name, its line or its drawer |
 | `o` | open or close the whole list |
+| `y` | copy the command that resumes the picked session |
 | `⏎`, or a second click | zoom in on the picked agent: [its own page](#an-agents-own-page) |
 | `/` | find: type part of a task, a project, an agent or a branch. Who matches stays lit, the rest dims; `↑` `↓` choose, `⏎` goes there |
 | `s` | put the picked one off, if it waits on you: 15 minutes, again an hour, again not at all. It leaves the porch and the count, sits in the spring with a cup, and comes back by itself, or at once if something new comes of it |
 | `w` | light only those who need you |
-| `f` | light one project after another |
+| `f` | light one project after another; after the last one, all. `n` keeps to the lit one |
 | `t` | a tour: the light goes from one to the next every 7 seconds, those who need you first. It waits 45 seconds after anything you press |
 | `h` | hide the words, and bring them back. The top line stays |
 | `c`, `C` | save the scene without its words: a picture (PNG), a short film (GIF) |
