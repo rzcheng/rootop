@@ -12,6 +12,9 @@
 //!   ask or what it does, its last message, spend and running time. `⏎` opens its details on the
 //!   Tokens page.
 //!
+//! - **the sky** ([`sky`]): the Sky Garden, or (`s`) the projects as islands, as a great tree's
+//!   boughs or as a railway.
+//!
 //! Elsewhere, the board ([`draw`]): the ticket rail (everyone waiting, oldest first) over the
 //! cabinet (a drawer per agent, by project: its lamp, its vial of context, its name, what it is
 //! doing). Below 120x38 that becomes text ([`text`]). Motion is on the clock; calm mode draws
@@ -20,10 +23,10 @@
 pub mod board;
 pub mod demo;
 mod draw;
-mod isles;
+pub mod hues;
 pub mod layout;
-mod rivals;
 mod rooms;
+pub mod sky;
 mod text;
 
 use crate::ui::App;
@@ -41,6 +44,8 @@ use std::collections::HashMap;
 const LAMP_FADE: f64 = 0.4;
 /// How long the slim list takes to grow or shrink, in seconds.
 const LIST_GROW: f64 = 0.35;
+/// The sky shows the projects from this many rows up.
+const SKY_MIN: i32 = 12;
 
 /// The view's own state (kept on the App).
 pub struct View {
@@ -66,6 +71,11 @@ pub struct View {
     spots: Vec<rooms::Spot>,
     /// the slim list's height (rows): what it grows from, to, and since when
     list: (f32, f32, f64),
+    /// what the sky over the rooms shows
+    pub sky: sky::Sky,
+    /// what it drew: the floor (std px), the list's place, the signs
+    #[cfg(test)]
+    pub sky_out: (i32, Rect, sky::Out),
     /// the Rootworks scene, between frames
     live: rw::Live,
 }
@@ -89,8 +99,18 @@ impl Default for View {
             all: false,
             spots: vec![],
             list: (0.0, 0.0, f64::NEG_INFINITY),
+            sky: Default::default(),
+            #[cfg(test)]
+            sky_out: Default::default(),
             live: rw::Live::default(),
         }
+    }
+}
+
+impl View {
+    /// As the app opens it, with the sky chosen last time (`keep`: not in the demo).
+    pub fn open(keep: bool) -> View {
+        View { sky: sky::Sky::open(keep), ..View::default() }
     }
 }
 
@@ -328,11 +348,35 @@ pub fn draw(p: &mut Pen, inp: &Inputs, v: &mut View) {
             let n = sc.w.min(v.art.w) as usize;
             v.art.px[d..d + n].copy_from_slice(&sc.px[s0..s0 + n]);
         }
-        {
+        // the projects in the sky
+        let mut sky_hits = vec![];
+        if v.sky.kind != sky::Kind::Garden && z.garden_rows() >= SKY_MIN {
             let mut sub = Pen { buf: &mut *p.buf, area: pic, pal: p.pal, fade: p.fade };
-            let sky = z.garden_rows();
-            let right = if w >= 170 { w as i32 - 48 } else { w as i32 - 34 };
-            isles::scene(&mut sub, &mut v.art, &b, &isles::At { hour: inp.hour, t: inp.t, k, sky, ground: z.crust }, right);
+            let rows = z.garden_rows();
+            let l = sky::light(inp.hour, inp.mach.heat, v.art.w, rows * 4 * k);
+            let f = sky::Frame {
+                b: &b,
+                now,
+                t: if inp.calm { 0.0 } else { inp.t },
+                calm: inp.calm,
+                show_cost: inp.show_cost,
+                k,
+                w: w as i32,
+                right: if w >= 170 { w as i32 - 48 } else { w as i32 - 34 },
+                sky: rows,
+                ground: z.crust,
+                floor: z.crust - 26,
+                list: rooms::list_rect(w, rows as u16, b.agents.len()),
+                card: rooms::card_at(w, rows as u16),
+                picked: sel.is_some() && !v.all,
+                l: &l,
+            };
+            let mut out = v.sky.draw(&mut sub, &mut v.art, &f);
+            sky_hits.append(&mut out.hits);
+            #[cfg(test)]
+            {
+                v.sky_out = (f.floor, f.list, out);
+            }
         }
         // the picked one: brackets round its sprite, and its card in the sky (or by it, where
         // there is no sky to speak of); the scene's words under the card go
@@ -390,7 +434,11 @@ pub fn draw(p: &mut Pen, inp: &Inputs, v: &mut View) {
         let mut sub = Pen { buf: &mut *p.buf, area: pic, pal: p.pal, fade: p.fade };
         let f = rooms::Frame { b: &b, now, t: inp.t, calm: inp.calm, sel, lamps: &lamp_cols, sky, open: v.all, tall };
         let mut px = draw::Px { cv: &mut v.art, k };
-        let hits = rooms::draw(&mut sub, &mut px, &f, &v.live);
+        let mut hits = rooms::draw(&mut sub, &mut px, &f, &v.live);
+        // (what is drawn over the sky comes first)
+        if !v.all {
+            hits.append(&mut sky_hits);
+        }
         if let Some((i, r, _)) = focus {
             // (round its body where it is drawn: up in its berth, not at the bunk's foot)
             if let Some((bx, by, hw, tall)) = v.live.body(&b.agents[i].id, inp.t) {
@@ -469,7 +517,9 @@ pub fn draw_view(buf: &mut Buffer, area: Rect, app: &mut App, fade: f32) {
     if let Some(z) = z {
         let (cols, _) = z.cells();
         let rows = z.garden_rows() as u16;
+        sky::set_bare((rows as i32 >= SKY_MIN).then_some(app.works.sky.kind));
         crate::ui::views::garden_strip(buf, Rect { y: area.y + 1, height: rows, width: cols as u16, ..area }, app, rows);
+        sky::set_bare(None);
         app.garden_rect = None;
     }
     // --demo: a made-up crowd of 30 (the summary's own two sessions are too few to show the board);
@@ -531,6 +581,11 @@ pub fn key(v: &mut View, code: KeyCode) -> Key {
         KeyCode::Esc if v.all => {
             v.all = false;
             Key::Done
+        }
+        // (only where there is a sky over rooms)
+        KeyCode::Char('s') if v.garden_on => {
+            v.sky.turn();
+            Key::Flash(format!("the sky: {}", v.sky.kind.title()))
         }
         KeyCode::Char(c @ '1'..='9') => {
             let n = c as usize - '0' as usize;
@@ -637,7 +692,7 @@ pub fn hints(v: &View) -> &'static str {
         if v.sel.is_some() {
             "←↑↓→ move · tab next · ⏎ details · esc let go · o list"
         } else {
-            "←↑↓→ or click: focus a worker · 1-9 ticket · o list · tab views"
+            "←↑↓→ or click: focus a worker · 1-9 ticket · o list · s sky · tab views"
         }
     } else if v.sel.is_some() {
         "1-9 ticket · ↑↓ pick · ⏎ details · esc close · tab views"

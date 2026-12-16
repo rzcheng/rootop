@@ -171,12 +171,13 @@ mod tests {
     fn board(groups: &[usize]) -> Board {
         let mut b = Board::default();
         for (k, &n) in groups.iter().enumerate() {
-            b.groups.push(Group { name: format!("p{k}"), n, waiting: 0, cost: None });
+            b.groups.push(Group { name: format!("p{k}"), hue: 0, n, waiting: 0, cost: None });
             for _ in 0..n {
                 b.agents.push(super::super::board::Agent {
                     id: format!("{k}-{}", b.agents.len()),
                     provider: "claude".into(),
                     project: format!("p{k}"),
+                    hue: 0,
                     model: String::new(),
                     name: String::new(),
                     titled: true,

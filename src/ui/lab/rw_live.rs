@@ -93,8 +93,7 @@ impl LiveSize {
         }
         // the soil over the rooms (the memory pipe), the floors, the boiler line
         let sky = |n: i32| (1..rows).rev().find(|&g| ground(g * 4) + 12 + n * 37 + 20 <= rows * 4).unwrap_or(1);
-        let more = std::env::var("ROOTOP_SKY").is_ok_and(|v| v == "3");
-        let floors = if (cols * 2 < WIDE || more) && sky(3) >= 12 { 3 } else { 2 };
+        let floors = if cols * 2 < WIDE && sky(3) >= 12 { 3 } else { 2 };
         let sky = sky(floors);
         Some(LiveSize { cols, rows, floors, sky, crust: ground(sky * 4) })
     }
