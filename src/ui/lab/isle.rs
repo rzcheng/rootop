@@ -47,5 +47,6 @@ include!("rw_agents.rs");
 include!("rw_slate.rs");
 include!("rw_spring.rs");
 include!("rw_duo.rs");
+include!("rw_life.rs");
 include!("rw_show.rs");
 include!("rw_live.rs");

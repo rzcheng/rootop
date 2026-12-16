@@ -120,7 +120,6 @@ pub struct Play {
     /// baked sprout poses, and the light they were baked in
     bake: std::cell::RefCell<FxMap<u64, std::rc::Rc<Baked>>>,
     rig_epoch: std::cell::Cell<u64>,
-    wyrm_bake: std::cell::RefCell<FxMap<u64, std::rc::Rc<Pixels>>>,
     trails: Vec<TrailRec>,
     /// this flight's seed target (flight key, x)
     drop: std::cell::Cell<Option<(i64, Option<f32>)>>,
@@ -229,7 +228,6 @@ impl Play {
             if e != self.rig_epoch.get() {
                 self.rig_epoch.set(e);
                 self.bake.borrow_mut().clear();
-                self.wyrm_bake.borrow_mut().clear();
             }
         }
         // a gap in time (a pause, the first frame, a rewind jump): everyone takes their place
@@ -378,6 +376,11 @@ impl Play {
     #[cfg(test)]
     pub fn debug(&self, key: &str) -> String {
         self.actors.get(key).map(|a| format!("{:?} x={:.1} home={:.1}", a.mode, a.x, a.home)).unwrap_or_default()
+    }
+
+    /// Where each sprout was last drawn, along the ground (scene px of the standard look, half of HD's).
+    pub fn out_at(&self) -> Vec<f32> {
+        self.drawn.borrow().values().map(|p| p.0 / 2.0).collect()
     }
 
     /// How far below the walking line it was last drawn (0 when it stood on the ground).
@@ -2047,7 +2050,7 @@ impl Play {
                 Some(b)
             });
             let (x, y) = f.pos(el);
-            let pose = wyrm::wing_pose(el, 0.0);
+            let air = f.air(el);
             let carrying = t_drop.is_none_or(|d| el < d);
             let face = match t_drop {
                 Some(d) if (0.1..1.6).contains(&(el - d)) => wyrm::Face::Happy,
@@ -2064,34 +2067,13 @@ impl Play {
             if vis > 0.01 {
                 // it slips out from behind the crown: everything right of the crown's outer edge
                 // (row by row) is hidden, so it slides out a pixel at a time
-                // its night glows live, then the baked pose (each pose is painted once)
+                // its night glows, then the wyrm as it is this moment
                 wyrm::halos(cv, l, x, y, look, -1, small, carrying, vis);
                 let (xr, yr) = (x.round(), y.round());
                 let (lx, ly) = l.dir2(xr, yr);
                 let lq = ((lx * 16.0).round() / 16.0, (ly * 16.0).round() / 16.0);
-                let step = (el / wyrm::HOLD).floor() as i64;
-                let key = {
-                    use std::hash::{Hash, Hasher};
-                    let mut h = FxH::default();
-                    (look, small, pose as u8, face as u8, carrying, step, (lq.0 * 16.0) as i32, (lq.1 * 16.0) as i32, self.rig_epoch.get()).hash(&mut h);
-                    h.finish()
-                };
-                let px = {
-                    let hit = self.wyrm_bake.borrow().get(&key).cloned();
-                    match hit {
-                        Some(p) => p,
-                        None => {
-                            let p = std::rc::Rc::new(wyrm::baked(l, el, look, -1, small, face, carrying, pose, lq));
-                            let mut m = self.wyrm_bake.borrow_mut();
-                            if m.len() > 96 {
-                                m.clear();
-                            }
-                            m.insert(key, p.clone());
-                            p
-                        }
-                    }
-                };
-                let (dx, dy) = (xr as i32, (yr - f.lift(el)) as i32);
+                let px = wyrm::baked(l, &air, look, -1, small, face, carrying, lq);
+                let (dx, dy) = (xr as i32, (yr - f.lift(el, look)) as i32);
                 for &(px_, py_, c) in px.iter() {
                     let (qx, qy) = (px_ + dx, py_ + dy);
                     if !cv.ok(qx, qy) || hide(qx, qy) {
@@ -2113,7 +2095,7 @@ impl Play {
                 && !self.drops.iter().any(|q| q.key == fkey)
             {
                 let (dx, dy) = f.pos(d);
-                let dy = dy.round() - f.lift(d);
+                let dy = dy.round() - f.lift(d, look);
                 let ground = layer.geo.gy as f32 - 9.0;
                 let fall = wyrm::Fall::new(dx.round() + seed_a.0 - 1.0, dy + seed_a.1 - 3.0, ground);
                 self.drops.push(Drop { key: fkey, t0: start + d, fall, look, small, tx });
@@ -2198,8 +2180,6 @@ const PERCH_V: f32 = 14.0;
 /// How long a leaving bee is seen flying away before it's gone (it fades over the last second).
 const PERCH_AWAY: f64 = 4.0;
 
-/// Painted pixels relative to an origin.
-type Pixels = Vec<(i32, i32, Rgb)>;
 /// The Seedwyrm's anchors: where its seed is carried, and its tail (the trail's emitter).
 type Anchors = ((f32, f32), (f32, f32));
 
@@ -2296,10 +2276,18 @@ impl Flight {
         }
         (x, y.max(self.top))
     }
-    /// The wingbeat's lift (px, up) at `tt`: a whole pixel with the pose, drawn with the pose
-    /// (the path itself stays smooth); the compact form's wings are too small to lift it.
-    fn lift(&self, tt: f64) -> f32 {
-        if self.small { 0.0 } else { wyrm::bob(wyrm::wing_pose(tt, 0.0)) }
+    /// The moment of flight at `tt`: its nose follows its path, and it banks as the path bends.
+    fn air(&self, tt: f64) -> wyrm::Air {
+        // (the path from a little behind to a little ahead, so neither ever snaps)
+        const D: f64 = 0.45;
+        let y = [tt - D, tt, tt + D].map(|q| self.pos(q.max(0.0)).1 as f64);
+        let run = (self.v as f64 * 2.0 * D).max(1.0);
+        wyrm::Air { t: tt, pitch: (0.55 * (y[2] - y[0]) / run).clamp(-0.22, 0.22), roll: (5.0 * (y[2] - 2.0 * y[1] + y[0])).clamp(-13.0, 13.0) }
+    }
+    /// How far the stroke lifts the whole of it (px, up) at `tt`. The Mochi's head holds steady
+    /// and only its body rides the stroke (drawn so); the compact forms are too small to lift.
+    fn lift(&self, tt: f64, look: usize) -> f32 {
+        if self.small || look == wyrm::MOCHI { 0.0 } else { (0.6 * wyrm::heave(tt)).round() as f32 }
     }
 }
 

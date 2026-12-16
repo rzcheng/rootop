@@ -651,6 +651,11 @@ pub fn draw_view(buf: &mut Buffer, area: Rect, app: &mut App, fade: f32) {
         hour,
         ground: z.map(|_| ground),
     };
+    app.works.live.life.sky = z.map(|_| crate::ui::lab::rw::Sky {
+        season: crate::ui::garden::Season::now(),
+        beds: app.beds.iter().map(|b| b.x1).max().unwrap_or(0),
+        out: if app.hd() { app.hd.play.out_at() } else { vec![] },
+    });
     let pal: &Palette = &app.pal;
     let mut p = Pen { buf, area, pal, fade };
     app.works.away.open(crate::tokens::util::now());
