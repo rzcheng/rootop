@@ -122,6 +122,37 @@ pub struct Group {
     pub cost: Option<f64>,
 }
 
+/// A project in the sky: its agents here, and what they finished today. It stays for the day, also
+/// once nobody is left on it.
+#[derive(Clone, Debug, PartialEq)]
+#[allow(dead_code)] // (for the sky over the rooms)
+pub struct Plot {
+    pub name: String,
+    /// its colour's number: its own for as long as rootop runs
+    pub hue: usize,
+    /// its agents (indices into [`Board::agents`]): all, those at work, those waiting on you (the
+    /// longest wait first)
+    pub agents: Vec<usize>,
+    pub work: Vec<usize>,
+    pub waiting: Vec<usize>,
+    pub crashed: bool,
+    /// ≈$ today
+    pub cost: Option<f64>,
+    /// turns finished today, and the latest few, newest first
+    pub done: u32,
+    pub fins: Vec<Fin>,
+}
+
+/// A finished turn, and whose it was, while that agent is here.
+#[derive(Clone, Debug, PartialEq)]
+#[allow(dead_code)] // (for the sky over the rooms)
+pub struct Fin {
+    /// when it ended (unix secs), how long it took
+    pub end: f64,
+    pub secs: f64,
+    pub who: Option<usize>,
+}
+
 /// The top line's numbers.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Top {
@@ -146,6 +177,9 @@ pub struct Board {
     /// cabinet order: grouped by project, never re-sorted
     pub agents: Vec<Agent>,
     pub groups: Vec<Group>,
+    /// every project with an agent here or work finished today, in the order they first came
+    #[allow(dead_code)] // (for the sky over the rooms)
+    pub plots: Vec<Plot>,
     /// the rail: indices into `agents`
     pub tickets: Vec<usize>,
     pub top: Top,
@@ -163,6 +197,8 @@ pub struct Order {
     hues: super::hues::Hues,
     projects: Vec<String>,
     ids: Vec<String>,
+    /// the sky's projects, with their colours' numbers
+    plots: Vec<(String, usize)>,
     /// the numbers of the sessions with a stand-in for a name: (session, stand-in, number), kept
     /// while it is here
     nums: Vec<(String, String, usize)>,
@@ -318,6 +354,7 @@ pub fn build(f: &Feed, order: &mut Order) -> Board {
         let (x, y) = (&present[a], &present[b]);
         (x.waiting() != Some(Wait::Ask)).cmp(&(y.waiting() != Some(Wait::Ask))).then(x.since.total_cmp(&y.since)).then(x.id.cmp(&y.id))
     });
+    let plots = plots(f, order, &present, &tickets);
     let cost_today = (f.total.cost_today > 0.0).then_some(f.total.cost_today);
     let work = f.total.today.work();
     // spend over the last hour at today's price per token (the 5-minute rate swings too much)
@@ -336,7 +373,45 @@ pub fn build(f: &Feed, order: &mut Order) -> Board {
         tokens: work,
         rate: f.total.rate,
     };
-    Board { agents: present, groups, tickets, top }
+    Board { agents: present, groups, plots, tickets, top }
+}
+
+/// How many colours the sky's projects share.
+pub const PLOT_HUES: usize = 6;
+
+/// The sky's projects. None changes place while it is there, or its colour.
+fn plots(f: &Feed, order: &mut Order, agents: &[Agent], tickets: &[usize]) -> Vec<Plot> {
+    let done = |p: &str| f.projects.get(p).map_or(0, |t| t.done);
+    order.plots.retain(|(p, _)| done(p) > 0 || agents.iter().any(|a| &a.project == p));
+    let mut idle: Vec<&String> = f.projects.iter().filter(|(p, t)| t.done > 0 && !p.is_empty() && !order.projects.contains(p)).map(|(p, _)| p).collect();
+    idle.sort();
+    for p in order.projects.iter().chain(idle) {
+        if !order.plots.iter().any(|q| &q.0 == p) {
+            // (a colour nobody has yet, else the one fewest share)
+            let hue = (0..PLOT_HUES).min_by_key(|h| order.plots.iter().filter(|q| q.1 == *h).count()).unwrap_or(0);
+            order.plots.push((p.clone(), hue));
+        }
+    }
+    let hash: HashMap<u64, usize> = agents.iter().enumerate().map(|(i, a)| (crate::tokens::util::fnv(a.id.as_bytes()), i)).collect();
+    order
+        .plots
+        .iter()
+        .map(|(p, hue)| {
+            let here: Vec<usize> = (0..agents.len()).filter(|&i| &agents[i].project == p).collect();
+            let t = f.projects.get(p);
+            Plot {
+                name: p.clone(),
+                hue: *hue,
+                work: here.iter().copied().filter(|&i| matches!(agents[i].doing, Doing::Work(_))).collect(),
+                waiting: tickets.iter().copied().filter(|i| here.contains(i)).collect(),
+                crashed: here.iter().any(|&i| matches!(agents[i].prob, Prob::Crashed(_))),
+                agents: here,
+                cost: t.map(|t| t.cost_today).filter(|c| *c > 0.0),
+                done: done(p),
+                fins: t.map_or(vec![], |t| t.fins.iter().map(|x| Fin { end: x.end, secs: x.secs, who: hash.get(&x.sess).copied() }).collect()),
+            }
+        })
+        .collect()
 }
 
 // ------------------------------------------------------------------ words
@@ -499,6 +574,30 @@ pub(crate) mod tests {
 
     fn feed<'a>(s: &'a [SessTok], p: &'a Page, m: &'a HashMap<String, ProjTok>, t: &'a ProjTok, now: f64) -> Feed<'a> {
         Feed { sessions: s, page: p, projects: m, total: t, now }
+    }
+
+    #[test]
+    fn a_plot_stays_for_the_day_in_its_place_and_colour() {
+        let now = 1_000_000.0;
+        let s = vec![sess("a", "web-app", AgentState::Working, 5.0, now), sess("b", "demo-lab", AgentState::Waiting, 5.0, now)];
+        let fin = crate::tokens::Finish { end: now - 60.0, secs: 90.0, sess: crate::tokens::util::fnv(b"a") };
+        let of = |done: u32, fins| ProjTok { done, fins, ..Default::default() };
+        let mut m: HashMap<String, ProjTok> = [("web-app".to_string(), of(2, vec![fin])), ("docs-site".to_string(), of(1, vec![]))].into();
+        let (p, t, mut o) = (Page::default(), ProjTok::default(), Order::default());
+        let b = build(&feed(&s, &p, &m, &t, now), &mut o);
+        let see = |b: &Board| b.plots.iter().map(|q| (q.name.clone(), q.hue, q.work.len(), q.waiting.len(), q.done)).collect::<Vec<_>>();
+        let first = see(&b);
+        assert_eq!(first.len(), 3);
+        assert_eq!(first[2], ("docs-site".to_string(), 2, 0, 0, 1), "finished work, nobody here");
+        let w = b.plots.iter().find(|q| q.name == "web-app").unwrap();
+        assert_eq!(b.agents[w.fins[0].who.unwrap()].id, "a");
+        // everyone leaves: only those with work done today stay, where they were
+        let b = build(&feed(&[], &p, &m, &t, now), &mut o);
+        let left: Vec<_> = see(&b).into_iter().map(|q| (q.0, q.1)).collect();
+        assert_eq!(left, first.iter().filter(|q| q.4 > 0).map(|q| (q.0.clone(), q.1)).collect::<Vec<_>>());
+        // a new day
+        m.clear();
+        assert!(build(&feed(&[], &p, &m, &t, now), &mut o).plots.is_empty());
     }
 
     #[test]

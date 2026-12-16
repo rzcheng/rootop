@@ -28,6 +28,20 @@ pub struct Sess {
     pub last_ts: f64,
 }
 
+/// A finished turn: an agent worked on your prompt for [`MIN_TURN_S`] or more and ended its turn by
+/// itself (stopped ones don't count, nor do sub-agents' own).
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+pub struct Fin {
+    /// when the turn began and ended (unix secs)
+    pub turn: f64,
+    pub end: f64,
+    pub proj: u16,
+    /// its session's id, hashed
+    pub sess: u64,
+}
+/// A shorter turn is an answer, not a piece of work.
+pub const MIN_TURN_S: f64 = 20.0;
+
 /// (agent, project, model, local day)
 pub type BucketKey = (u8, u16, u16, i32);
 
@@ -52,6 +66,12 @@ pub struct Store {
     /// day buckets of an older cache, while its logs are read again (see `merge_carry`)
     #[serde(default, with = "bucket_list")]
     pub carry: HashMap<BucketKey, Agg>,
+    /// turns finished today (and yesterday), in the order they ended
+    #[serde(default)]
+    pub fins: Vec<Fin>,
+    /// the logs were read once for `fins` (a cache from before them has none)
+    #[serde(default)]
+    pub fins_read: bool,
     /// per interned model: the prompt size above which it is priced higher (looked up once)
     #[serde(skip)]
     long_at: Vec<Option<Option<u64>>>,
@@ -144,6 +164,16 @@ impl Store {
         }
     }
 
+    /// Count a finished turn, once (a resumed session's log repeats the old ones).
+    pub fn finish(&mut self, cwd: &str, roots: &[String], turn: f64, end: f64, session: &str) {
+        let proj = intern(&mut self.projects, &project_of(roots, cwd));
+        if self.fins.iter().any(|f| f.turn == turn && f.proj == proj) {
+            return;
+        }
+        let i = self.fins.partition_point(|f| f.end <= end);
+        self.fins.insert(i, Fin { turn, end, proj, sess: super::util::fnv(session.as_bytes()) });
+    }
+
     /// Indices of a project and a model name (interned).
     pub fn intern_names(&mut self, project: &str, model: &str) -> (u16, u16) {
         (intern(&mut self.projects, project), intern(&mut self.models, model))
@@ -179,6 +209,8 @@ impl Store {
             self.recent.drain(..k);
         }
         let today = self.days.get_or_insert_with(Days::new).of(now);
+        let days = self.days.as_mut().expect("just set");
+        self.fins.retain(|f| days.of(f.end) >= today - 1);
         detail::prune(&mut self.detail, &mut self.hours, now, today);
     }
 }

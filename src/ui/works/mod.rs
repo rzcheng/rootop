@@ -491,6 +491,8 @@ pub fn draw_view(buf: &mut Buffer, area: Rect, app: &mut App, fade: f32) {
         if let Some(n) = std::env::var("ROOTOP_DEMO_WAITERS").ok().and_then(|v| v.parse().ok()) {
             demo::set_waiters(&mut c.0, n, now);
         }
+        let done = std::env::var("ROOTOP_SKY_DONE").ok().map(|v| v.split(',').filter_map(|x| x.parse().ok()).collect());
+        demo::set_projects(&mut c, std::env::var("ROOTOP_DEMO_PROJECTS").ok().and_then(|v| v.parse().ok()), done, now);
         c
     });
     let tok = &app.tok;
