@@ -406,7 +406,10 @@ mod tests {
         for (s, g) in [
             ("Sweep the learning-rate grid, round 3", "Sweep learning-rate grid"),
             ("Port the eval script to the new runner", "Port eval script"),
-            ("Speed up the search box on slow phones", "Speed up search"),
+            ("Speed up the search box on slow phones", "Speed up search box"),
+            ("Migrate to the new router", "Migrate to new router"),
+            ("Fix the flaky seed test", "Fix flaky seed test"),
+            ("Refactor the auth middleware error handling tests", "Refactor auth middleware"),
             ("Fix the N+1 in reports", "Fix N+1"),
             ("Reply to the review", "Reply to review"),
             ("Dark mode: settings page", "Dark mode"),

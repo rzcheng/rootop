@@ -105,10 +105,10 @@ The board is as tall as it needs to be, up to two fifths of the sky (18 rows at 
 ### Signs and name tags
 
 - **A name board** hangs under each room's ceiling, in the room's own colour, clear of the ladders, pipes and high seats. It has the head count, and a pip for each agent there in its project's colour. Where the number doesn't fit between two pipes, the pips say it alone.
-- **A name tag** says what a worker is on, in two or three words cut from the session's title, with its project's colour along the edge. The picked one's, and those of agents waiting on you, are on paper. There is none for sessions with no title, unless picked.
+- **A name tag** says what a worker is on, in two to four words cut from the session's title, with its project's colour along the edge. The picked one's, and those of agents waiting on you, are on paper. There is none for sessions with no title, unless picked.
   - A tag goes over the head if it can, else on the floor beam under the feet or beside the worker. It never covers another tag, a sign, a ticket or a face.
-  - A tag below or beside its worker is always nearer that head than any other. None hangs over someone else's head, unless theirs is below or beside them. If no place is left that fits, there is no tag (the picked one always has its own).
-  - A name loses whole words before it goes. Where there is no room for everyone, the least useful goes first: a sleeper's, then an idle one's, never the picked one's. The porch's line is named whole or not at all, which in practice is while one or two wait: everyone there has a number.
+  - A tag below or beside its worker is always nearer that head than any other on the floor. None hangs over someone else's head, unless theirs is below or beside them. If no place is left that fits, there is no tag (the picked one always has its own).
+  - A name may lose its first word if that is a plain one ("Write ablation table" becomes "Ablation table"), never more. Where there is no room for everyone, the least useful goes first: a sleeper's, then an idle one's, never the picked one's. The porch's line is named whole or not at all, which in practice is while one or two wait: everyone there has a number.
   - Places are worked out again only when someone settles or leaves, and a tag that can stay does. One that moves, or makes way for someone walking by, fades in 0.22 s.
 
 A session with no title is called by its project and agent, such as "web-app Codex 2".
