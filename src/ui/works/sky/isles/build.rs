@@ -2,7 +2,7 @@
 //! there today. Which house, which landmarks, which trees, and which way round it lies is the
 //! project's own.
 
-use super::brush::{Brush, Ink, h2};
+use super::brush::{Brush, Ink, h2, sunlit};
 use crate::ui::color::{Rgb, hex as hx, mix};
 use crate::ui::hd::px::WHITE;
 
@@ -248,7 +248,7 @@ impl<T: Ink> Brush<'_, T> {
     pub fn rock(&mut self, f: &Form) {
         let lx = self.l.dir2(self.ox, self.oy).0;
         let own = self.hue.0;
-        let tone = |c: u32, d: f32| self.l.sh(mix(hx(c), own, 0.10), d);
+        let tone = |c: u32, d: f32| sunlit(self.l, mix(hx(c), own, 0.10), d);
         let rt = [tone(0x5a4e54, 0.20), tone(0x6e5e56, 0.40), tone(0x86725f, 0.62), tone(0xa08c76, 0.86)];
         let dark = tone(0x40383e, 0.10);
         let s = self.s;
@@ -304,7 +304,7 @@ impl<T: Ink> Brush<'_, T> {
                 let y = f.under(x) * 0.62;
                 let lit = 0.25 + 0.5 * self.night();
                 for (dx, h) in [(-2.0, 3.0), (0.0, 5.0), (2.0, 2.5)] {
-                    let (c, d) = (mix(self.l.sh(self.hue.1, 1.0), self.hue.1, lit), mix(self.l.sh(self.hue.0, 0.7), self.hue.0, lit));
+                    let (c, d) = (mix(sunlit(self.l, self.hue.1, 1.0), self.hue.1, lit), mix(sunlit(self.l, self.hue.0, 0.7), self.hue.0, lit));
                     self.raw(x + dx - 1.0, y, x + dx, y + h, c, 1.0);
                     self.raw(x + dx, y, x + dx + 1.0, y + h * 0.8, d, 1.0);
                     self.raw(x + dx - 0.5, y, x + dx + 0.5, y + h + 1.0, d, 1.0);
@@ -406,13 +406,13 @@ impl<T: Ink> Brush<'_, T> {
         let mut j = 0.0;
         while j < h {
             let q = (h - j) * 0.75;
-            let (a, b) = (self.l.sh(self.hue.1, 1.0), self.l.sh(self.hue.0, 0.65));
+            let (a, b) = (sunlit(self.l, self.hue.1, 1.0), sunlit(self.l, self.hue.0, 0.65));
             self.raw(-q, -j - 1.0, 0.5, -j, a, 1.0);
             self.raw(0.5, -j - 1.0, q, -j, b, 1.0);
             j += 1.0;
         }
         self.b(-0.5, -h - 2.0, 0.5, -h + 1.0, 0x6a4a34, 0.8);
-        let c = mix(self.l.sh(hx(0x2a2430), 0.5), hx(0xf0eec0), self.night() * self.lit * 0.7);
+        let c = mix(sunlit(self.l, hx(0x2a2430), 0.5), hx(0xf0eec0), self.night() * self.lit * 0.7);
         self.raw(-2.0, -4.0, 2.5, 0.0, c, 1.0);
         self.raw(-1.0, -6.0, 1.5, -4.0, c, 1.0);
     }
@@ -465,7 +465,7 @@ impl<T: Ink> Brush<'_, T> {
                     j += 1.0;
                 }
                 for (x, y, r) in [(-6.0, -12.0, 1.8), (0.5, -15.5, 2.2), (6.0, -11.5, 1.6), (-1.5, -10.5, 1.2)] {
-                    let c = self.l.sh(hx(0xf4f4fa), 0.95);
+                    let c = sunlit(self.l, hx(0xf4f4fa), 0.95);
                     self.disc(x, y, r, 0.8, c, 1.0);
                 }
             }
@@ -498,7 +498,7 @@ impl<T: Ink> Brush<'_, T> {
                 }
                 self.door(0.0, 6.0);
                 let on = self.night() * self.lit;
-                let c = mix(self.l.sh(hx(0x4a6a8a), 0.8), hx(0xf4f2cc), 0.12 + 0.88 * on);
+                let c = mix(sunlit(self.l, hx(0x4a6a8a), 0.8), hx(0xf4f2cc), 0.12 + 0.88 * on);
                 self.disc(0.0, -9.5, 2.0, 1.0, c, 1.0);
                 if on > 0.5 {
                     self.glow(0.0, -9.5, 9.0, hx(0xf0eec0), 0.3);
@@ -571,12 +571,12 @@ impl<T: Ink> Brush<'_, T> {
             _ => {
                 // a glasshouse
                 let lit = self.night();
-                let glass = mix(self.l.sh(hx(0xbfe6ee), 0.95), hx(0xd8f4d8), lit * 0.75);
+                let glass = mix(sunlit(self.l, hx(0xbfe6ee), 0.95), hx(0xd8f4d8), lit * 0.75);
                 let mut j = 0.0;
                 while j < 17.0 {
                     let q = 12.0 * (1.0 - (j / 17.0f32).powf(2.2)).max(0.0).sqrt();
                     self.raw(-q, -j - 1.0, q, -j, glass, if j < 2.0 { 1.0 } else { 0.82 });
-                    self.raw(q * 0.45, -j - 1.0, q, -j, self.l.sh(hx(0x7ab0c4), 0.6), 0.45);
+                    self.raw(q * 0.45, -j - 1.0, q, -j, sunlit(self.l, hx(0x7ab0c4), 0.6), 0.45);
                     j += 1.0;
                 }
                 for (x, r) in [(-6.5, 3.2), (0.0, 4.4), (6.0, 3.0)] {
@@ -584,7 +584,7 @@ impl<T: Ink> Brush<'_, T> {
                 }
                 self.bc(-4.5, -4.5, -3.0, -3.0, self.hue.1, 1.0);
                 self.bc(2.5, -6.0, 4.0, -4.5, self.hue.1, 1.0);
-                let c = self.l.sh(hx(0xf2f6fa), 0.95);
+                let c = sunlit(self.l, hx(0xf2f6fa), 0.95);
                 for q in [-12.0, -6.0, 0.0, 6.0, 11.2] {
                     let h = 17.0 * (1.0 - (q / 12.2f32).powi(2)).max(0.0).powf(0.45);
                     self.raw(q, -h, q + 0.8, 1.0, c, 0.9);
@@ -615,7 +615,7 @@ impl<T: Ink> Brush<'_, T> {
                 self.round(6.0, 3.6, 33.0, &|j| if (j / 6) % 2 == 0 { hx(0xf4f0e8) } else { mix(a, b, 0.35) });
                 self.door(0.0, 6.0);
                 self.b(-5.5, -34.5, 5.5, -33.0, 0x4a4450, 0.8);
-                let glass = mix(self.l.sh(hx(0xbfe6ee), 1.0), hx(0xfbfbe0), self.night());
+                let glass = mix(sunlit(self.l, hx(0xbfe6ee), 1.0), hx(0xfbfbe0), self.night());
                 self.raw(-3.0, -39.5, 3.0, -34.5, glass, 1.0);
                 self.roof(-4.8, 4.8, -39.0, 5.0);
                 if self.night() > 0.5 {
@@ -631,8 +631,8 @@ impl<T: Ink> Brush<'_, T> {
                 }
                 self.door(0.0, 6.5);
                 self.window(-1.5, -16.0, 3.0, 4.0);
-                let c = mix(self.l.sh(hx(0xfafaf4), 1.0), hx(0xf4f2d4), self.night());
-                self.disc(0.0, -23.0, 4.2, 1.0, self.l.sh(hx(0x4a4c5a), 0.7), 1.0);
+                let c = mix(sunlit(self.l, hx(0xfafaf4), 1.0), hx(0xf4f2d4), self.night());
+                self.disc(0.0, -23.0, 4.2, 1.0, sunlit(self.l, hx(0x4a4c5a), 0.7), 1.0);
                 self.disc(0.0, -23.0, 3.3, 1.0, c, 1.0);
                 self.roof(-7.5, 7.5, -27.0, 12.0);
                 if self.night() > 0.5 {
@@ -694,7 +694,7 @@ impl<T: Ink> Brush<'_, T> {
     }
     fn lamp(&mut self) {
         self.b(-0.5, -8.0, 0.5, 0.0, 0x3c4250, 0.8);
-        let c = mix(self.l.sh(hx(0xdfeaf0), 0.9), hx(0xfafae4), self.night());
+        let c = mix(sunlit(self.l, hx(0xdfeaf0), 0.9), hx(0xfafae4), self.night());
         self.raw(-1.2, -10.5, 1.2, -8.0, c, 1.0);
         self.b(-1.8, -11.3, 1.8, -10.5, 0x3c4250, 0.9);
         if self.night() > 0.5 {
@@ -709,7 +709,7 @@ impl<T: Ink> Brush<'_, T> {
     }
     fn pond(&mut self) {
         // (its fall over the edge is drawn live)
-        let (a, b, c) = (self.l.sh(hx(0x9a9288), 0.8), self.l.sh(hx(0x4a9cc8), 0.95), self.l.sh(hx(0xa8e0f4), 1.0));
+        let (a, b, c) = (sunlit(self.l, hx(0x9a9288), 0.8), sunlit(self.l, hx(0x4a9cc8), 0.95), sunlit(self.l, hx(0xa8e0f4), 1.0));
         self.disc(0.0, -0.6, 7.2, 0.36, a, 1.0);
         self.disc(0.0, -0.5, 6.0, 0.30, b, 1.0);
         self.raw(-3.5, -1.2, 0.5, -0.6, c, 1.0);
@@ -728,7 +728,7 @@ impl<T: Ink> Brush<'_, T> {
                 r(x, x + 1.0, y - 3.5, y + 5.0, 0x7a5a40, 0.7);
             }
         }
-        let (c, (a, b)) = (self.l.sh(hx(0x7a5a40), 0.6), (x0 - 6.0, x0 + 11.0 * g));
+        let (c, (a, b)) = (sunlit(self.l, hx(0x7a5a40), 0.6), (x0 - 6.0, x0 + 11.0 * g));
         self.line((a * d, y + 9.0), (b * d, y + 2.0), 1.0, c, 1.0);
     }
     /// Where the jetty ends.
@@ -739,7 +739,7 @@ impl<T: Ink> Brush<'_, T> {
     fn islet(&mut self, f: &Form, x: f32, g: f32, nook: f32) {
         let y = islet_y(f);
         let small = Form { w: 13.0, d: 10.0, own: f.own + 3, mini: true };
-        let rope = self.l.sh(hx(0x8a7458), 0.7);
+        let rope = sunlit(self.l, hx(0x8a7458), 0.7);
         let (a, b) = ((f.w * 0.90 * f.flip(), 2.0), (x - 5.0 * f.flip(), y - 2.0));
         self.line(a, (a.0 + (b.0 - a.0) * g, a.1 + (b.1 - a.1) * g), 0.8, rope, 1.0);
         let off = 4.0;
@@ -768,7 +768,7 @@ impl<T: Ink> Brush<'_, T> {
         if far && let Some(t) = f.place(Tower) {
             pts.push((t.0, t.1 - 28.0));
         }
-        let rope = self.l.sh(hx(0xe8e4dc), 0.8);
+        let rope = sunlit(self.l, hx(0xe8e4dc), 0.8);
         for q in pts.windows(2) {
             let (a, b) = (q[0], q[1]);
             let d = (b.0 - a.0).abs();

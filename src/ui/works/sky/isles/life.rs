@@ -1,7 +1,7 @@
 //! What moves on the islands, drawn every frame: who works there, smoke, sails, boats, water, the
 //! lighthouse's beam; the lanterns of who waits, a crash's raincloud, and the balloons.
 
-use super::brush::{Brush, Ink, h2};
+use super::brush::{Brush, Ink, ember, h2, sunlit};
 use super::build::{Form, N, What};
 use crate::ui::color::{Rgb, hex as hx, mix};
 use crate::ui::hd::px::{WHITE, ease};
@@ -37,7 +37,7 @@ pub const JOBS: [Job; 6] = [Job::Carry, Job::Hammer, Job::Water, Job::Fish, Job:
 
 impl<T: Ink> Brush<'_, T> {
     fn dim(&self, c: u32, d: f32) -> Rgb {
-        self.l.sh(hx(c), d)
+        sunlit(self.l, hx(c), d)
     }
     /// Behind the island: the lighthouse's beams.
     pub fn beams(&mut self, f: &Form, n: &Now) {
@@ -273,7 +273,8 @@ impl<T: Ink> Brush<'_, T> {
         let (skin, dark) = (0xdcee9c, self.dim(0x2a3a20, 0.5));
         let y = -hop;
         // a round body, a soft rim so it stands out from the grass
-        let (rim, lit, low) = (self.dim(0x4a6a3c, 0.5), self.l.tone(hx(skin), 0.8, None), self.l.tone(hx(0xa8c474), 0.5, None));
+        let tone = |c: u32, d: f32| ember(self.l.tone(hx(c), d, None), self.l.m.heat);
+        let (rim, lit, low) = (self.dim(0x4a6a3c, 0.5), tone(skin, 0.8), tone(0xa8c474, 0.5));
         // (too small for a face: just a body, else there is more rim and eye than anything)
         let tiny = self.s < 0.75;
         if !tiny {
@@ -413,7 +414,7 @@ impl<T: Ink> Brush<'_, T> {
         }
         let m = self.l.m.haze;
         for (k, (c, up)) in [(0x545a74, 0.0), (0x70778f, 1.6), (0x949cb2, 3.4)].into_iter().enumerate() {
-            let c = mix(self.l.sh(hx(c), 0.7), hx(c), 0.45);
+            let c = mix(sunlit(self.l, hx(c), 0.7), hx(c), 0.45);
             let c = mix(c, m, 0.06);
             let r = k as f32 * 1.5;
             for (dx, dy, q) in [(-11.0, 1.5, 5.5), (-4.0, -1.5, 7.5), (5.0, -0.5, 6.8), (12.0, 2.2, 4.6)] {
@@ -428,7 +429,7 @@ impl<T: Ink> Brush<'_, T> {
     pub fn balloon(&mut self, rope: f32, held: bool) {
         let (a, b) = self.hue;
         let st = (1.0 / self.s).min(1.0);
-        let dark = self.l.sh(mix(a, [0.0; 3], 0.5), 0.6);
+        let dark = sunlit(self.l, mix(a, [0.0; 3], 0.5), 0.6);
         // (a dark rim, then the cloth)
         for pass in 0..2 {
             let grow = if pass == 0 { 0.9 } else { 0.0 };
@@ -446,7 +447,7 @@ impl<T: Ink> Brush<'_, T> {
                             let u = ((x + st / 2.0) / r).clamp(-1.0, 1.0);
                             let band = ((u.asin() / 0.52).floor() as i32).rem_euclid(2) == 0;
                             let c = if band { mix(a, b, 0.5) } else { hx(0xf6f2ec) };
-                            let c = self.l.sh(c, (0.95 - u * 0.45 - (y + 22.0) * 0.012).clamp(0.25, 1.1));
+                            let c = sunlit(self.l, c, (0.95 - u * 0.45 - (y + 22.0) * 0.012).clamp(0.25, 1.1));
                             self.raw(x, y, x + st, y + st, c, 1.0);
                             x += st;
                         }

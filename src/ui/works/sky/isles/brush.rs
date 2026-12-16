@@ -168,6 +168,24 @@ pub fn h2(a: i32, b: i32) -> f32 {
     ((x ^ (x >> 16)) & 0xffff) as f32 / 65536.0
 }
 
+/// `c` as the light `l` has it, facing it by `d`.
+pub fn sunlit(l: &Light, c: Rgb, d: f32) -> Rgb {
+    ember(l.sh(c, d), l.m.heat)
+}
+
+/// A colour in the hot light of strain (`heat`: 0 to 3). In it half of an island would be amber,
+/// and amber is for waiting: from orange to yellow it is ember red instead.
+pub fn ember([r, g, b]: Rgb, heat: f32) -> Rgb {
+    let top = r.min(255.0);
+    if heat <= 1.5 || g >= top || g < b {
+        return [r, g, b];
+    }
+    let up = |v: f32, from: f32, to: f32| ((v - from) / (to - from)).clamp(0.0, 1.0);
+    // (what is pale or dark anyway stays as it is)
+    let k = up(heat, 1.5, 2.0) * up((top - b) / top, 0.40, 0.55) * up(top, 89.0, 127.0);
+    [r, g + (g.min(b + 0.37 * (top - b)) - g) * k, b]
+}
+
 impl<T: Ink> Brush<'_, T> {
     /// The colour `c` as it is out here.
     fn air(&self, c: Rgb) -> Rgb {
@@ -191,7 +209,7 @@ impl<T: Ink> Brush<'_, T> {
     }
     pub fn bc(&mut self, x0: f32, y0: f32, x1: f32, y1: f32, c: Rgb, d: f32) {
         // (by day short of the glare: white walls keep their colour)
-        let c = self.l.sh(c, d * (0.80 + 0.20 * self.l.m.night));
+        let c = sunlit(self.l, c, d * (0.80 + 0.20 * self.l.m.night));
         self.raw(x0, y0, x1, y1, c, 1.0);
     }
     /// (a finer detail: only where a `u` is enough of a px)
@@ -253,8 +271,8 @@ impl<T: Ink> Brush<'_, T> {
     pub fn window(&mut self, x: f32, y: f32, w: f32, h: f32) {
         // (lit at night, a pale light: amber is for waiting)
         let on = self.night() * self.lit;
-        let c = mix(self.l.sh(hx(0x4a6a8a), 0.8), hx(0xf4f2cc), 0.12 * self.lit + 0.88 * on);
-        let frame = self.l.sh(hx(0x5a4030), 0.5);
+        let c = mix(sunlit(self.l, hx(0x4a6a8a), 0.8), hx(0xf4f2cc), 0.12 * self.lit + 0.88 * on);
+        let frame = sunlit(self.l, hx(0x5a4030), 0.5);
         if self.fine() {
             self.raw(x - 1.0, y - 1.0, x + w + 1.0, y + h + 1.0, frame, 1.0);
         }
@@ -275,16 +293,16 @@ impl<T: Ink> Brush<'_, T> {
             let f = j / h;
             let (a, b) = (x0 + (x1 - x0) * 0.5 * f * 0.86, x1 - (x1 - x0) * 0.5 * f * 0.86);
             let c = if (j as i32) % 3 == 2 { mix(self.hue.0, [0.0; 3], 0.18) } else { mix(self.hue.0, self.hue.1, 0.35) };
-            let (l, r) = (self.l.sh(c, 1.0), self.l.sh(c, 0.5));
+            let (l, r) = (sunlit(self.l, c, 1.0), sunlit(self.l, c, 0.5));
             self.raw(a, y - j - st, m, y - j, l, 1.0);
             self.raw(m, y - j - st, b, y - j, r, 1.0);
             j += st;
         }
         if self.fine() {
             // the ridge and the eave
-            let c = self.l.sh(mix(self.hue.1, [255.0; 3], 0.3), 1.0);
+            let c = sunlit(self.l, mix(self.hue.1, [255.0; 3], 0.3), 1.0);
             self.raw(x0 + (x1 - x0) * 0.43, y - h - 1.0, x1 - (x1 - x0) * 0.43, y - h, c, 1.0);
-            let c = self.l.sh(mix(self.hue.0, [0.0; 3], 0.4), 0.6);
+            let c = sunlit(self.l, mix(self.hue.0, [0.0; 3], 0.4), 0.6);
             self.raw(x0, y, x1, y + 1.0, c, 1.0);
         }
     }

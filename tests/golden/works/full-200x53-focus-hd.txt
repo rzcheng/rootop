@@ -1,16 +1,19 @@
- 30 agents  ● 6 need you  oldest 1m  5 asking  · 1 quiet  · 1 crashed  · 1 limited                                                                                              ≈$104 today · ≈$66.78/h  │b95dc8a642be56b4
-                                                                                                          1 ? Split the user service                 1m  │c6afee1baf442c00
-                                                                                                          2 ? Fix the login redirect                43s  │e999b1f16ccdb544
-                                             Fix the login redirect  web-app  claude opus-5.5             3 ? Add a search index                    41s  │bad7dca4481e7978
-                                             branch feat/fix-the-login   ctx 43%                          4 ? Fix the N+1 in reports                35s  │0a3a364f3d184ea8
-                                             asks   run python train.py --lr 3e-4                         5 ? Cache the tokenizer                    6s  │9e0e5e188c6b09e9
-                                             last   "I need your go-ahead for the next step."             6 ✉ demo-lab Gemini                        1m  │f7c72aada99bb5ef
-                                             spend  ≈$6.89 · 1h25m running                                  ● Paginate the orders query             75%  │73956defd5df487f
-                                             ⏎ details   esc close                                          ● Add a health endpoint                 59%  │58bfc12b0d54bdb7
-                                                                                                            ● Add request tracing                   74%  │509b14dbceee85ef
-                                                                                                            ● Retry failed webhooks                 19%  │392a662d2c253507
-                                                                                                            ● Rate-limit the upload API             93%  │818dba26fb8aac8c
-                                                                                                              +19 more                        o: list  │cc9cf34b1b7b01df
+ ● 6 need you · oldest 1m · 5 ask    19 working · 1 quiet · 1 crashed · 1 limited · 2 idle          ▌api-server 7 ●2   ▌demo-lab 10 ●2   ▌web-app 8 ●1   ▌docs-site 5 ●1          today  ≈$104 · ≈$25/h  │cd60d3a7c051f37d
+                                                                                                           1 Split user service  fetch docs.exa…  1m  │2e62f37b3da9a6ea
+                                              Fix the login redirect                  asks you · 43s       2 Fix login redirect  $ python train… 43s  │14abaffa1189ec23
+                                              web-app  on feat/fix-the-login                opus-5.5       3 Add a search index  write migratio… 41s  │f213842bc7b690e1
+                                              wants   run python train.py --lr 3e-4                        4 Fix N+1 in reports  $ cargo test -… 35s  │2454b267b42c2ed7
+                                              last    “I need your go-ahead for the next step.”            5 Cache tokenizer     $ python train…  6s  │5e8a0363e994ade3
+                                              so far  42 runs · 28 edits · 18 reads · 2 others             6 demo-lab Gemini     your turn        1m  │aacbe31995d4a34a
+                                                                                                           • Write the ablation table      quiet  6m  │be25a6ab88bcc56a
+                                                      43% context   ≈$6.89   1h25m old                     • Fix date formatt…  limited till 4pm 16m  │04dd3170267c53e2
+                                              ⏎ its page   y copy resume   esc close                       • Add API reference pages     crashed  2m  │c35a485f04429c35
+                                                                                                             +21 more                           o all  │9dccae24dc9030df
+  │70cf138c33a77105
+                                                        web-app        $31.70  │a4c2228339fc3004
+       api-server     $27.81                            6 at work 1 needs you  │87229f3d9bc344fd
+       5 at work  2 need you   demo-lab       $30.24                            docs-site      $13.98  │b2291cfe6c2da6ef
+                               7 at work  2 need you                            2 at work 1 needs you  │40b8fb1cd16ccb6d
   │70cf138c33a77105
   │70cf138c33a77105
   │70cf138c33a77105
@@ -19,36 +22,33 @@
   │70cf138c33a77105
   │70cf138c33a77105
   │70cf138c33a77105
+          mem 24.6/36G  cache 2.0G  11G free                  ↑1.8 ↓4.7 MB/s       compressed 3.4G        wired 4.1G                                          app 14G  │b5b6cbc1056cb505
+  │70cf138c33a77105
+           6 need you · oldest 1m  │534c4284716d5d17
+                                                         periscope                            study 5                               hive 1                           press 4  │284c36aee564aaed
+                                                                                                                                                                                     Checkpoint resume  │0ab3bbfd491b808b
+                                                                                                                   Loss curves     Write onboarding tour  │bc2db2e5c3dc3d0a
+  │70cf138c33a77105
+             6  │e752d74f169514f6
+  │70cf138c33a77105
+  │70cf138c33a77105
+                                                     Rate-limit upload API            Retry failed webhooks                                                         Ablation table  │3b23df77ab4b4873
+          1      2      3      4      5                                                                    Add health endpoint                                                     Fix flaky seed test  │5dbadb32d928a593
+    workshop 6  Fix loginBilling page                engine 3                                                 hot spring 1                             dorm 2    Proofread guides  │8cee57c75e5e3813
+  │70cf138c33a77105
+                    Dark mode                                                   Write changelog  │fa04992be09936c6
   │70cf138c33a77105
   │70cf138c33a77105
   │70cf138c33a77105
   │70cf138c33a77105
+           New router                                                                                        Fix date formatting                      Tidy data loader  │c761103b219fd963
+   Eval script      Add request tracing             Profile training step  │d55e5c30aad39bb2
   │70cf138c33a77105
   │70cf138c33a77105
-                                                           net ↑0.0 ↓0.0MB/s                                                                                                         mem 24.6/36G  │d92866854620dc83
-  │70cf138c33a77105
-  │70cf138c33a77105
-          6 need you · 1m                            periscope 1                      study 5                                      hive 1                           press 4  │45d8d9de006ad592
-  │70cf138c33a77105
-                                                     Rate-limit upload API  │cf440d6819298ebb
-                  Fix log…                                                                                                         Write onboarding tour  │a75447763c76eab3
-  │70cf138c33a77105
-             6  │4725507ea98be5af
-  │70cf138c33a77105
-  │70cf138c33a77105
-          1      2      3      4      5  │760b92e636e8b9ca
-                                                    Profile training step  │b22b76e9a346c7bf
-   workshop 6                                       engine 3                                                 hot spring 1                             dorm 2  Proofread guides  │3564f5ee4d81ffd5
-                                                                                                             Fix date formatting  │5259112374fcc1e3
-                                                                               Write changelog  │839abe21caf5450b
-  │70cf138c33a77105
-  │70cf138c33a77105
-  │70cf138c33a77105
-                                                                                                                                                      Tidy data loader  │33b9e383c4f5af05
-  │70cf138c33a77105
-  │70cf138c33a77105
-                                                                                                                                                    17.5M tokens $104 today  │03f37a631840cde5
-                                                                                                                                                    api-server $28    demo-lab $30  │59f631a952ab9129
-                                                                                                                                                    web-app $32       docs-site $14  │975acac57c359ba5
- swap 1.7/4G           cpu 54% · load 9.8 · 645 procs  8P 4E  │c1b86efd9e7290ad
-art 800x416 at 0,1 200x52 cells: 163362bc3db11d65
+                                                                                                                                                                          web-app 4.8M  │fdce1689d328f47d
+                                                                                                                                                                          docs-site 4.4M  │c17d9c03c32819b7
+                                                                                                                                                                          api-server 4.2M  │cbc399c470b37f51
+                                                                                                                                                                          demo-lab 4.1M  │544cdb72a9e54b4d
+                                                                                                                                   0        6         13      18  │2eeeedb957d2f753
+ swap 1.7/4G        cpu 54% · load 9.8 · 645 procs  8P 4E                                                                gpu 43%   tokens by the hour 187k/min peak 3.7M                    $104 today  │8923952ef2946aaf
+art 800x416 at 0,1 200x52 cells: e93ba41a3d5aa140

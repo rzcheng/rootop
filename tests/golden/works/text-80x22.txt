@@ -1,22 +1,22 @@
- 30 agents  ● 6 need you  oldest 1m  5 asking  · 1 quiet  · 1 crashed  │cb461bebffa57298
+ ● 6 need you · oldest 1m · 5 ask    19 working · 1 quiet · 1 crashed     ≈$104  │d6a4ebbd857e31e0
   │df5aa02f3671ac05
  NEED YOU  │6e6a9999633204f5
-  1 ? Split the use… api-server  fetch docs.example.com                      1m  │4dc38d8118d1170b
-  2 ? Fix the login… web-app     run python train.py --lr 3e-4              43s  │1fa582e18ebf2268
-  3 ? Add a search … docs-site   write migrations/0042.sql                  41s  │1fa582e18ebf2268
-  4 ? Fix the N+1 i… api-server  run cargo test --workspace                 35s  │1fa582e18ebf2268
-  5 ? Cache the tok… demo-lab    run python train.py --lr 3e-4               6s  │f042bad7be2ec86d
+ ▌1 ? Split user service   api-server  fetch docs.example.com                1m  │284dd546c2624fa5
+ ▌2 ? Fix login redirect   web-app     run python train.py --lr 3e-4        43s  │505eb1944fe6f364
+ ▌3 ? Add search index     docs-site   write migrations/0042.sql            41s  │9171300fdaff79ef
+ ▌4 ? Fix N+1 in reports   api-server  run cargo test --workspace           35s  │9e8eee77a2facf1e
+ ▌5 ? Cache tokenizer      demo-lab    run python train.py --lr 3e-4         6s  │bde1bcc6c3429c41
   +1 more · oldest 1m  │e61007a17cceff97
   │df5aa02f3671ac05
  QUIET    Write the ablation table quiet 6m  │a705372c37b6bfa8
           Fix date formatting rate limited 4pm  │3cd2e546c847860d
           Add API reference pages ✗ crashed 2m  │3b58ea5d1233e0f9
   │df5aa02f3671ac05
- AGENTS   api-server  ● ● ● ● ● ● ●  │3646db76b8f59fb0
-          demo-lab    ● ● ● ● ● ● ○ ● ● ●  │e576ed5a26c50310
-          web-app     ● ● ● ● ● ● ● ●  │5436dd6c3e8fa3f1
-          docs-site   ○ ● ● ● ●  │c37a3f36da2d2e5c
- ▸ Split the user service  api-server  asks 1m  ctx 78%  fetch docs.example.com  │90ff8c77d4f76ff0
-  │df5aa02f3671ac05
- MACHINE  cpu 47% · mem 24.1/36G · swap 1.2G · load 5.2  │362187e9fd990ca6
+ AGENTS  ▌api-server  ● ● ● ● ● ● ●  │7742252d69825ade
+         ▌demo-lab    ● ● ● ● ● ● ○ ● ● ●  │843ffa502ad88af4
+         ▌web-app     ● ● ● ● ● ● ● ●  │8ae156b6b22d8735
+         ▌docs-site   ○ ● ● ● ●  │86cd6ee2265f918b
+ ▸ Split the user service  asks 1m  ctx 78%  api-server  ≈$6.30  │8e949a5ac6156f2c
+   fetch docs.example.com                                         y copy resume  │e115a405f08033d5
+ TODAY    17.5M tokens · ≈$104 · ≈$25.44/h  │45645388a59e9e6c
  make the window bigger for the Rootworks (120x38 or more)  │99ebb9a74e9aa445
