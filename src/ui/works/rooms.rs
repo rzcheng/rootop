@@ -40,14 +40,16 @@ pub struct Frame<'a> {
     pub open: bool,
     /// the slim list's height (rows, eased)
     pub tall: f32,
-    /// the project in focus: everyone else's rows and names step back
+    /// the project in focus: its rows come first
     pub focus: Option<&'a str>,
+    /// how brightly each one is lit: the others' rows and names step back
+    pub play: &'a super::play::Play,
 }
 
 impl Frame<'_> {
     /// How strongly someone shows: whole, or back from the project in focus.
     pub fn near(&self, a: &Agent) -> f32 {
-        if self.focus.is_some_and(|p| p != a.project) { 0.42 } else { 1.0 }
+        0.42 + 0.58 * self.play.level(&a.id)
     }
 }
 
@@ -75,7 +77,7 @@ pub fn toward(spots: &[Spot], cur: &str, (dx, dy): (i32, i32)) -> Option<String>
 
 /// Planks over cells (x, y, w, rows), one per `tall` rows, hung on their ropes; `foot`: how far they
 /// are down (px of the picture). What was written there is gone.
-fn planks(p: &mut Pen, px: &mut Px, (x, y, w): (u16, u16, u16), looks: &[(u16, Plank)], foot: i32, fade: f32) {
+pub(super) fn planks(p: &mut Pen, px: &mut Px, (x, y, w): (u16, u16, u16), looks: &[(u16, Plank)], foot: i32, fade: f32) {
     let mut at = y;
     let mut tops = vec![];
     for &(rows, l) in looks {

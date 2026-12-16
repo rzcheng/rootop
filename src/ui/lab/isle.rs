@@ -35,6 +35,7 @@ fn rw_lineup() {
     }
 }
 include!("rw_lay.rs");
+include!("rw_play.rs");
 include!("rw_art.rs");
 include!("rw_light.rs");
 include!("rw_earth.rs");

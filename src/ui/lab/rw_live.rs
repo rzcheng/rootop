@@ -193,6 +193,8 @@ pub(crate) struct Live {
     wheel: (f64, f64),
     /// calm: what the last frame showed (it is drawn again only when that changes)
     calm_sig: u64,
+    /// what it acts out because you asked (set before each frame)
+    pub play: Play,
     /// the frame: the picture, and the words over it
     pub cv: Canvas,
     pub tx: Vec<LiveTx>,
@@ -208,7 +210,7 @@ pub(crate) struct Live {
 
 impl Default for Live {
     fn default() -> Live {
-        Live { z: None, k: 0, rw: None, sim: None, ids: vec![], cores: vec![], glide: vec![], glide_t: f64::NAN, drip: 0.0, chalk: (0, 0, 0.0), chalk_t: f64::NAN, duos: Duos::default(), folk: Folk::default(), life: Wild::default(), #[cfg(test)] feet: vec![], ags: vec![], pace: vec![], tidy_t: 0.0, ground: Ground::default(), heat: (0.0, f64::NAN), cool: f64::NEG_INFINITY, wheel: (0.0, f64::NAN), calm_sig: 0, cv: Canvas::new(1, 1), tx: vec![], keep: vec![], glass: None, night: 0.0, moving: false }
+        Live { z: None, k: 0, rw: None, sim: None, ids: vec![], cores: vec![], glide: vec![], glide_t: f64::NAN, drip: 0.0, chalk: (0, 0, 0.0), chalk_t: f64::NAN, duos: Duos::default(), folk: Folk::default(), life: Wild::default(), #[cfg(test)] feet: vec![], ags: vec![], pace: vec![], tidy_t: 0.0, ground: Ground::default(), heat: (0.0, f64::NAN), cool: f64::NEG_INFINITY, wheel: (0.0, f64::NAN), calm_sig: 0, play: Play::default(), cv: Canvas::new(1, 1), tx: vec![], keep: vec![], glass: None, night: 0.0, moving: false }
     }
 }
 
@@ -556,6 +558,7 @@ pub(crate) fn live_frame(l: &mut Live, z: LiveSize, k: i32, agents: &[LiveAg], m
             ((c.1 * 20.0) as i32).hash(&mut h);
         }
         ((m.mem * 10.0) as i32, (m.swap * 10.0) as i32, &m.tok, &m.usd, (m.heat * 4.0) as i32, (m.gpu * 20.0) as i32, m.day.now as i32).hash(&mut h);
+        l.play.sig(&mut h);
         let sig = h.finish() | 1;
         if sig == l.calm_sig && l.z == Some(z) && l.k == k {
             return;
@@ -682,6 +685,7 @@ pub(crate) fn live_frame(l: &mut Live, z: LiveSize, k: i32, agents: &[LiveAg], m
         l.cool = t;
     }
     (s.heat, s.cool, s.calm) = (l.heat.0, l.cool, calm);
+    s.play = l.play.cast(&l.ids, rw);
     // (0.2 turns a second idle, 1 at full CPU; calm: still)
     if !calm { l.wheel.0 += if l.wheel.1.is_nan() { 0.0 } else { (t - l.wheel.1).clamp(0.0, 0.5) * (0.2 + 0.8 * m.cpu.clamp(0.0, 1.0) as f64) }; }
     l.wheel.1 = t; s.wheel = l.wheel.0;
@@ -776,6 +780,7 @@ pub(crate) fn live_frame(l: &mut Live, z: LiveSize, k: i32, agents: &[LiveAg], m
     g.light(&mut s.cv, rw, (&g.lit, 0), false);
     s.rw_hatch_beam(rw);
     s.rw_artery(&cx, (&g.vein.0, &g.vein.1));
+    s.play_back(&cx);
     lap.at("anim");
     s.rw_life(&cx, &g.lmap, &mut l.life);
     lap.at("life");
@@ -822,6 +827,7 @@ pub(crate) fn live_frame(l: &mut Live, z: LiveSize, k: i32, agents: &[LiveAg], m
     s.rw_still(&cx);
     s.rw_surface(&cx);
     s.life_mole(&cx, garden, &mut l.life);
+    s.play_front(&cx);
     // the sky and the fire on the ground between the rooms, then what glows through it
     let w4 = crate::ui::hd::rig::weights(hour);
     let tint = soil_tint(hour);

@@ -99,6 +99,8 @@ pub struct Agent {
     pub branch: Option<String>,
     pub last_msg: Option<String>,
     pub prob: Prob,
+    /// you put it off: so many seconds more ([`super::play`])
+    pub put_off: Option<f64>,
 }
 
 impl Agent {
@@ -289,6 +291,7 @@ fn agent_of(s: &SessTok, sess: Option<&Sess>, now: f64) -> Agent {
         branch: pk.and_then(|p| p.branch.clone()),
         last_msg: pk.and_then(|p| p.last_msg.clone()),
         prob: prob_of(s, now),
+        put_off: None,
     }
 }
 
@@ -454,6 +457,9 @@ pub fn verb(a: Activity) -> &'static str {
 /// What a row says someone is at, short: what is asked of you, "your turn", what is wrong, or what
 /// it does now.
 pub fn now_at(a: &Agent) -> String {
+    if let Some(s) = a.put_off {
+        return format!("back in {}", age((s / 60.0).ceil() * 60.0));
+    }
     match (&a.prob, a.doing) {
         (_, Doing::Wait(Wait::Ask)) => match (&a.ask, ask_verb(a)) {
             (Some(s), _) => s.trim_start_matches("asks: ").to_string(),

@@ -137,6 +137,8 @@ struct Sc {
     dusk: f32,
     /** the engine's flywheel, in turns */
     wheel: f64,
+    /** what a key or a click has it act out */
+    play: Acting,
     /** the Rootworks: the strain, eased (0..3); the last cooling beat (frame clock); calm (no drift, no puffs) */
     heat: f32,
     cool: f64,
@@ -177,6 +179,7 @@ impl Sc {
             nf: night as i32 as f32,
             dusk: 0.0,
             wheel: 0.0,
+            play: Acting::default(),
             heat: 0.0,
             cool: f64::NEG_INFINITY,
             calm: false,

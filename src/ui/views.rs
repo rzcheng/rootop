@@ -440,7 +440,9 @@ pub(crate) fn garden_strip(buf: &mut Buffer, area: Rect, app: &mut App, rows: u1
     for (k, o) in app.m.snap.others.iter().take(3).enumerate() {
         weeds[k] = o.cpu;
     }
-    let hour = super::skyclock::hour_at(app.m.snap.when.max(1.0));
+    // (the Works can turn its sky a few hours for a moment)
+    let turn = if app.view == super::WORKS { app.works.play.sky_turn(app.t) } else { 0.0 };
+    let hour = (super::skyclock::hour_at(app.m.snap.when.max(1.0)) + turn).rem_euclid(24.0);
     // v2 rewind: the past's sky hour and beds; the sky clock's forecasts and the lanterns
     // (both about now) sit out
     let hour = if app.rw.on { app.rw.hour } else { hour };
