@@ -839,11 +839,19 @@ pub(crate) fn live_frame(l: &mut Live, z: LiveSize, k: i32, agents: &[LiveAg], m
     let open = ats.iter().any(|a| a.st == St::Walk && (a.x - rw.hatch as f32).abs() < 2.0 && a.y < rw.tiers[0].0 as f32 + 4.0);
     s.rw_hatch(rw, if open { 1.0 } else { 0.0 }, sim.wait_lit(t));
     lap.at("rest");
-    // the words: each room's name on its board, the porch's lit sign in front of everyone
-    s.rw_boards(&cx, &l.ground.boards);
-    // (every one waiting counts, drawn or not)
-    s.porch_sign(rw, ask + turn, cx.oldest, if calm { (ask + turn > 0) as i32 as f32 } else { sim.wait_lit(t) }, &mut l.ground.halo);
-    s.rw_wait_chips(&cx);
+    // the words: each room's name on its board, the porch's lit sign in front of everyone (they go
+    // and come with the words: `Play::bare`)
+    let bare = l.play.bare;
+    let under = (bare > 0.0 && bare < 1.0).then(|| s.cv.px.clone());
+    if bare < 1.0 {
+        s.rw_boards(&cx, &l.ground.boards);
+        // (every one waiting counts, drawn or not)
+        s.porch_sign(rw, ask + turn, cx.oldest, if calm { (ask + turn > 0) as i32 as f32 } else { sim.wait_lit(t) }, &mut l.ground.halo);
+        s.rw_wait_chips(&cx);
+    }
+    if let Some(u) = under {
+        s.cv.px.iter_mut().zip(&u).for_each(|(p, u)| *p = mix(*p, *u, bare));
+    }
     lap.at("signs");
     l.moving = ats.iter().any(|a| a.st != St::Parked && a.st != St::Out);
     l.tx = s.tx.drain(..).map(|x| LiveTx { x: x.x, y: x.y, s: x.s, c: x.c, bold: x.bold }).collect();

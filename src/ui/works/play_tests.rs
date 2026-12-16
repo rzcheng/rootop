@@ -171,9 +171,10 @@ fn h_hides_the_words_and_any_click_brings_them_back() {
     let under: String = words(&bare).lines().skip(1).collect();
     assert!(under.trim().is_empty(), "{under}");
     assert!(words(&bare).lines().next().unwrap().contains("need you"), "the count stays");
+    assert!(v.live.keep.is_empty(), "no board hangs there without its words");
     assert!(click(&mut v, 60, 30));
     at(&mut v, HD, 31.1, false);
-    assert!(words(&at(&mut v, HD, 32.0, false)).contains("engine"));
+    assert!(words(&at(&mut v, HD, 32.0, false)).contains("engine") && !v.live.keep.is_empty());
 }
 
 /// One who was put off and comes back asks again: the words are there for it.

@@ -25,9 +25,10 @@ pub(crate) enum Show {
     /// room n's lights: how far out (0..1)
     Dark(usize, f32),
 }
-/// All that is being acted out this frame.
+/// All that is being acted out this frame. `bare`: how far the boards, the porch's sign and the plates are away
+/// (1: a scene without words has none of them).
 #[derive(Clone, Default, Debug)]
-pub(crate) struct Play { pub who: Vec<(String, Bit)>, pub shows: Vec<Show> }
+pub(crate) struct Play { pub who: Vec<(String, Bit)>, pub shows: Vec<Show>, pub bare: f32 }
 impl Play {
     pub const WAVE: f32 = 2.4;
     pub const PAT: f32 = 2.2;
@@ -37,7 +38,7 @@ impl Play {
     /// how long after the bell the one who waits in place `n` looks up
     pub fn after_bell(n: usize) -> f32 { 0.25 + 0.11 * n as f32 }
     /// what of it calm mode's still picture depends on
-    fn sig(&self, h: &mut impl std::hash::Hasher) { use std::hash::Hash; if !(self.who.is_empty() && self.shows.is_empty()) { format!("{self:?}").hash(h); } }
+    fn sig(&self, h: &mut impl std::hash::Hasher) { use std::hash::Hash; if self.bare > 0.0 || !(self.who.is_empty() && self.shows.is_empty()) { format!("{self:?}").hash(h); } }
     /// the same, by the workers' places in the scene
     fn cast(&self, ids: &[String], rw: &Rw) -> Acting {
         if self.who.is_empty() && self.shows.is_empty() { return Acting::default(); }
