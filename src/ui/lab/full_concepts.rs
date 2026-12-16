@@ -209,11 +209,13 @@ impl Sc {
     }
     /// rect in std px
     fn r(&mut self, x0: i32, y0: i32, x1: i32, y1: i32, c: Rgb) {
-        let k = self.k;
-        for y in y0 * k..y1 * k {
-            for x in x0 * k..x1 * k {
-                self.cv.set(x, y, c);
-            }
+        let (k, w) = (self.k, self.cv.w);
+        let (xa, xb) = ((x0 * k).clamp(0, w), (x1 * k).clamp(0, w));
+        if xa >= xb {
+            return;
+        }
+        for y in (y0 * k).max(0)..(y1 * k).min(self.cv.h) {
+            self.cv.px[(y * w + xa) as usize..(y * w + xb) as usize].fill(c);
         }
     }
     /// rect in scene px

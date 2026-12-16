@@ -18,7 +18,8 @@ impl Act2 {
         } else { self.spr.blit_at(cv, x, y, None, alpha); }
     }
 }
-thread_local! { static ACTORS: std::cell::RefCell<std::collections::HashMap<(u8, Pz, i32, i32), std::rc::Rc<Act2>>> = Default::default(); }
+type Poses = std::collections::HashMap<(u8, Pz, i32, i32), std::rc::Rc<Act2>>;
+thread_local! { static ACTORS: std::cell::RefCell<Poses> = Default::default(); static SMALL: std::cell::RefCell<(Poses, Poses)> = Default::default(); }
 
 fn kid(k: Kind) -> u8 { match k { Kind::Marigold => 0, Kind::Flytrap => 1, Kind::Mushroom => 2, Kind::Sundew => 3 } }
 fn actor(kind: Kind, pz: Pz, k: i32) -> std::rc::Rc<Act2> {
@@ -26,21 +27,26 @@ fn actor(kind: Kind, pz: Pz, k: i32) -> std::rc::Rc<Act2> {
 }
 /// how many poses are cached, and their px
 #[cfg(test)]
-fn actors_stat() -> (usize, usize) { ACTORS.with(|m| { let m = m.borrow(); (m.len(), m.values().map(|a| a.pix.len() / 2 + a.spr.px.len()).sum()) }) }
+fn actors_stat() -> (usize, usize) { SMALL.with(|m| { let m = m.borrow(); (m.0.len() + m.1.len(), m.0.values().chain(m.1.values()).map(|a| a.pix.len()).sum()) }) }
 /// half the size: the band's own scale (std 0.5, HD 1.0), for a crowd; baked to a list of px
-/// (2000 poses at most, about 8 MB in HD: breath, blinks and glances multiply them)
+/// (breath, blinks and glances multiply the poses: the last 2000 and, until those are full, the
+/// 2000 before them that have not been asked for since; about 12 MB in HD at most)
 fn actor_s(kind: Kind, pz: Pz, k: i32) -> std::rc::Rc<Act2> {
-    ACTORS.with(|m| {
-        let mut m = m.borrow_mut();
-        if m.len() > 2000 { m.clear(); }
-        m.entry((kid(kind), pz, k, 1)).or_insert_with(|| {
+    SMALL.with(|m| {
+        let (new, old) = &mut *m.borrow_mut();
+        let key = (kid(kind), pz, k, 1);
+        if let Some(a) = new.get(&key) { return a.clone(); }
+        if new.len() >= 2000 { *old = std::mem::take(new); }
+        let a = old.remove(&key).unwrap_or_else(|| {
             let mut a = actor_draw(kind, pz, 1, k as f32 * 0.5);
             let mut all: std::collections::BTreeMap<(i32, i32), Rgb> = a.spr.px.iter().map(|(&p, &c)| (p, c)).collect();
             for (&p, &c) in &a.spr.top { all.insert(p, c); }
             a.pix = all.into_iter().map(|((x, y), c)| (x as i16, y as i16, c.map(|v| v.round().clamp(0.0, 255.0) as u8))).collect();
             a.spr = Spr::new();
             std::rc::Rc::new(a)
-        }).clone()
+        });
+        new.insert(key, a.clone());
+        a
     })
 }
 fn actor_draw(kind: Kind, pz: Pz, k: i32, s: f32) -> Act2 {

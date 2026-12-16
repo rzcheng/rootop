@@ -66,6 +66,9 @@ pub struct View {
     list: (f32, f32, f64),
     /// the Rootworks scene, between frames
     live: rw::Live,
+    /// the bare scene stays in `live.cv` after a frame, for a test that looks at it
+    #[cfg(test)]
+    keep: bool,
 }
 
 impl Default for View {
@@ -88,6 +91,8 @@ impl Default for View {
             spots: vec![],
             list: (0.0, 0.0, f64::NEG_INFINITY),
             live: rw::Live::default(),
+            #[cfg(test)]
+            keep: false,
         }
     }
 }
@@ -319,12 +324,21 @@ pub fn draw(p: &mut Pen, inp: &Inputs, v: &mut View) {
             }
         };
         rw::live_frame(&mut v.live, z, k, &ags, &m, garden, inp.t, inp.hour, inp.calm);
-        v.art.px.iter_mut().for_each(|c| *c = draw::PAGE_BG);
-        let sc = &v.live.cv;
-        for y in 0..sc.h.min(v.art.h) {
-            let (d, s0) = ((y * v.art.w) as usize, (y * sc.w) as usize);
-            let n = sc.w.min(v.art.w) as usize;
-            v.art.px[d..d + n].copy_from_slice(&sc.px[s0..s0 + n]);
+        let turns = !inp.calm;
+        #[cfg(test)]
+        let turns = turns && !v.keep;
+        if turns && (v.live.cv.w, v.live.cv.h) == (v.art.w, v.art.h) {
+            // the scene is drawn whole each frame, so the two canvases take turns (calm: it keeps
+            // its picture between changes, and is copied)
+            std::mem::swap(&mut v.art.px, &mut v.live.cv.px);
+        } else {
+            v.art.px.iter_mut().for_each(|c| *c = draw::PAGE_BG);
+            let sc = &v.live.cv;
+            for y in 0..sc.h.min(v.art.h) {
+                let (d, s0) = ((y * v.art.w) as usize, (y * sc.w) as usize);
+                let n = sc.w.min(v.art.w) as usize;
+                v.art.px[d..d + n].copy_from_slice(&sc.px[s0..s0 + n]);
+            }
         }
         // the picked one: brackets round its sprite, and its card in the sky (or by it, where
         // there is no sky to speak of); the scene's words under the card go

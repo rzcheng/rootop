@@ -1,6 +1,6 @@
 // ================================================================ ROUND 4: the Rootworks — the cutaway and its rooms
 /// what a frame needs to know
-struct Cx<'a> { t0: f64, rw: &'a Rw, sim: &'a Sim, ags: &'a [Ag], ats: &'a [At], m: &'a Mach, t: f64, ask: usize, turn: usize, oldest: f64, subs: u16 }
+struct Cx<'a> { t0: f64, rw: &'a Rw, sim: &'a Sim, ags: &'a [Ag], ats: &'a [At], m: &'a Mach, t: f64, ask: usize, turn: usize, oldest: f64, subs: u16, /** whose lines are on the slate (seed, seat) and how far, 0 to 1 */ chalk: (u32, usize, f32), /** scenes between two idle workers */ duos: &'a [Duo] }
 impl<'a> Cx<'a> {
     fn lit(&self, r: R) -> f32 { self.sim.lit(r, self.t) }
     fn clock(&self, r: R) -> f64 { self.sim.on_time(r, self.t) }
@@ -290,9 +290,9 @@ impl Sc {
                     for (rx, top) in [(lx - 4, c + 5), (lx + 3, c + 7)] { self.r(rx, top, rx + 1, f, WOOD[3]); self.p1(rx, top, OLD_BRASS[1]); }
                     let mut y = f - 3; while y > c + 7 { self.r(lx - 3, y, lx + 3, y + 1, WOOD[2]); y -= 3; }
                     self.r(lx - 5, f - 1, lx - 3, f, STEEL[1]); self.r(lx + 2, f - 1, lx + 4, f, STEEL[1]); }
-                // a two-step stool under the slate; a cushion on the floor before it
+                // a long bench under the slate, to run along; a cushion on the floor before it
                 for (p, k) in q.spots.iter().zip(&q.kinds) { let (sx, sy) = *p;
-                    if *k == Seat::Board && sy < f { self.r(sx - 5, sy, sx + 5, f, WOOD[1]); self.r(sx - 5, sy, sx + 5, sy + 1, WOOD[3]); self.r(sx + 5, (sy + f) / 2, sx + 9, f, WOOD[1]); self.r(sx + 5, (sy + f) / 2, sx + 9, (sy + f) / 2 + 1, WOOD[3]); self.p1(sx - 4, f - 1, WOOD[0]); }
+                    if *k == Seat::Board && sy < f { let (a, b) = (sx - 14, sx + 10); for lx in [a + 1, (a + b) / 2, b - 2] { self.r(lx, sy + 2, lx + 1, f, WOOD[1]); self.r(lx + 1, sy + 2, lx + 2, f, WOOD[0]); } self.r(a + 1, f - 3, b, f - 2, WOOD[1]); self.r(a, sy, b, sy + 1, WOOD[3]); self.r(a, sy + 1, b, sy + 2, WOOD[1]); }
                     if *k == Seat::Floor { self.ell(sx as f32 + 0.5, (f - 1) as f32, 5.5, 1.6, &|_, ny, _, _, _| Some(if ny < -0.3 { hx(0x8a5a6a) } else { hx(0x6a4252) })); } }
                 // armchairs behind the readers
                 for (p, _) in q.spots.iter().zip(&q.kinds).filter(|(_, k)| **k == Seat::Chair) { let ax = p.0; self.r(ax - 6, f - 14, ax + 7, f - 3, hx(0x3c6a58)); self.r(ax - 6, f - 14, ax + 7, f - 13, hx(0x569078)); self.r(ax - 7, f - 8, ax - 5, f - 2, hx(0x2e5446)); self.r(ax + 6, f - 8, ax + 8, f - 2, hx(0x2e5446)); self.r(ax - 7, f - 8, ax - 5, f - 7, hx(0x569078)); self.r(ax + 6, f - 8, ax + 8, f - 7, hx(0x569078)); self.r(ax - 5, f - 2, ax - 4, f, WOOD[0]); self.r(ax + 5, f - 2, ax + 6, f, WOOD[0]); }
@@ -373,14 +373,12 @@ impl Sc {
             }
             R::Engine => {
                 // the boiler drum and its whistle pipe
-                let (bx0, by0) = (x0 + 6, c + 6); self.ell(bx0 as f32 + 14.0, by0 as f32 + 9.0, 13.0, 8.0, &|nx, ny, d, _, _| Some(if d > 0.9 { INK } else if ny < -0.5 { COPPER[3] } else if ny < 0.1 { COPPER[2] } else { COPPER[1] }));
-                for i in 0..5 { self.p1(bx0 + 4 + i * 5, by0 + 9, COPPER[0]); }
-                self.r(bx0 + 14, c, bx0 + 15, by0, STEEL[2]); self.r(bx0 + 13, c + 2, bx0 + 16, c + 4, OLD_BRASS[2]);
-                // pipes and valves
-                self.r(x0 + 4, f - 22, x1 - 22, f - 20, STEEL[1]); self.r(x0 + 4, f - 22, x1 - 22, f - 21, STEEL[2]); for vx in [x0 + 40, x0 + 66] { self.r(vx - 2, f - 25, vx + 3, f - 24, hx(0x8a4a4a)); self.r(vx, f - 24, vx + 1, f - 22, STEEL[2]); }
+                // pipes and valves (from the boiler's side to the wheel)
+                self.r(x0 + 30, f - 22, x1 - 22, f - 20, STEEL[1]); self.r(x0 + 30, f - 22, x1 - 22, f - 21, STEEL[2]); for vx in [x0 + 40, x0 + 66] { self.r(vx - 2, f - 25, vx + 3, f - 24, hx(0x8a4a4a)); self.r(vx, f - 24, vx + 1, f - 22, STEEL[2]); }
                 // the flywheel's pedestal, its belt pulley on the line shaft under the ceiling
                 let (wx, wy) = flywheel(q); self.r(wx - 4, wy + 2, wx + 5, f, hx(0x3a3430)); self.r(wx - 6, f - 2, wx + 7, f, hx(0x2a2622)); self.r(wx - 4, wy + 2, wx + 5, wy + 3, hx(0x5a5048));
                 self.r(x0 + 4, c + 3, x1 - 3, c + 4, STEEL[1]); self.ell(wx as f32 + 0.5, (c + 3) as f32 + 0.5, 2.5, 2.5, &|nx, ny, _, _, _| Some(if nx + ny < -0.3 { STEEL[3] } else { STEEL[2] }));
+                self.rw_drum_still(q);
                 // the coal pile
                 self.ell((x0 + 10) as f32, (f - 1) as f32, 7.0, 4.0, &|nx, ny, _, x, y| Some(if hsh(x, y) > 0.7 { hx(0x4a4a50) } else if nx + ny < -0.3 { hx(0x2a2a2e) } else { hx(0x18181a) }));
                 // a firebox for each stoker, on the side it faces: an iron face, a door, a crimson
@@ -396,30 +394,7 @@ impl Sc {
                         self.r(s.0 - 9, top - 5, s.0 + 10, top - 4, STEEL[1]); for sx in [s.0 - 9, s.0 + 9] { self.r(sx, top - 5, sx + 1, top, STEEL[1]); } }
                 }
             }
-            R::Lounge => {
-                // a lantern, a towel rack, the spring's spout in the ceiling
-                self.r(x0 + 8, c + 3, x0 + 9, c + 9, STEEL[1]); self.r(x0 + 6, c + 9, x0 + 11, c + 15, hx(0xb8a888)); self.r(x0 + 7, c + 10, x0 + 10, c + 14, hx(0xfff0d0)); self.glow(x0 as f32 + 8.5, c as f32 + 12.0, 16.0, hx(0xfff0d8), 0.16);
-                // a shelf with two folded towels
-                let (sx, sy) = (x0 + 16, c + 12); self.r(sx, sy, sx + 14, sy + 1, WOOD[3]); self.r(sx + 1, sy + 1, sx + 2, sy + 3, WOOD[1]); self.r(sx + 12, sy + 1, sx + 13, sy + 3, WOOD[1]);
-                for (i, tc) in [hx(0xc87a7a), hx(0x7aa0c8)].iter().enumerate() { let px = sx + 1 + i as i32 * 6; self.r(px, sy - 3, px + 5, sy, *tc); self.r(px, sy - 3, px + 5, sy - 2, mix(*tc, WHITE, 0.3)); self.r(px, sy - 1, px + 5, sy, mix(*tc, INK, 0.25)); }
-                // the rocks the spring falls from, down the back wall (clear of the ladder), moss on them
-                let (wx, wt) = (x0 + 40, c + 5);
-                for (j, &(dx, dy, rx, ry)) in [(0.0, 0.0, 5.0, 3.0), (2.5, 5.0, 4.0, 3.0), (-1.0, 10.0, 4.5, 3.5), (2.0, 16.0, 4.0, 3.0), (0.0, f as f32 - wt as f32 - 9.0, 5.0, 3.0)].iter().enumerate() {
-                    if wt as f32 + dy + ry > (f - 6) as f32 { continue; }
-                    self.ell(wx as f32 + 4.0 + dx, wt as f32 + dy, rx, ry, &|nx, ny, _, _, _| Some(if nx + ny < -0.5 { hx(0x6a6e6a) } else if ny > 0.4 { hx(0x3a3c3a) } else { hx(0x4e524e) }));
-                    let mx = wx + 2 + dx as i32 + (j as i32 % 2) * 3; self.r(mx, wt + dy as i32 - 3, mx + 3, wt + dy as i32 - 2, hx(0x3a5a3a)); self.p1(mx + 1, wt + dy as i32 - 4, hx(0x4a6e46));
-                }
-                // the pool's back rim
-                self.r(x0 + 6, f - 6, x1 - 6, f - 5, hx(0x6a7a7a));
-                // the rock one sits on, the ledge one kicks its feet from
-                for (p, k) in q.spots.iter().zip(&q.kinds) { let (sx, sy) = *p;
-                    match k { Seat::Rock => self.ell(sx as f32 + 0.5, sy as f32 + 2.0, 6.0, 3.0, &|nx, ny, _, _, _| Some(if nx + ny < -0.5 { hx(0x7a7e7a) } else if ny > 0.4 { hx(0x3a3c3a) } else { hx(0x5a5e5a) })),
-                        Seat::Edge => { self.r(sx - 5, sy, sx + 6, f, hx(0x5a6464)); self.r(sx - 5, sy, sx + 6, sy + 1, hx(0x8a9696)); }
-                        Seat::Mat => { // a hammock, strung across a corner
-                            let (a, b) = (sx - 8, sx + 8); for xx in a..=b { let u = (xx - a) as f32 / (b - a) as f32; let sag = (u * std::f32::consts::PI).sin() * 3.0; self.r(xx, sy + sag as i32, xx + 1, sy + sag as i32 + 1, hx(0x8a7a9a)); }
-                            for (ax, d) in [(a, -1), (b, 1)] { self.ln((ax as f32, sy as f32), ((ax + d * 3) as f32, (sy - 5) as f32), hx(0xb0a890), 0.4); } }
-                        _ => {} } }
-            }
+            R::Lounge => self.rw_spring_still(q),
             R::Dorm => {
                 // bunks, two berths each (the sleepers bring their blankets), a mushroom night light
                 let mut xs: Vec<i32> = q.spots.iter().zip(&q.kinds).filter(|(_, k)| matches!(k, Seat::Bunk(_))).map(|(p, _)| p.0).collect(); xs.dedup();
@@ -456,10 +431,7 @@ impl Sc {
             R::Study => {
                 let (kx, ky) = (x0 + 30, c + 5);
                 let a = (t * 1.6).sin() as f32 * 0.35; self.ln((kx as f32 + 0.5, ky as f32 + 6.0), (kx as f32 + 0.5 + a * 8.0, ky as f32 + 13.0), OLD_BRASS[1], 0.6); self.p1(kx + (a * 8.0).round() as i32, ky + 13, OLD_BRASS[3]);
-                let (sx0, sy0) = (x0 + 40, c + 8);
-                let think = cx.in_room(R::Study).iter().filter(|(i, _)| cx.ats[*i].dac == Ac::Think).count(); let n = if think > 0 { (cx.clock(R::Study) * 0.8) as i32 % 26 + 4 } else { 14 };
-                for i in 0..n.min(28) { let (lx, ly) = (sx0 + 2 + (i % 7) * 4 + (i / 7 % 2), sy0 + 2 + (i / 7) * 3); let w = 1 + (hsh(i, 80) * 3.0) as i32; self.r(lx, ly, lx + w, ly + 1, mix(SLATE, CHALK, 0.7)); }
-                self.ln(((sx0 + 20) as f32, (sy0 + 9) as f32), ((sx0 + 28) as f32, (sy0 + 5) as f32), mix(SLATE, CHALK, 0.5), 0.5);
+                self.rw_slate(q, (cx.chalk.0, cx.chalk.1), cx.chalk.2);
                 let lx = x1 - 10; if cx.lit(R::Study) > 0.3 && x1 - x0 >= 90 { self.glow(lx as f32, (f - 10) as f32, 14.0, hx(0xfff0b0), 0.18 * cx.lit(R::Study)); }
             }
             R::Press => {
@@ -495,7 +467,7 @@ impl Sc {
                     self.r(x - 1, by, x + 2, by + 2, if lit { HONEY[2] } else { mix(SLATE, CHALK, 0.5) }); }
             }
             R::Engine => {
-                let (bx0, by0) = (x0 + 6, c + 6); let _ = by0;
+                let bx0 = x0 + 6; self.rw_drum(q, cx.m.cpu);
                 // the gauges either side of the catwalk (the one on it reads them)
                 self.gauge((x0 + 37) as f32, (c + 9) as f32, 4.5, cx.m.load / cx.m.cores.len().max(1) as f32); self.gauge((x0 + 59) as f32, (c + 9) as f32, 4.5, cx.m.cpu);
                 if cx.m.cpu > 0.75 { self.puffa(bx0 + 15, c + 3, 0.0, 0.8); self.puffa(bx0 + 15, c + 3, 0.33, 0.8); }
@@ -515,16 +487,7 @@ impl Sc {
                 // the boiler's whistle lets off a wisp of steam every 5 s
                 let (_, u) = lp(t, 5.0, 7, 3); if u < 0.4 { let v = u / 0.4; self.fpa(bx0 as f32 + 14.5 + v * 2.0, (c + 1) as f32 - v * 3.0 + 3.0, hx(0xc4ccd2), 0.5 * (1.0 - v)); self.fpa(bx0 as f32 + 15.0 + v * 2.5, (c + 1) as f32 - v * 3.0 + 2.5, hx(0xc4ccd2), 0.35 * (1.0 - v)); }
             }
-            R::Lounge => {
-                // the spring falls down the rocks: a 3 px column of dashes, 6 px/s, a ring at its foot
-                let (wx, wt) = (x0 + 43, c + 4); let len = f - 4 - wt;
-                for x in wx..wx + 3 { for j in 0..(len / 4 + 1) { let y = (wt as f64 + (j * 4) as f64 + t * 6.0 + (x - wx) as f64 * 1.3).rem_euclid(len as f64) as i32 + wt; self.p1(x, y, if (j + x) % 3 == 0 { hx(0xcfeae6) } else { hx(0x8ac8c0) }); self.pa1(x, y + 1, hx(0x8ac8c0), 0.45); } }
-                // steam off the pool, always: three wisps rising over 4 s (heat doubles them)
-                let n = if cx.m.heat > 1.0 { 6 } else { 3 };
-                for j in 0..n { let v = ((t / 4.0) + j as f64 / n as f64).fract() as f32; let sx = x0 as f32 + 18.0 + (j as f32 * 37.0) % (x1 - x0 - 30) as f32 + (v * 6.0).sin() * 1.5; self.fpa(sx, (f - 6) as f32 - v * 14.0, hx(0xd8e4e4), 0.15 * (1.0 - v) * 2.0); self.fpa(sx + 0.5, (f - 6) as f32 - v * 14.0 - 0.5, hx(0xd8e4e4), 0.10 * (1.0 - v) * 2.0); }
-                let u = (t * 1.2).fract() as f32; let r = 2.0 + u * 4.0;
-                for dx in [-1.0f32, 1.0] { self.pa1((wx as f32 + 1.0 + dx * r) as i32, f - 5, hx(0xcfeae6), 0.8 * (1.0 - u)); }
-            }
+            R::Lounge => self.rw_spring_back(q),
             R::Dorm => {
                 let (lx, ly) = (x0 + 6, f - 2);
                 let pulse = 0.75 + 0.25 * (t * 0.5).sin() as f32; self.glow(lx as f32 + 1.0, (ly - 6) as f32, 12.0, hx(0xff9ac0), 0.18 * pulse);
@@ -565,17 +528,7 @@ impl Sc {
                     } }
                 for (i, sp2) in cx.in_room(R::Shop) { let n = cx.ags[i].procs; let sx = q.spots[sp2].0; if q.rise(sp2) > 0 || !matches!(q.kinds[sp2], Seat::Bench | Seat::Anvil) { continue; } for b in 0..n.min(2) as i32 { let bx = sx - 7 - b * 4; self.r(bx, f - 6, bx + 3, f - 3, COPPER[2]); self.p1(bx + 1, f - 7, COPPER[1]); let u = ((t * 0.6 + b as f64 * 0.41 + i as f64 * 0.13).fract()) as f32; self.lna((bx as f32 + 1.5 + (u * 5.0).sin(), (f - 8) as f32 - u * 6.0), (bx as f32 + 2.0 + (u * 5.0).sin(), (f - 9) as f32 - u * 6.0), hx(0xd8e0e4), 0.7, 0.5 * (1.0 - u)); } }
             }
-            R::Lounge => { // water over the soakers
-                let (px0, px1) = (x0 + 6, x1 - 6);
-                for y in f - 4..f + 3 { for x in px0..px1 { let surf = y == f - 4; let wv = ((x as f64 * 0.7 + t * 1.8).sin() * 0.5 + 0.5) as f32;
-                    if surf { if self.k == 2 { self.ra(x, y, x + 1, y + 1, hx(0x2f7a7a), 0.8); self.fine(x * 2, y * 2, if wv > 0.85 { hx(0xeaf8f4) } else { hx(0x8ac8c0) }); self.fine(x * 2 + 1, y * 2, if wv > 0.85 { hx(0xeaf8f4) } else { hx(0x8ac8c0) }); } else { self.pa1(x, y, if wv > 0.85 { hx(0xeaf8f4) } else { hx(0x8ac8c0) }, 0.9); } } else { self.pa1(x, y, hx(0x2f7a7a), 0.8); } } }
-                self.r(px0 - 2, f - 6, px0, f + 3, hx(0x7a8a8a)); self.r(px1, f - 6, px1 + 2, f + 3, hx(0x7a8a8a));
-                // steam wisps, slow
-                // (more of it as the machine heats: 2 wisps calm, 6 on fire)
-                let n = 2 + (cx.m.heat.clamp(0.0, 3.0) * 4.0 / 3.0).round() as i32; let sp = (px1 - px0 - 20) as f32 / n as f32;
-                for j in 0..n { let u = ((t * 0.18) + j as f64 / n as f64 + hsh(j, 77) as f64 * 0.3).fract() as f32; let x = px0 as f32 + 10.0 + j as f32 * sp + (u * 6.0).sin() * 2.0; let y = (f - 6) as f32 - u * 16.0; self.lna((x, y), (x + 1.0, y - 2.0), hx(0xe0f0f4), 0.8, 0.3 * (1.0 - u)); }
-                // a rubber duck that drifts
-                let dx = px0 as f32 + 4.0 + ((t * 0.05).sin() * 0.5 + 0.5) as f32 * (px1 - px0 - 10) as f32; self.r(dx as i32, f - 7, dx as i32 + 3, f - 5, hx(0xf0c840)); self.p1(dx as i32 + 2, f - 8, hx(0xf0c840)); self.p1(dx as i32 + 3, f - 8, hx(0xe07020)); }
+            R::Lounge => self.rw_spring_front(q, cx),
             R::Engine => { let _ = c; }
             R::Meet => { // the round map table, before the pair on the dais: their faces clear over it
                 let (tc, top) = map_table(q);

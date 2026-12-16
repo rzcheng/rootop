@@ -12,7 +12,10 @@ fn isle_bg_try() {
     }
 }
 /// paste the garden canvas at the top of the scene
-fn paste(s: &mut Sc, g: &Canvas, y0: i32) { for y in 0..g.h.min(s.cv.h - y0) { for x in 0..g.w.min(s.cv.w) { let c = g.px[(y * g.w + x) as usize]; s.cv.set(x, y + y0, c); } } }
+fn paste(s: &mut Sc, g: &Canvas, y0: i32) {
+    let n = g.w.min(s.cv.w) as usize;
+    for y in (-y0).max(0)..g.h.min(s.cv.h - y0) { let (a, b) = ((y * g.w) as usize, ((y + y0) * s.cv.w) as usize); s.cv.px[b..b + n].copy_from_slice(&g.px[a..a + n]); }
+}
 #[test]
 #[ignore]
 fn rw_lineup() {
@@ -36,7 +39,11 @@ include!("rw_art.rs");
 include!("rw_light.rs");
 include!("rw_earth.rs");
 include!("rw_vault.rs");
+include!("rw_kiln.rs");
 include!("rw_cab.rs");
 include!("rw_agents.rs");
+include!("rw_slate.rs");
+include!("rw_spring.rs");
+include!("rw_duo.rs");
 include!("rw_show.rs");
 include!("rw_live.rs");

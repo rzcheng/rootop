@@ -10,6 +10,12 @@
 //! averages, 80×24 … 200×60) it cuts the bytes handed to the terminal by 45–55% but leaves
 //! rootop's own CPU unchanged (the extra shared-memory objects cost what the bytes saved), and
 //! gives the terminal many more images to handle, so one image per frame stays the default.
+//!
+//! Patches (`Kitty::patched`, the Rootworks): most of that picture is still at any moment, with
+//! small things moving all over it, which any fixed grid cuts badly. One image holds the whole
+//! picture; each frame the changed cells are gathered into a few rectangles and laid over it as
+//! small images, each frame's above the last (`z` counts up, far below the text's). An image that
+//! newer ones have covered completely is reused for the next patch. See `Patches`.
 use super::canvas::Canvas;
 use ratatui::layout::Rect;
 use std::ffi::CString;
@@ -79,6 +85,107 @@ pub struct Kitty {
     /// eased share of grid blocks that changed per frame, and frames since the last switch
     busy: f32,
     hold: u32,
+    /// send only what changed, as small images over the first (`Kitty::patched`)
+    patch: Option<Patches>,
+}
+
+/// What a patched picture has on screen.
+#[derive(Default)]
+struct Patches {
+    /// the scene as last sent, 8-bit RGB (empty: nothing sent yet)
+    prev: Vec<u8>,
+    /// live images by slot: how many cells of the picture still show it (0: covered, free to reuse)
+    shown: Vec<u32>,
+    /// the slot each cell of the picture shows
+    owner: Vec<u16>,
+    /// cells held by all live images, covered or not (what the terminal keeps in memory)
+    held: Vec<u32>,
+    z: i32,
+    frame: u32,
+    /// what the images lying about have cost since the last whole picture (see `PATCH_LIVE`)
+    debt: u32,
+    /// this frame's changed cells, and the rectangles gathered from them
+    dirty: Vec<bool>,
+    rects: Vec<Rect>,
+}
+
+/// What an image costs the terminal, in cells of pixels: to send one, and to have one up, changed
+/// or not, in every frame. Measured in Ghostty (CPU per frame, 16x34-pixel cells): a cell 1.5 us,
+/// sending an image 50 us, each image on screen 30 us.
+const PATCH_SEND: u32 = 35;
+const PATCH_LIVE: u32 = 20;
+/// So two patches are worth joining when it adds fewer cells than this.
+const PATCH_COST: u32 = PATCH_SEND + PATCH_LIVE / 2;
+/// The first image's depth: above the cells' background, below the text, with a year of frames
+/// at 30 a second between it and the depth every other picture uses.
+const PATCH_Z: i32 = -1_000_000_000;
+
+/// A cell is sent again when a colour in it is more than this many of 255 levels off what is on
+/// screen: light that breathes over a whole room changes by one level here and there in every
+/// frame, which no one sees. It adds up against the sent picture, so it never drifts further off
+/// than this, and everything goes out exact once in this many frames.
+const PATCH_FAINT: u8 = 2;
+const PATCH_SWEEP: u32 = 48;
+
+/// Mark the cells (`N` bytes of a pixel row each) where two rows differ by more than `faint`.
+fn mark<const N: usize>(a: &[u8], b: &[u8], row: &mut [bool], faint: u8) {
+    for ((d, a), b) in row.iter_mut().zip(a.as_chunks::<N>().0).zip(b.as_chunks::<N>().0) {
+        if a != b && !*d {
+            *d = a.iter().zip(b).fold(0, |m, (a, b)| m.max(a.abs_diff(*b))) > faint;
+        }
+    }
+}
+
+/// Gather the changed cells (`dirty`, rows of `w`) into rectangles that cover them all, joining
+/// two whenever the cells that adds cost less than another image would.
+fn gather(dirty: &[bool], w: u16, out: &mut Vec<Rect>) {
+    let area = |r: &Rect| r.width as u32 * r.height as u32;
+    let join = |a: &Rect, b: &Rect| a.union(*b);
+    out.clear();
+    // each row's runs, joined to the nearest rectangle that still reaches down to it
+    let mut open = 0; // rectangles before this one ended too far up to join
+    for (y, row) in dirty.chunks(w as usize).enumerate() {
+        let y = y as u16;
+        while open < out.len() && out[open].bottom() as u32 + PATCH_COST < y as u32 {
+            open += 1;
+        }
+        let mut x = 0;
+        while x < w {
+            if !row[x as usize] {
+                x += 1;
+                continue;
+            }
+            let x0 = x;
+            while x < w && row[x as usize] {
+                x += 1;
+            }
+            let run = Rect { x: x0, y, width: x - x0, height: 1 };
+            let best = (open..out.len()).map(|i| (area(&join(&out[i], &run)) as i64 - area(&out[i]) as i64, i)).min();
+            match best {
+                Some((grow, i)) if grow <= (run.width as u32 + PATCH_COST) as i64 => out[i] = join(&out[i], &run),
+                _ => out.push(run),
+            }
+        }
+    }
+    // then any two that are cheaper as one, until none are
+    let mut i = 0;
+    while i < out.len() {
+        let mut j = i + 1;
+        let mut joined = false;
+        while j < out.len() {
+            let u = join(&out[i], &out[j]);
+            if area(&u) <= area(&out[i]) + area(&out[j]) + PATCH_COST {
+                out[i] = u;
+                out.swap_remove(j);
+                joined = true;
+            } else {
+                j += 1;
+            }
+        }
+        if !joined {
+            i += 1;
+        }
+    }
 }
 
 /// Auto tiling: pictures of at least this many output pixels (a Retina-sized garden), tiles of
@@ -152,7 +259,15 @@ impl Kitty {
             grid_h: vec![],
             busy: 1.0,
             hold: 0,
+            patch: None,
         }
+    }
+
+    /// A picture that sends only what changed, as small images over the first (`ROOTOP_TILE`
+    /// turns it off: a fixed tiling, or one image always).
+    pub fn patched(caps: Caps, id: u32) -> Self {
+        let patch = std::env::var("ROOTOP_TILE").is_err().then(Patches::default);
+        Kitty { patch, ..Kitty::new(caps, id) }
     }
 
     fn tile_id(&self, k: u32) -> u32 {
@@ -230,14 +345,28 @@ impl Kitty {
         // the scene as 8-bit RGB, once
         let n = (cv.w * cv.h) as usize;
         self.rgb.resize(n * 3, 0);
-        for (d, p) in self.rgb.as_chunks_mut::<3>().0.iter_mut().zip(cv.px.iter()) {
-            d[0] = p[0].clamp(0.0, 255.0) as u8;
-            d[1] = p[1].clamp(0.0, 255.0) as u8;
-            d[2] = p[2].clamp(0.0, 255.0) as u8;
+        for (d, p) in self.rgb.iter_mut().zip(cv.px.as_flattened()) {
+            *d = *p as u8; // (the cast holds it to 0..=255)
         }
         #[cfg(test)]
         prof.mark("kitty: to u8");
         let w3 = cv.w as usize * 3;
+        // (patches are cut on cell edges, so each cell must be a whole number of scene px)
+        let whole_cells = (cv.w as u32).is_multiple_of(area.width as u32) && (cv.h as u32).is_multiple_of(area.height as u32);
+        if !scene
+            && whole_cells
+            && let Some(mut p) = self.patch.take()
+        {
+            let r = self.show_patches(out, cv, area, &mut p);
+            self.patch = Some(p);
+            #[cfg(test)]
+            prof.mark("kitty: patches");
+            r?;
+            return out.flush();
+        }
+        if self.patch.as_ref().is_some_and(|p| !p.held.is_empty()) {
+            self.hide(out)?; // (it was patched until now: start clean)
+        }
         // auto tiling: measure how much of the picture moves, switch with hysteresis
         let auto = self.auto && !scene && iw * ih >= AUTO_MIN_PX;
         if auto {
@@ -270,7 +399,8 @@ impl Kitty {
             if t.sent && t.hash == h {
                 continue;
             }
-            let sent = self.send_tile(out, cv, i, iw, ih, scene)?;
+            let (id, cells) = (t.id, t.cells);
+            let sent = self.send_tile(out, cv, id, cells, -1, scene)?;
             #[cfg(test)]
             prof.mark("kitty: upscale+shm");
             if sent {
@@ -286,17 +416,117 @@ impl Kitty {
         out.flush()
     }
 
-    /// Transmit one tile through a fresh shared-memory object and place it. Returns false when
-    /// the shared memory could not be made (the tile is retried next frame).
-    fn send_tile<W: Write>(&mut self, out: &mut W, cv: &Canvas, i: usize, iw: u32, ih: u32, scene: bool) -> io::Result<bool> {
-        let t = &self.tiles[i];
-        let (tw, th) = if scene { (cv.w as u32, cv.h as u32) } else { (t.cells.width as u32 * self.cw, t.cells.height as u32 * self.ch) };
-        let (gx0, gy0) = ((t.cells.x - self.last_area.x) as u32 * self.cw, (t.cells.y - self.last_area.y) as u32 * self.ch);
+    /// Send what changed since the last frame (`self.rgb` holds this one).
+    fn show_patches<W: Write>(&mut self, out: &mut W, cv: &Canvas, area: Rect, p: &mut Patches) -> io::Result<()> {
+        let (w, h) = (area.width as usize, area.height as usize);
+        let (cpx, cpy) = (cv.w as usize / w * 3, cv.h as usize / h); // bytes across a cell, rows down it
+        let w3 = cv.w as usize * 3;
+        let fresh = p.prev.len() != self.rgb.len() || p.owner.len() != w * h || !self.tiles[0].sent;
+        p.dirty.clear();
+        p.dirty.resize(w * h, fresh);
+        if fresh {
+            p.owner.clear();
+            p.owner.resize(w * h, u16::MAX);
+            p.prev.resize(self.rgb.len(), 0);
+            p.shown.fill(0); // (whatever was up before is covered now, and goes below)
+        } else {
+            p.frame = p.frame.wrapping_add(1);
+            let faint = if p.frame.is_multiple_of(PATCH_SWEEP) { 0 } else { PATCH_FAINT };
+            for y in 0..h * cpy {
+                let (a, b) = (&self.rgb[y * w3..(y + 1) * w3], &p.prev[y * w3..(y + 1) * w3]);
+                if a != b {
+                    let row = &mut p.dirty[y / cpy * w..(y / cpy + 1) * w];
+                    match cpx {
+                        12 => mark::<12>(a, b, row, faint), // HD: 4 px across a cell
+                        6 => mark::<6>(a, b, row, faint),   // standard: 2
+                        _ => row.iter_mut().zip(a.chunks_exact(cpx)).zip(b.chunks_exact(cpx)).for_each(|((d, a), b)| *d |= a != b),
+                    }
+                }
+            }
+        }
+        gather(&p.dirty, area.width, &mut p.rects);
+        if p.rects.is_empty() {
+            return Ok(());
+        }
+        let cells = |r: &Rect| r.width as u32 * r.height as u32;
+        let all = (w * h) as u32;
+        // the whole picture instead when that costs less: now, or over the frames since the last
+        // one (images that only show a cell or two any more pile up and are drawn in each frame)
+        let held: u32 = p.held.iter().sum();
+        let live = p.shown.iter().filter(|&&n| n > 0).count() as u32;
+        p.debt += live.saturating_sub(2 * p.rects.len() as u32) * PATCH_LIVE;
+        let cost: u32 = p.rects.iter().map(|r| cells(r) + PATCH_SEND).sum();
+        if fresh || cost > all || p.debt > all || held > all * 3 || p.z > -1000 {
+            p.rects.clear();
+            p.rects.push(Rect { x: 0, y: 0, width: area.width, height: area.height });
+        }
+        let whole = p.rects.len() == 1 && cells(&p.rects[0]) == all;
+        // (a whole picture starts the depth over: what it covers is removed right after it)
+        p.z = if whole { PATCH_Z } else { p.z + 1 };
+        // images nothing shows any more at the end of the last frame are free
+        let free: Vec<usize> = (0..p.shown.len()).filter(|&i| p.shown[i] == 0).collect();
+        let mut free = free.into_iter();
+        let mut ok = true;
+        for k in 0..p.rects.len() {
+            let r = p.rects[k];
+            let slot = free.next().unwrap_or_else(|| {
+                p.shown.push(0);
+                p.held.push(0);
+                p.shown.len() - 1
+            });
+            let at = Rect { x: area.x + r.x, y: area.y + r.y, ..r };
+            if !self.send_tile(out, cv, self.tile_id(slot as u32), at, p.z, false)? {
+                ok = false; // no shared memory just now: those cells stay changed (below)
+                continue;
+            }
+            p.held[slot] = cells(&r);
+            for y in r.y as usize..r.bottom() as usize {
+                for o in &mut p.owner[y * w + r.x as usize..y * w + r.right() as usize] {
+                    if *o != u16::MAX {
+                        p.shown[*o as usize] -= 1;
+                    }
+                    *o = slot as u16;
+                }
+                p.shown[slot] += r.width as u32;
+            }
+            let x3 = cpx / 3 * 3;
+            for y in r.y as usize * cpy..r.bottom() as usize * cpy {
+                let span = y * w3 + r.x as usize * x3..y * w3 + r.right() as usize * x3;
+                p.prev[span.clone()].copy_from_slice(&self.rgb[span]);
+            }
+        }
+        self.placed |= ok;
+        self.tiles[0].sent |= ok;
+        if whole && ok {
+            p.debt = 0;
+            for i in 0..p.shown.len() {
+                if p.shown[i] == 0 && p.held[i] > 0 {
+                    write!(out, "\x1b_Ga=d,d=I,i={},q=2\x1b\\", self.tile_id(i as u32))?;
+                    p.held[i] = 0;
+                }
+            }
+        }
+        Ok(())
+    }
+
+    /// Every image id on screen.
+    fn placed_ids(&self) -> Vec<u32> {
+        match &self.patch {
+            Some(p) if !p.held.is_empty() => (0..p.held.len()).filter(|&i| p.held[i] > 0).map(|i| self.tile_id(i as u32)).collect(),
+            _ => self.tiles.iter().map(|t| t.id).collect(),
+        }
+    }
+
+    /// Transmit a rectangle of cells (absolute) through a fresh shared-memory object and place
+    /// it. Returns false when the shared memory could not be made (retried next frame).
+    fn send_tile<W: Write>(&mut self, out: &mut W, cv: &Canvas, id: u32, cells: Rect, z: i32, scene: bool) -> io::Result<bool> {
+        let (tw, th) = if scene { (cv.w as u32, cv.h as u32) } else { (cells.width as u32 * self.cw, cells.height as u32 * self.ch) };
+        let (gx0, gy0) = ((cells.x - self.last_area.x) as u32 * self.cw, (cells.y - self.last_area.y) as u32 * self.ch);
         let size = (tw * th * 3) as usize;
         self.seq = self.seq.wrapping_add(1);
         // unique per picture: the garden and the tower count frames separately (macOS caps
         // shm names at 31 bytes; this stays under 30)
-        let name = format!("/rootop-{}-{}-{}", std::process::id(), t.id, self.seq % 1_000_000);
+        let name = format!("/rootop-{}-{}-{}", std::process::id(), id, self.seq % 1_000_000);
         let cname = CString::new(name.clone()).unwrap();
         let w3 = cv.w as usize * 3;
         self.row.resize(tw as usize * 3, 0);
@@ -320,7 +550,6 @@ impl Kitty {
             // nearest-neighbour upscale with the picture's global mapping: one source row is built
             // once and copied for each output row it covers
             let mut last_sy = u32::MAX;
-            let _ = (iw, ih);
             for y in 0..th as usize {
                 let sy = if scene { y as u32 } else { self.ymap[gy0 as usize + y] };
                 if sy != last_sy {
@@ -341,16 +570,16 @@ impl Kitty {
             }
             libc::munmap(map, size);
         }
-        // save cursor, move to the tile, transmit+place (z=-1: under the text, so labels and pills
+        // save cursor, move to the tile, transmit+place (z<0: under the text, so labels and pills
         // drawn as cells stay readable), restore cursor. q=2: no replies.
         write!(
             out,
-            "\x1b7\x1b[{};{}H\x1b_Ga=T,i={},p=1,f=24,t=s,s={tw},v={th},c={},r={},S={size},C=1,q=2,z=-1;{}\x1b\\\x1b8",
-            t.cells.y + 1,
-            t.cells.x + 1,
-            t.id,
-            t.cells.width,
-            t.cells.height,
+            "\x1b7\x1b[{};{}H\x1b_Ga=T,i={},p=1,f=24,t=s,s={tw},v={th},c={},r={},S={size},C=1,q=2,z={z};{}\x1b\\\x1b8",
+            cells.y + 1,
+            cells.x + 1,
+            id,
+            cells.width,
+            cells.height,
             b64(name.as_bytes())
         )?;
         Ok(true)
@@ -366,13 +595,16 @@ impl Kitty {
     /// Remove the picture (view without a garden, exit).
     pub fn hide<W: Write>(&mut self, out: &mut W) -> io::Result<()> {
         if self.placed {
-            for id in self.tiles.iter().map(|t| t.id).chain(std::mem::take(&mut self.stale)) {
+            for id in self.placed_ids().into_iter().chain(std::mem::take(&mut self.stale)) {
                 write!(out, "\x1b_Ga=d,d=I,i={id},q=2\x1b\\")?;
             }
             out.flush()?;
             self.placed = false;
             for t in self.tiles.iter_mut() {
                 t.sent = false;
+            }
+            if let Some(p) = &mut self.patch {
+                *p = Patches::default();
             }
         }
         Ok(())
@@ -590,6 +822,103 @@ mod tests {
         cv.set(0, 0, [7.0, 7.0, 7.0]);
         let s = frame(&mut k, &cv);
         assert_eq!(s.matches("a=T").count(), 1, "one image while busy");
+    }
+
+    /// A patched picture, drawn as a terminal stacks it (by depth, then id), is the exact picture
+    /// after every frame: still ones, small movers all over, a burst, a resize and a hide.
+    #[test]
+    fn patches_stack_up_to_the_exact_picture_and_cost_little() {
+        let caps = Caps { graphics: true, cell_w: 6, cell_h: 12, hd: false };
+        let mut k = Kitty { patch: Some(Patches::default()), ..Kitty::new(caps, 7396) };
+        // id → (depth, cells, pixels)
+        let mut term: std::collections::BTreeMap<u32, (i32, Rect, Vec<u8>)> = Default::default();
+        let mut seed = 5u32;
+        let mut rnd = |n: i32| {
+            seed = seed.wrapping_mul(1664525).wrapping_add(1013904223);
+            (seed >> 8) as i32 % n
+        };
+        let mut area = Rect { x: 2, y: 1, width: 60, height: 24 };
+        let mut cv = Canvas::new(240, 192);
+        let (mut sent, mut most) = (0usize, 0);
+        for f in 0..260 + PATCH_SWEEP as i32 {
+            if f == 200 {
+                area = Rect { x: 0, y: 1, width: 50, height: 30 };
+                cv = Canvas::new(200, 240);
+            }
+            // the last frames are still: the picture is exact by the end of them
+            let still = f >= 260 + PATCH_SWEEP as i32 - 1;
+            if f < 260 && f % 3 == 0 {
+                // a light that breathes over a quarter of it, a level or so a frame
+                for i in 0..cv.w * cv.h / 4 {
+                    let c = cv.get(i % cv.w, i / cv.w);
+                    cv.set(i % cv.w, i / cv.w, [c[0], c[1], 20.0 + (f % 40) as f32 * 0.6]);
+                }
+            }
+            // movers: a few blobs that wander, and now and then a band that changes all at once
+            for b in 0..if f < 260 { 6 } else { 0 } {
+                let (x, y) = ((b * 37 + f * (b % 3)) % (cv.w - 12), (b * 31 + f / 2) % (cv.h - 12));
+                for _ in 0..40 {
+                    cv.set(x + rnd(12), y + rnd(12), [rnd(256) as f32, rnd(256) as f32, 9.0]);
+                }
+            }
+            if f % 50 == 49 {
+                (0..cv.w * cv.h * 9 / 10).for_each(|i| cv.set(i % cv.w, i / cv.w, [f as f32 % 200.0, (i % 90) as f32, 3.0]));
+            }
+            let mut out = vec![];
+            if f == 120 {
+                k.hide(&mut out).unwrap();
+                let s = String::from_utf8(std::mem::take(&mut out)).unwrap();
+                term.retain(|id, _| !s.contains(&format!("i={id},q=2")));
+                assert!(term.is_empty(), "hide leaves nothing up: {:?}", term.keys());
+            }
+            k.show(&mut out, &cv, area).unwrap();
+            let s = String::from_utf8_lossy(&out).to_string();
+            let iw = area.width as usize * 6;
+            for part in s.split("\x1b_G").skip(1).map(|p| p.split("\x1b\\").next().unwrap()) {
+                let num = |key: &str| {
+                    part.split([',', ';']).find_map(|f| f.strip_prefix(key)).and_then(|v| v.split('\x1b').next()).map(|v| v.parse::<i64>().unwrap())
+                };
+                let id = num("i=").unwrap() as u32;
+                if part.starts_with("a=d") {
+                    assert!(term.remove(&id).is_some());
+                    continue;
+                }
+                let at = s.find(part).unwrap();
+                let pos = s[..at].rsplit("\x1b[").next().unwrap().split('H').next().unwrap();
+                let (r, c) = pos.split_once(';').map(|(a, b)| (a.parse::<u16>().unwrap(), b.parse::<u16>().unwrap())).unwrap();
+                let cells = Rect { x: c - 1, y: r - 1, width: num("c=").unwrap() as u16, height: num("r=").unwrap() as u16 };
+                let mut pic = vec![0u8; iw * area.height as usize * 12 * 3];
+                let one = format!("\x1b7\x1b[{pos}H\x1b_G{part}\x1b\\");
+                composite(one.as_bytes(), &k, area, &mut pic);
+                term.insert(id, (num("z=").unwrap() as i32, cells, pic));
+                sent += if f % 50 == 49 || f == 0 { 0 } else { cells.area() as usize };
+            }
+            most = most.max(term.len());
+            let mut pic = vec![0u8; iw * area.height as usize * 12 * 3];
+            let mut up: Vec<_> = term.iter().collect();
+            up.sort_by_key(|(id, t)| (t.0, **id));
+            for (_, (z, c, p)) in up {
+                assert!((i32::MIN / 2..0).contains(z), "under the text, over the background: {z}");
+                for y in (c.y - area.y) as usize * 12..(c.bottom() - area.y) as usize * 12 {
+                    let span = (y * iw + (c.x - area.x) as usize * 6) * 3..(y * iw + (c.right() - area.x) as usize * 6) * 3;
+                    pic[span.clone()].copy_from_slice(&p[span]);
+                }
+            }
+            for (i, p) in pic.as_chunks::<3>().0.iter().enumerate() {
+                let (x, y) = (i % iw, i / iw);
+                let c = cv.get((x * cv.w as usize / iw) as i32, (y * cv.h as usize / (area.height as usize * 12)) as i32);
+                let off = p.iter().zip(c).map(|(a, b)| a.abs_diff(b as u8)).max().unwrap();
+                assert!(off <= if still { 0 } else { PATCH_FAINT }, "frame {f}: pixel {x},{y} is {off} off");
+            }
+        }
+        assert!(sent < 260 * 60 * 24 / 5, "a fifth of the picture a frame at most: {}", sent / 260);
+        assert!(most < 120, "{most} images up at once");
+        // nothing changed: nothing sent
+        for _ in 0..PATCH_SWEEP {
+            let mut out = vec![];
+            k.show(&mut out, &cv, area).unwrap();
+            assert!(out.is_empty());
+        }
     }
 
     /// Unlink the shared memory named in kitty output (no terminal reads it in tests).

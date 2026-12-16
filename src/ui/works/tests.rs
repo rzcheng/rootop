@@ -163,12 +163,32 @@ fn works_motion() {
     let pal = Palette { truecolor: true, light: false };
     let area = Rect { x: 0, y: 0, width: size.0, height: size.1 };
     let mut v = View::default();
+    let mut who: Option<[String; 2]> = None;
     let mut i = 0;
     let mut t = at;
     while t < at + dur {
         let mut c = crowd(T0 + t);
         if let Some(n) = waiters {
             demo::set_waiters(&mut c.s, n, T0 + at);
+        }
+        // (WORKS_IDLE=n: n with nothing to do; WORKS_DUET=k: their scenes are number k;
+        // WORKS_BREAK=secs: that long into the run the left one of the first scene is asked
+        // for, WORKS_BREAK_R=secs: the right one gets work)
+        if let Some(n) = std::env::var("WORKS_IDLE").ok().and_then(|v| v.parse().ok()) {
+            demo::set_idle(&mut c.s, n, T0 + at);
+        }
+        crate::ui::lab::rw::only_duet(std::env::var("WORKS_DUET").ok().and_then(|v| v.parse().ok()));
+        if let Some(d) = v.live.duets(t).first() {
+            who.get_or_insert(d.0.clone());
+        }
+        for (key, j, to) in [("WORKS_BREAK", 0, crate::tokens::AgentState::Waiting), ("WORKS_BREAK_R", 1, crate::tokens::AgentState::Working)] {
+            let cut = num(key, f64::MAX);
+            if t - at >= cut
+                && let Some(x) = who.as_ref().and_then(|w| c.s.iter_mut().find(|x| x.id == w[j]))
+            {
+                (x.state, x.state_since, x.last_ts) = (to, T0 + at + cut, T0 + at + cut);
+                x.activity = crate::tokens::state::Activity::Writing;
+            }
         }
         let mut buf = Buffer::empty(area);
         let mut inp = inputs(&c, T0 + t, (true, hd), t);
@@ -386,19 +406,26 @@ fn frame_full(c: &Crowd, v: &mut View, (w, h): (u16, u16), hd: bool, t: f64, gar
 #[ignore]
 fn works_bench() {
     let c = crowd(T0 + 30.0);
-    let cases = [((200u16, 53u16), false), ((200, 53), true), ((120, 38), false), ((120, 38), true), ((240, 66), true)];
+    let cases = [((128u16, 72u16), false), ((128, 72), true), ((200, 53), false), ((200, 53), true), ((120, 38), false), ((120, 38), true), ((240, 66), true)];
     for (garden, heat) in [(false, 1.0f32), (true, 3.0)] {
         for (size, hd) in cases {
             let g = if garden { sky(size.0, size.1, hd) } else { None };
             let mut v = View::default();
             frame_full(&c, &mut v, size, hd, 30.0, g.as_ref(), heat);
             let n = 200;
-            let t0 = std::time::Instant::now();
+            // thread CPU, not wall time: what else the machine is doing doesn't change it much
+            let t0 = crate::ui::thread_cpu();
             for k in 0..n {
                 frame_full(&c, &mut v, size, hd, 30.0 + k as f64 / 8.0, g.as_ref(), heat);
             }
-            let ms = t0.elapsed().as_secs_f64() * 1000.0 / n as f64;
-            println!("BENCH works {}x{} {}{}: {ms:.2} ms/frame", size.0, size.1, if hd { "HD" } else { "std" }, if garden { " +garden heat 3" } else { "" });
+            let ms = (crate::ui::thread_cpu() - t0) * 1000.0 / n as f64;
+            println!(
+                "BENCH works {}x{} {}{}: {ms:.2} ms CPU/frame",
+                size.0,
+                size.1,
+                if hd { "HD" } else { "std" },
+                if garden { " +garden heat 3" } else { "" }
+            );
             crate::ui::lab::rw::prof_dump();
         }
     }
@@ -670,7 +697,7 @@ fn no_prop_covers_a_face() {
     demo::set_waiters(&mut c.s, 9, T0 + 30.0);
     for size in [(200u16, 53u16), (120, 38)] {
         for hd in [true, false] {
-            let mut v = View::default();
+            let mut v = View { keep: true, ..View::default() };
             for j in 0..3 {
                 frame(&c, &mut v, size, (true, hd), 30.0 + j as f64 * 0.125);
             }
@@ -742,7 +769,7 @@ fn night_is_another_picture() {
         let shot = |hour: f64| {
             let pal = Palette { truecolor: true, light: false };
             let area = Rect { x: 0, y: 0, width: 128, height: 72 };
-            let mut v = View::default();
+            let mut v = View { keep: true, ..View::default() };
             for j in 0..2 {
                 let t = 30.0 + j as f64 * 0.125;
                 let mut buf = Buffer::empty(area);
@@ -787,7 +814,7 @@ fn night_is_another_picture() {
 #[test]
 fn the_engine_runs_on_its_own() {
     let c = crowd(T0 + 30.0);
-    let mut v = View::default();
+    let mut v = View { keep: true, ..View::default() };
     let mut frames = vec![];
     for j in 0..8 {
         frame(&c, &mut v, (200, 53), (true, true), 30.0 + j as f64 * 0.25);
@@ -1015,4 +1042,179 @@ fn works_dorm_sheet() {
             crate::render::buffer_mvg(&format!("{dir}/dorm-{}-{i}.mvg", if hd { "hd" } else { "sd" }), &buf, &imgs, &font).unwrap();
         }
     }
+}
+
+/// The crowd with `n` of them at rest, and the view's scene number `k` set on.
+fn at_rest(n: usize, t0: f64) -> Crowd {
+    let mut c = crowd(T0 + t0);
+    demo::set_idle(&mut c.s, n, T0 + t0);
+    c
+}
+
+/// Runs the scene until a duet is `into` seconds in (or fails), and returns the time.
+fn until_duet(c: &Crowd, v: &mut View, look: (bool, bool), t0: f64, into: f64) -> (f64, [String; 2]) {
+    for j in 0..60 {
+        let t = t0 + j as f64 * 0.4;
+        frame(c, v, (120, 38), look, t);
+        if let Some(d) = v.live.duets(t).first().cloned() {
+            frame(c, v, (120, 38), look, d.2 + into);
+            return (d.2 + into, d.0);
+        }
+    }
+    panic!("no scene in 20 s");
+}
+
+/// Idle neighbours have short scenes together: one at a time in a room, each a few seconds, with
+/// a rest between, all five of them sooner or later, and the same ones whatever order the
+/// sessions come in and however often the data is read again.
+#[test]
+fn idle_neighbours_play_one_pair_at_a_time() {
+    let run = |shuffle: bool, dt: f64| {
+        let mut c = at_rest(8, 30.0);
+        let mut v = View::default();
+        let mut seen: Vec<([String; 2], &'static str, f64)> = vec![];
+        let mut quiet = 0;
+        for j in 0..(90.0 / dt) as usize {
+            let t = 30.0 + j as f64 * dt;
+            if shuffle {
+                c.s.rotate_left(1);
+            }
+            frame(&c, &mut v, (128, 72), (true, false), t);
+            let d = v.live.duets(t);
+            assert!(d.len() <= 1, "one room of them: one scene at a time");
+            quiet += d.is_empty() as usize;
+            for (who, k, t0, _, _) in d {
+                if seen.last().is_none_or(|s| s.2 != t0) {
+                    assert!(seen.last().is_none_or(|s| s.1 != k || s.0 != who), "a pair does not repeat itself");
+                    seen.push((who, k, t0));
+                }
+            }
+        }
+        assert!(seen.len() >= 5, "{seen:?}");
+        assert!(quiet as f64 * dt > 20.0, "they rest between scenes");
+        seen.into_iter().map(|s| (s.0, s.1)).collect::<Vec<_>>()
+    };
+    let a = run(false, 0.1);
+    assert_eq!(a, run(true, 0.1));
+    let kinds: std::collections::HashSet<_> = a.iter().map(|s| s.1).collect();
+    assert!(kinds.len() >= 3, "{kinds:?}");
+}
+
+/// Only the idle are in a scene: never anyone who works, waits, naps or is in trouble.
+#[test]
+fn only_the_idle_are_in_a_scene() {
+    let mut v = View::default();
+    for j in 0..900 {
+        let t = 30.0 + j as f64 * 0.1;
+        let c = crowd(T0 + t);
+        frame(&c, &mut v, (128, 72), (true, false), t);
+        for (who, _, _, over, _) in v.live.duets(t) {
+            for id in who.iter().filter(|_| !over) {
+                let s = c.s.iter().find(|s| s.id == *id).unwrap();
+                assert_eq!(s.state, crate::tokens::AgentState::Idle, "{id} at {t}");
+            }
+        }
+    }
+}
+
+/// A scene can be cut short at any moment, by either of the two, for any reason: the one called
+/// away shows its new state in that very frame, nobody jumps, whoever stays goes back to its own
+/// pastime, and within half a second nothing of the scene is left.
+#[test]
+fn a_scene_can_be_left_at_any_moment() {
+    use crate::tokens::AgentState;
+    use crate::tokens::state::Activity;
+    for kind in 0..5 {
+        crate::ui::lab::rw::only_duet(Some(kind));
+        for (n, into) in [0.05, 0.3, 0.9, 1.6, 2.3, 3.1, 4.0, 4.9, 5.7, 6.6, 7.5, 8.2].into_iter().enumerate() {
+            for me in 0..2 {
+                let mut c = at_rest(8, 30.0);
+                let mut v = View::default();
+                let look = (true, n % 2 == 1);
+                let (t0, who) = until_duet(&c, &mut v, look, 30.0, into);
+                let what = format!("scene {kind}, {into} s in, number {me} leaves");
+                // called away: it asks, gets work, or is gone
+                let i = c.s.iter().position(|s| s.id == who[me]).unwrap();
+                let why = (n + me + kind) % 3;
+                match why {
+                    0 => (c.s[i].state, c.s[i].state_since) = (AgentState::Waiting, T0 + t0),
+                    1 => (c.s[i].state, c.s[i].activity, c.s[i].last_ts, c.s[i].log_ts) = (AgentState::Working, Activity::Writing, T0 + t0, T0 + t0),
+                    _ => {
+                        c.s.remove(i);
+                    }
+                }
+                let mut last: Vec<_> = who.iter().map(|id| v.live.drawn_at(id)).collect();
+                let mut level = v.live.duets(t0)[0].4;
+                let seat = v.live.sprite(&who[1 - me], t0).unwrap();
+                for j in 1..26 {
+                    let t = t0 + j as f64 * 0.04;
+                    frame(&c, &mut v, (120, 38), look, t);
+                    let d = v.live.duets(t).into_iter().find(|d| d.0 == who);
+                    if j == 1 {
+                        assert!(d.as_ref().is_none_or(|d| d.3), "{what}: over at once");
+                        if why < 2 {
+                            assert_eq!(v.live.doing(&who[me], t), Some(if why == 0 { "wait" } else { "work" }), "{what}: no delay");
+                        }
+                    }
+                    let now = d.as_ref().map_or(0.0, |d| d.4);
+                    assert!(now <= level + if j == 1 { 0.14 } else { 1e-3 } && level - now < 0.25, "{what}: it goes evenly, {level} to {now}");
+                    level = now;
+                    for (z, id) in who.iter().enumerate() {
+                        let p = v.live.drawn_at(id);
+                        if let (Some(a), Some(b)) = (last[z], p) {
+                            // (a walk is at most 2 px a frame at this pace)
+                            assert!((a.0 - b.0).abs() <= 2.6 && (a.1 - b.1).abs() <= 2.6, "{what}: {id} jumps from {a:?} to {b:?} at +{:.2}", t - t0);
+                        }
+                        last[z] = p;
+                    }
+                    if j >= 12 {
+                        assert!(d.is_none(), "{what}: nothing of it is left");
+                    }
+                }
+                // (the one left stays in its seat)
+                assert_eq!(v.live.sprite(&who[1 - me], t0 + 1.0).map(|s| (s.0, s.1)), Some((seat.0, seat.1)), "{what}");
+            }
+        }
+    }
+    crate::ui::lab::rw::only_duet(None);
+}
+
+/// What they handle in a scene covers neither of their faces.
+#[test]
+fn a_scene_covers_no_face() {
+    for kind in 0..5 {
+        crate::ui::lab::rw::only_duet(Some(kind));
+        for hd in [true, false] {
+            let c = at_rest(8, 30.0);
+            let mut v = View { keep: true, ..View::default() };
+            let (t0, who) = until_duet(&c, &mut v, (true, hd), 30.0, 0.5);
+            let seats: Vec<f32> = who.iter().map(|id| v.live.sprite(id, t0).unwrap().0).collect();
+            let k = if hd { 2 } else { 1 };
+            for j in 0..80 {
+                let t = t0 + j as f64 * 0.1;
+                crate::ui::lab::rw::faces_drawn();
+                frame(&c, &mut v, (120, 38), (true, hd), t);
+                let faces = crate::ui::lab::rw::faces_drawn();
+                let full = v.live.cv.px.clone();
+                crate::ui::lab::rw::bare_agents(true);
+                frame(&c, &mut v, (120, 38), (true, hd), t);
+                crate::ui::lab::rw::bare_agents(false);
+                let w = v.live.cv.w;
+                for &(ex, ey) in faces.iter().filter(|f| seats.iter().any(|x| (f.0 as f32 / k as f32 - x).abs() < 4.0)) {
+                    let at = |p: &[[f32; 3]]| {
+                        (ey - k..ey + 4 * k)
+                            .flat_map(|y| (ex - 4 * k..ex + 4 * k).map(move |x| (y, x)))
+                            .map(|(y, x)| p[(y * w + x) as usize])
+                            .collect::<Vec<_>>()
+                    };
+                    let (a, b) = (at(&full), at(&v.live.cv.px));
+                    let off = a.iter().zip(&b).filter(|(a, b)| (0..3).any(|i| (a[i] - b[i]).abs() > 24.0)).count();
+                    // (a ring on the water may touch a chin)
+                    let most = a.len() * 3 / 20;
+                    assert!(off <= most, "scene {kind} hd={hd} {:.1} s in: {off} of {} px of the face at ({}, {})", t - t0 + 0.5, a.len(), ex / k, ey / k);
+                }
+            }
+        }
+    }
+    crate::ui::lab::rw::only_duet(None);
 }
