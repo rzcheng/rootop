@@ -227,7 +227,7 @@ impl Play {
         self.touched = f64::NAN;
     }
     /// Every letter typed is part of a name to find.
-    pub(super) fn typing(&self) -> bool {
+    pub fn typing(&self) -> bool {
         self.find.is_some()
     }
     fn begin(&mut self, a: Act) {

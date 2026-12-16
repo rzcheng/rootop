@@ -144,7 +144,7 @@ impl Sc {
             Show::Dark(..) => {}
         } }
         for i in 0..self.play.bits.len() { let (Some(b), Some((x, y, lie))) = (self.play.bits[i], self.head_at(cx, i)) else { continue };
-            match b { Bit::Pat(s) => self.pat(cx, i, s, (x, y, lie)), Bit::Cup => self.cup(cx, i, (x, y, lie)), Bit::Wave(_) => {} } }
+            match b { Bit::Pat(s) => self.patted(cx, i, s, (x, y, lie)), Bit::Cup => self.cup_and_moon(cx, i, (x, y, lie)), Bit::Wave(_) => {} } }
     }
 
     /// Sound, going out from a point: a thin broken ring `r` across, gone at `far`.
@@ -209,7 +209,7 @@ impl Sc {
     }
 
     /// A hand comes down and pats worker `i`'s head three times; what it thinks of that floats up.
-    fn pat(&mut self, cx: &Cx, i: usize, s: f32, (x, y, lie): (f32, f32, f32)) {
+    fn patted(&mut self, cx: &Cx, i: usize, s: f32, (x, y, lie): (f32, f32, f32)) {
         if !(0.0..Play::PAT).contains(&s) { return; }
         let come = sstep((s / 0.3).clamp(0.0, 1.0)); let go = sstep(((s - 1.5) / 0.5).clamp(0.0, 1.0)); let a = come * (1.0 - go); let hd = self.k == 2;
         let hy = y - 6.5 - 5.0 * (1.0 - come) - 6.0 * go - 2.5 * (1.0 - pat_down(s)) + lie;
@@ -224,7 +224,7 @@ impl Sc {
     }
 
     /// Put off: a cup that steams by its side, and a thin moon over its shoulder.
-    fn cup(&mut self, cx: &Cx, i: usize, (x, y, lie): (f32, f32, f32)) {
+    fn cup_and_moon(&mut self, cx: &Cx, i: usize, (x, y, lie): (f32, f32, f32)) {
         let a = &cx.ats[i]; let t = self.t as f32; let bob = if self.calm { 0.0 } else { (t * 1.1).sin() * 0.5 };
         let moon = [('a', hx(0xdce8ff)), ('b', hx(0x8ea8dc))]; self.glow(x - 8.0, y + 2.0 + bob, 5.0, hx(0x9cb8f0), 0.16); self.pixels(SLIVER, (x - 9.5, y + 0.5 + bob), 0.95, &moon);
         if a.st != St::Parked || lie > 0.5 { return; }
