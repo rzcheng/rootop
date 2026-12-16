@@ -40,7 +40,7 @@ fn rw_frame(s: &mut Sc, rw: &Rw, sim: &Sim, ags: &[Ag], m: &Mach, gcv: &Canvas, 
     let ats: Vec<At> = (0..ags.len()).map(|i| sim.at(i, t)).collect();
     let (mut ask, mut turn, mut subs) = (0, 0, 0u16);
     for (i, a) in ats.iter().enumerate() { if a.act == Act::Wait && a.st != St::Out { if ags[i].wk == Wk::Ask { ask += 1 } else { turn += 1 } } if a.st == St::Parked && a.room == rmap(rw.z, R::Meet) && a.act == Act::Work { subs += ags[i].s.sub; } }
-    let mut cx = Cx { t0, rw, sim, ags, ats: &ats, m, t, ask, turn, oldest: 0.0, subs, chalk: chalker(rw, ags, &ats).map_or((0, 0, 0.0), |w| (w.0, w.1, 1.0)), duos: &[] };
+    let mut cx = Cx { t0, rw, sim, ags, ats: &ats, m, t, ask, turn, oldest: 0.0, subs, chalk: chalker(rw, ags, &ats).map_or((0, 0, 0.0), |w| (w.0, w.1, 1.0)), duos: &[], mood: &[] };
     cx.oldest = (0..ags.len()).filter(|&i| ats[i].act == Act::Wait && ats[i].st != St::Out).map(|i| cx.wait_age(i)).fold(0.0, f64::max);
     for q in &rw.rooms { s.rw_chamber2(q); s.rw_frame2(q); s.rw_room_static(q, rw); s.rw_room_anim(q, &cx); s.rw_room_lamps(q); }
     s.rw_shafts(rw);
@@ -159,7 +159,7 @@ fn rw_checks() {
 fn rw_text(name: &str, cols: i32, rows: i32) -> Sc {
     let c = rw_cast(name, Sz4::Full); let rw = rw_full(43); let sim = Sim::new(rw.world(), c.who.clone()); let t = 100.0;
     let ats: Vec<At> = (0..c.ags.len()).map(|i| sim.at(i, t)).collect(); let gcv = Canvas::new(2, 2); let _ = gcv;
-    let cx = Cx { t0: t, rw: &rw, sim: &sim, ags: &c.ags, ats: &ats, m: &c.m, t, ask: 0, turn: 0, oldest: 0.0, subs: 0, chalk: (0, 0, 0.0), duos: &[] };
+    let cx = Cx { t0: t, rw: &rw, sim: &sim, ags: &c.ags, ats: &ats, m: &c.m, t, ask: 0, turn: 0, oldest: 0.0, subs: 0, chalk: (0, 0, 0.0), duos: &[], mood: &[] };
     let mut s = Sc::new(cols, rows - 1, 1, false, t); s.top = 1; s.strip = 0; for p in s.cv.px.iter_mut() { *p = PAGE; }
     let waits: Vec<(usize, f64)> = tickets(&cx).into_iter().map(|i| (i, cx.wait_age(i))).collect();
     let mut x = s.pt(1, 0, "rootop", LEAF_T) + 2; x = s.pt(x, 0, "lab", MINT) + 3; x = s.pt(x, 0, &format!("{} agents", c.ags.len()), SEC) + 3;

@@ -28,7 +28,7 @@ fn rw_lineup() {
         let poses = [STAND, Pz { la: 235, ra: -55, ..STAND }, Pz { gaze: 2, fl: (1, 2), la: 145, ra: 35, ..STAND }, Pz { sit: true, shut: true, ..STAND }, Pz { ra: -95, la: 130, ..STAND }];
         for (i, kd) in kinds.iter().enumerate() { for (j, pz) in poses.iter().enumerate() {
             let x = 12 + j as i32 * 16 + i as i32 * 0; let y = 76 + i as i32 * 15;
-            let d = actor_s(*kd, *pz, k); d.spr.blit_at(&mut s.cv, x * k, y * k, None, 1.0);
+            doll(*kd, *pz, look_by(j as u32), k).blit(&mut s.cv, x * k, y * k, 1.0, &dye(NO_HUE), &Glim::PLAIN);
             let d2 = actor(*kd, *pz, k); d2.spr.blit_at(&mut s.cv, (110 + j as i32 * 26 + (i as i32 % 2) * 0) * k, (if i < 2 { 84 + i as i32 * 32 } else { 84 + (i as i32 - 2) * 32 }) * k, None, 1.0);
         } }
         s.write(&out_dir().join(format!("lineup-{k}.ppm")));
@@ -42,6 +42,7 @@ include!("rw_vault.rs");
 include!("rw_kiln.rs");
 include!("rw_still.rs");
 include!("rw_cab.rs");
+include!("rw_folk.rs");
 include!("rw_agents.rs");
 include!("rw_slate.rs");
 include!("rw_spring.rs");
