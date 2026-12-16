@@ -2,7 +2,7 @@
 
 <h3 align="center">See what your AI agents are doing. As a garden.</h3>
 
-<p align="center"><img src="assets/works.gif" alt="the Works: coding agents as small plant people, each in the room of what it is doing, under the garden; a list of sessions in the sky" width="100%"><br><sub><b>Works</b> · every agent in the room of what it's doing. The porch is who needs you.</sub></p>
+<p align="center"><img src="assets/works.gif" alt="the Works: coding agents as small plant people, each in the room of what it is doing, under the garden; an island for each project and a list of the sessions in the sky" width="100%"><br><sub><b>Works</b> · every agent in the room of what it's doing. The porch is who needs you.</sub></p>
 
 <p align="center"><img src="assets/hero.gif" alt="the garden: training runs as sprouts on a floating island, bees for agent sessions, the Cloud Pine on the right, the runs table below" width="100%"><br><sub><b>Runs</b> · every job they start grows as a sprout</sub></p>
 
