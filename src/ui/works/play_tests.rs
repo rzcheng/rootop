@@ -16,10 +16,10 @@ fn at(v: &mut View, (w, h, hd): Look, t: f64, calm: bool) -> Buffer {
     let area = Rect { x: 0, y: 0, width: w, height: h };
     let pal = Palette { truecolor: true, light: false };
     let mut buf = Buffer::empty(area);
-    let mut inp = inputs(&c, T0 + t, (true, hd), t);
+    // (calm: the world stands still too, as what it shows does change: a core's load, the age of a wait)
+    let mut inp = inputs(&c, T0 + if calm { 30.0 } else { t }, (true, hd), t);
     inp.calm = calm;
     if calm {
-        // (the machine stands still too: the kilns show each core's load, calm or not)
         inp.mach = super::super::demo_mach(30.0, 1.0);
     }
     draw(&mut Pen { buf: &mut buf, area, pal: &pal, fade: 1.0 }, &inp, v);
