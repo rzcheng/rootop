@@ -112,7 +112,9 @@ impl Sc {
                 let hot = cx.m.heat >= 2.0 && !self.calm && cx.rw.tiers.last().is_some_and(|t| (a.y - t.1 as f32).abs() < 12.0);
                 let q = cx.rw.room(a.room).filter(|q| a.spot < q.spots.len());
                 let (face, rise) = q.map_or((0, 0), |q| (q.face[a.spot], q.rise(a.spot)));
-                let g = Sg { i, kind, x: a.x, y: a.y, t: self.t, seed, lf: life(seed, self.t, k == 2, nap), alpha, grip: a.grip, seat: cx.sim.kind(a.room, a.spot), spot: a.spot, rise, face, pass, hot };
+                // (in a scene with a neighbour: it leans, whatever it is drawn doing, so it never jumps)
+                let (ox, oy) = self.lean(cx, i);
+                let g = Sg { i, kind, x: a.x + ox, y: a.y + oy, t: self.t, seed, lf: life(seed, self.t, k == 2, nap), alpha, grip: a.grip, seat: cx.sim.kind(a.room, a.spot), spot: a.spot, rise, face, pass, hot };
                 self.rw_parked(cx, &g);
             }
         }
@@ -382,23 +384,15 @@ impl Sc {
     }
     /// an open book, two tones, a dark spine
     fn book(&mut self, x: i32, y: i32) { self.r(x, y, x + 5, y + 2, PAPER); self.r(x + 3, y, x + 5, y + 2, PAPER_SH); self.r(x + 2, y, x + 3, y + 2, hx(0x7a3a32)); self.r(x, y + 2, x + 5, y + 3, hx(0x7a3a32)); }
-    /// Thinking: at the slate it chalks a mark every 1.5 s, and every 6–9 s turns to you, hand
-    /// at its chin, while dots rise; in a chair it sits back, hand at its chin, looking up.
+    /// Thinking: at the slate, hard at work on it (`do_slate`); in a chair it sits back, hand at
+    /// its chin, looking up, while dots rise.
     fn do_think(&mut self, cx: &Cx, g: &Sg) {
-        let board = g.seat == Seat::Board;
-        let (n, u) = lp(g.t, lper(7.5, g, 40), g.seed, 40); let w = u * 7.5; let muse = !board || w > 6.0;
-        let (sit, dy) = match g.seat { Seat::Chair => (true, -3.0), _ => (false, 0.0) };
+        if g.seat == Seat::Board { return self.do_slate(cx, g); }
+        let (n, _) = lp(g.t, lper(7.5, g, 40), g.seed, 40); let (sit, dy) = if g.seat == Seat::Chair { (true, -3.0) } else { (false, 0.0) };
         let settle = (g.grip * 2.0).min(1.0);
-        let tick = board && !muse && (g.t * 8.0 / 12.0 + ah(g.seed, 41) as f64 * 12.0) as i64 % 12 < 2;
-        let mut pz = if muse { Pz { ra: -30, sit: sit && settle > 0.5, up: true, gaze: 1, ..STAND } } else { Pz { ra: if tick { -100 } else if (g.t * 0.7 + ah(g.seed, 43) as f64).fract() < 0.5 { -80 } else { -60 }, up: true, gaze: 1, ..STAND } };
-        if muse && n % 2 == 0 { pz.gaze = 0; pz.up = false; }
-        pz = self.alive(g, pz, true, 0, false);
-        let (_, rh, _) = self.put(g, pz, 0.0, dy * settle);
-        if g.pass == 1 && board && !muse { // the chalk
-            self.ln((rh.0, rh.1), (rh.0 + 0.6, rh.1 - 2.5), CHALK, 0.6); }
-        if g.pass == 2 && muse { self.bubbles(g.x + 5.0, g.y + dy - 11.0, g.t + ah(g.seed, 42) as f64 * 3.0); }
-        if g.pass == 2 && tick && self.k == 2 { self.fpx(rh.0 + 0.5, rh.1 - 3.0, WHITE); }
-        let _ = cx;
+        let mut pz = Pz { ra: -30, sit: sit && settle > 0.5, up: true, gaze: 1, ..STAND }; if n % 2 == 0 { pz.gaze = 0; pz.up = false; }
+        let pz = self.alive(g, pz, true, 0, false); self.put(g, pz, 0.0, dy * settle);
+        if g.pass == 2 { self.bubbles(g.x + 5.0, g.y + dy - 11.0, g.t + ah(g.seed, 42) as f64 * 3.0); }
     }
     /// thought: three dots up and away from the head, one after another (2 s), then gone
     fn bubbles(&mut self, x: f32, y: f32, t: f64) {
@@ -704,21 +698,27 @@ impl Sc {
     /// throwing paper planes, or twisting a cube.
     fn do_idle(&mut self, cx: &Cx, g: &Sg, act: Act) {
         let towel = [hx(0xe06a6a), hx(0xe8e0d0), hx(0x6aa0d8)][(g.seed % 3) as usize];
+        // in a scene with a neighbour: its pose while the scene holds, and its own pastime's things
+        // faded out (`own`: how much of them is left)
+        let duo = cx.duos.iter().find_map(|d| d.i.iter().position(|&j| j == g.i).map(|me| (d, me, d.level(self.t) * g.grip)));
+        let own = 1.0 - duo.map_or(0.0, |d| d.2); let play = duo.filter(|d| d.2 >= 0.5).map(|(d, me, _)| self.duo_pose(d, me).0);
         match g.seat {
             Seat::Water => {
                 let (n, u) = lp(g.t, 10.0, g.seed, 90); let dunk = n % 3 == 0 && u > 0.8;
                 let mut pz = Pz { sit: true, shut: (g.t * 0.2 + ah(g.seed, 91) as f64).fract() < 0.7, la: 150, ra: 30, ..STAND };
-                pz = self.alive(g, pz, false, self.look_of(cx, g), false);
-                let (d, _, _) = self.put(g, pz, 0.0, if dunk { 2.0 } else { 1.0 });
-                let ty = (g.y * self.k as f32 + d.head as f32) / self.k as f32 + if dunk { 3.0 } else { 2.0 };
+                pz = match play { Some(p) => self.alive(g, p, false, 0, false), None => self.alive(g, pz, false, self.look_of(cx, g), false) };
+                // (in up to the chin)
+                let deep = SOAK + if dunk { (((u - 0.8) * 5.0) * std::f32::consts::PI).sin() * 2.0 * own } else { 0.0 };
+                let (d, _, _) = self.put(g, pz, 0.0, deep);
+                let ty = ((g.y + deep) * self.k as f32 + d.head as f32).round() / self.k as f32 + 1.0;
                 if g.pass == 1 { let (tx0, ty) = (g.x as i32 - 3, ty as i32); self.r(tx0, ty, tx0 + 7, ty + 2, towel); self.r(tx0 + 1, ty - 1, tx0 + 6, ty, mix(towel, WHITE, 0.3)); }
-                if g.pass == 2 { let (_, v) = lp(g.t, 3.0, g.seed, 92); let r = 1.5 + v * 2.0; let wy = g.y - 4.0; for j in 0..10 { let a = j as f32 / 10.0 * 6.283; self.fpa(g.x + a.cos() * r, wy + a.sin() * r * 0.3, hx(0x9ad0c8), 0.5 * (1.0 - v)); }
-                    if dunk { for j in 0..2 { let v = ((u - 0.8) * 5.0 + j as f32 * 0.4).fract(); self.fpa(g.x + 1.0 + j as f32, wy - v * 3.0, hx(0xc8f0f0), 1.0 - v); } } }
+                if g.pass == 2 && dunk && own >= 1.0 { for j in 0..3 { let v = ((u - 0.8) * 5.0 + j as f32 * 0.33).fract(); self.fpa(g.x - 2.0 + j as f32 * 2.0, g.y - 4.0 - v * 3.0, hx(0xc8f0f0), 1.0 - v); } }
             }
             Seat::Edge => {
                 let kick = ((g.t * 2.0 + ah(g.seed, 93) as f64) as i64) % 2 == 0;
                 let mut pz = Pz { la: 150, ra: 30, fl: (0, if kick { 1 } else { 0 }), fr: (0, if kick { 0 } else { 1 }), ..STAND };
-                pz = self.alive(g, pz, true, self.look_of(cx, g), self.fidget_ok(cx, g));
+                if let Some(p) = play { pz = Pz { fl: pz.fl, fr: pz.fr, ..p }; }
+                pz = if play.is_some() { self.alive(g, pz, true, 0, false) } else { self.alive(g, pz, true, self.look_of(cx, g), self.fidget_ok(cx, g)) };
                 self.put(g, pz, 0.0, 0.0);
                 let wy = g.y + g.rise as f32 - 4.0;
                 if g.pass == 2 { let sx = g.x + if kick { -2.0 } else { 1.0 }; self.fpa(sx, wy, hx(0xc8f0f0), 0.8); self.fpa(sx + 0.5, wy - 0.5, hx(0xc8f0f0), 0.6); }
@@ -730,10 +730,10 @@ impl Sc {
                     let (_, u) = lp(g.t, lper(1.2, g, 94), g.seed, 94); let lft = u < 0.5;
                     let mut pz = Pz { sit: g.seat == Seat::Rock, la: if lft { 246 } else { 234 }, ra: if lft { -54 } else { -66 }, up: true, ..STAND };
                     let top = (0..3).map(|j| ball(u + j as f32 / 3.0)).min_by(|a, b| a.1.total_cmp(&b.1)).unwrap(); pz.gaze = if top.0 < -1.0 { -1 } else if top.0 > 1.0 { 1 } else { 0 };
-                    pz = self.alive(g, pz, true, 0, false);
+                    pz = self.alive(g, play.unwrap_or(pz), true, 0, false);
                     self.put(g, pz, 0.0, 0.0);
                     let base = g.y - if pz.sit { 15.0 } else { 17.0 };
-                    if g.pass == 2 { for (j, c) in [hx(0xe06a6a), hx(0x6aa0d8), hx(0xe8d070)].iter().enumerate() { let (bx, by) = ball(u + j as f32 / 3.0); self.dot(g.x + bx, base + by, *c); } }
+                    if g.pass == 2 { for (j, c) in [hx(0xe06a6a), hx(0x6aa0d8), hx(0xe8d070)].iter().enumerate() { let (bx, by) = ball(u + j as f32 / 3.0); self.fra((g.x + bx).floor(), (base + by).floor(), (g.x + bx).floor() + 1.0, (base + by).floor() + 1.0, *c, own); } }
                 }
                 Act::Plane => {
                     let (n, u) = lp(g.t, lper(6.0, g, 95), g.seed, 95); let w = u * 6.0;
@@ -743,21 +743,21 @@ impl Sc {
                     let dir = if (g.x - x0) > (x1 - g.x) { -1.0 } else { 1.0 }; let span = if dir < 0.0 { g.x - x0 - 4.0 } else { x1 - g.x - 4.0 };
                     let v = ((w - 2.3) / 3.0).clamp(0.0, 1.0); let (px, py) = (g.x + dir * (4.0 + span * v), g.y - 12.0 + v * 9.0 + (v * 9.0).sin() * 1.5);
                     if w >= 2.3 { pz.gaze = if dir < 0.0 { -1 } else { 1 }; }
-                    pz = self.alive(g, pz, true, 0, false);
+                    pz = self.alive(g, play.unwrap_or(pz), true, 0, false);
                     let dy = 0.0; self.put(g, pz, 0.0, dy);
-                    if g.pass == 1 && w < 2.0 { let s = (w / 2.0 * 3.0) as i32 + 1; let (cx0, cy0) = (g.x as i32, (g.y + dy) as i32 - 4); self.r(cx0 - s / 2, cy0, cx0 - s / 2 + s, cy0 + 1, PAPER); }
-                    if g.pass == 2 && w >= 2.3 && w < 5.6 { self.plane(px, py, dir); }
-                    if g.pass == 2 && w >= 5.3 && w < 6.0 { let r = (w - 5.3) * 4.0; for j in 0..8 { let a = j as f32 / 8.0 * 6.283; self.fpa(px + a.cos() * r, g.y - 4.0 + a.sin() * r * 0.3, hx(0x9ad0c8), 0.6 * (1.0 - (w - 5.3) / 0.7)); } }
+                    if g.pass == 1 && w < 2.0 { let s = (w / 2.0 * 3.0) as i32 + 1; let (cx0, cy0) = (g.x as i32, (g.y + dy) as i32 - 4); self.ra(cx0 - s / 2, cy0, cx0 - s / 2 + s, cy0 + 1, PAPER, own); }
+                    if g.pass == 2 && w >= 2.3 && w < 5.6 && own >= 0.5 { self.plane(px, py, dir); }
+                    if g.pass == 2 && w >= 5.3 && w < 6.0 { let r = (w - 5.3) * 4.0; for j in 0..8 { let a = j as f32 / 8.0 * 6.283; self.fpa(px + a.cos() * r, g.y - 4.0 + a.sin() * r * 0.3, hx(0x9ad0c8), 0.6 * own * (1.0 - (w - 5.3) / 0.7)); } }
                     let _ = n;
                 }
                 _ => {
                     // a cube: four twists, then (now and then) solved, with a little hop
                     let (n, u) = lp(g.t, lper(2.4, g, 96), g.seed, 96); let tw = (u * 4.0) as i32; let solved = n % 4 == 3 && u > 0.75;
                     let mut pz = Pz { la: 25, ra: if tw % 2 == 0 { 155 } else { 145 }, mo: if solved { 1 } else { 2 }, sit: g.seat == Seat::Rock, ..STAND };
-                    pz = self.alive(g, pz, true, 0, false);
+                    pz = self.alive(g, play.unwrap_or(pz), true, 0, false);
                     let dy = -if solved && u > 0.85 { 1.0 } else { 0.0 }; self.put(g, pz, 0.0, dy);
                     if g.pass == 1 { let cols = [hx(0xe06a6a), hx(0x6aa0d8), hx(0xe8d070), hx(0x6ac86a), hx(0xf0f0f0)]; let (cx0, cy0) = (g.x as i32 - 1, (g.y + dy) as i32 - 4);
-                        for yy in 0..3 { for xx in 0..3 { let c = if solved { cols[0] } else { cols[((xx + yy * 2 + tw + (n as i32)) % 5) as usize] }; self.p1(cx0 + xx, cy0 + yy, c); } } }
+                        for yy in 0..3 { for xx in 0..3 { let c = if solved { cols[0] } else { cols[((xx + yy * 2 + tw + (n as i32)) % 5) as usize] }; self.pa1(cx0 + xx, cy0 + yy, c, own); } } }
                 }
             },
         }

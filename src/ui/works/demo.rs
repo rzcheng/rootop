@@ -320,6 +320,23 @@ pub fn set_waiters(s: &mut [SessTok], n: usize, t: f64) {
     }
 }
 
+/// The first `n` of the crowd who work have nothing to do instead, for a minute (`t`: now).
+#[cfg(test)]
+pub fn set_idle(s: &mut [SessTok], n: usize, t: f64) {
+    for x in s.iter_mut().filter(|x| matches!(x.state, AgentState::Idle)) {
+        x.state_since = t - 3000.0;
+        x.last_ts = t - 3000.0;
+        x.log_ts = x.last_ts;
+    }
+    for x in s.iter_mut().filter(|x| x.state == AgentState::Working).take(n) {
+        x.state = AgentState::Idle;
+        x.state_since = t - 60.0;
+        (x.last_ts, x.log_ts) = (x.state_since, x.state_since);
+        x.activity = Activity::None;
+        x.rate = 0.0;
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

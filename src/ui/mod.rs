@@ -357,7 +357,7 @@ impl App {
             kitty_tok: [kitty::Kitty::new(caps, 7312), kitty::Kitty::new(caps, 7313)],
             tok_glide_until: 0.0,
             works: Default::default(),
-            kitty_works: kitty::Kitty::new(caps, 7314),
+            kitty_works: kitty::Kitty::patched(caps, 7314),
             mouse_on: false,
         }
     }
@@ -1960,9 +1960,9 @@ pub fn record(cfg: Config, view: usize, cols: u16, rows: u16, secs: f64, fps: f6
                 imgs.push((&app.works.art, r));
             }
             crate::render::buffer_mvg(&format!("{dir}/f{:04}.mvg", k - k0), term.backend().buffer(), &imgs, font)?;
-            // ROOTOP_DUMP_CANVAS=1: the garden's exact scene pixels too (`DIR/c0000.ppm`)
-            if std::env::var("ROOTOP_DUMP_CANVAS").is_ok() && app.garden_rect.is_some() {
-                let cv = &app.cv;
+            // ROOTOP_DUMP_CANVAS=1: the exact scene pixels too, the garden's or the Rootworks' (`DIR/c0000.ppm`)
+            if std::env::var("ROOTOP_DUMP_CANVAS").is_ok() && (app.garden_rect.is_some() || app.works.art_at.is_some()) {
+                let cv = if app.garden_rect.is_some() { &app.cv } else { &app.works.art };
                 let mut out = format!("P6\n{} {}\n255\n", cv.w, cv.h).into_bytes();
                 out.extend(cv.px.iter().flat_map(|p| p.map(|v| v.clamp(0.0, 255.0) as u8)));
                 std::fs::write(format!("{dir}/c{:04}.ppm", k - k0), out)?;

@@ -75,6 +75,20 @@ The resize handler records the new size before laying out, so beds move once, no
 - **Calm** uses the same monotonic clock as live mode. Toggling calm, or pressing `+`/`-` while
   calm, used to move scene time by hundreds of seconds.
 
+## Scenes that can be cut short
+
+The Works' idle pairs play short scenes that real work may interrupt at any moment. Three rules
+keep that clean:
+- A scene is a pose and some props on top of two seated workers, never a change of place. Its
+  `level` (0 to 1) scales the lean and fades the props; cutting it short starts the way out from
+  wherever it had got to.
+- Who takes part is checked in every frame against the same state the scene is drawn from, so the
+  scene ends in the frame the new state shows. It never holds anyone back.
+- The pair is kept by session id from start to end, not chosen again as data arrives.
+
+`a_scene_can_be_left_at_any_moment` cuts each of the five short at twelve moments, from either
+side (a question, new work, or the session ending), and follows both workers frame by frame.
+
 ## Cost
 
 Per actor and frame, a few float ops. `Life` lists are small `Vec`s (one entry per actor,

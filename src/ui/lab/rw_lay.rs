@@ -157,7 +157,7 @@ fn rw_full(gy: i32) -> Rw {
             rm4(R::Web, "periscope", 104, 172, a, &[(122, 3, Scope, -1), (140, 0, Wire, 1), (155, 0, Wire, -1)]),
             // (a lesson: the one in the armchair and the one at the slate face the one on the
             // cushion; the reader up the ladder pulls a book)
-            rm4(R::Study, "study", 172, 288, a, &[(204, 0, Chair, 1), (220, 4, Board, 1), (268, 0, Lectern, -1), (238, 0, Floor, -1), (186, 9, Shelf, -1)]),
+            rm4(R::Study, "study", 172, 288, a, &[(204, 0, Chair, 1), (220, 7, Board, 1), (268, 0, Lectern, -1), (238, 0, Floor, -1), (186, 9, Shelf, -1)]),
             // (two writers face each other over the partners' desk; the press's operator; the
             // typesetter on a step; the hand on the catwalk hangs the sheets)
             rm4(R::Press, "press", 0, 92, b, &[(18, 0, Stool, 1), (34, 0, Stool, -1), (50, 0, PressBar, 0), (66, 6, Case, -1), (82, 14, Line, -1)]),
@@ -180,7 +180,7 @@ fn rw_mid(gy: i32) -> Rw {
     Rw { w: 240, h: 148, crust: 44, gy, tiers: vec![a, b],
         rooms: vec![
             rm4(R::Front, "bell porch", 0, 56, a, &[(20, 0, Counter, 0), (34, 0, Counter, 0), (48, 0, Counter, 0), (27, 11, Step, 0), (41, 11, Step, 0), (5, 0, Hall, 1), (12, 14, Hall, 0)]),
-            rm4(R::Study, "study", 56, 148, a, &[(78, 0, Chair, 1), (104, 4, Board, 1), (134, 0, Lectern, -1), (120, 0, Floor, -1), (64, 9, Shelf, -1)]),
+            rm4(R::Study, "study", 56, 148, a, &[(78, 0, Chair, 1), (104, 7, Board, 1), (134, 0, Lectern, -1), (120, 0, Floor, -1), (64, 9, Shelf, -1)]),
             rm4(R::Shop, "workshop", 0, 96, b, &[(58, 0, Anvil, 1), (10, 0, Bench, 1), (26, 4, Bench, -1), (72, 0, Vice, 1), (42, 3, Crate, 0), (80, 10, Ladder, -1)]),
             rm4(R::Lounge, "hot spring", 96, 148, b, &[(120, 4, Rock, 0), (106, 3, Edge, 1), (134, 0, Water, -1), (112, 13, Mat, 0)]),
         ],
@@ -202,7 +202,7 @@ fn open_seats(r: R, w: i32, dorm: bool) -> Vec<(i32, i32, Seat, i8)> {
             v.extend([(5, 0, Hall, 1), (12, 14, Hall, 0)]);
         }
         R::Web => { v.extend([(18, 3, Scope, -1), (34, 0, Wire, 1)]); if w >= 64 { v.push((49, 0, Wire, -1)); } }
-        R::Study => { v.extend([(22, 0, Chair, 1), (48, 4, Board, 1)]); if w >= 90 { v.push((w - 14, 0, Lectern, -1)); } v.extend([(64, 0, Floor, -1), (8, 9, Shelf, -1)]); }
+        R::Study => { v.extend([(22, 0, Chair, 1), (48, 7, Board, 1)]); if w >= 90 { v.push((w - 14, 0, Lectern, -1)); } v.extend([(64, 0, Floor, -1), (8, 9, Shelf, -1)]); }
         R::Press => { v.extend([(18, 0, Stool, 1), (34, 0, Stool, -1), (50, 0, PressBar, 0), (66, 6, Case, -1)]); if w >= 90 { v.push((w - 10, 14, Line, -1)); } }
         R::Shop => { v.extend([(58, 0, Anvil, 1), (10, 0, Bench, 1), (26, 4, Bench, -1)]); if w >= 84 { v.push((72, 0, Vice, 1)); } v.push((42, 3, Crate, 0)); if w >= 94 { v.push((80, 10, Ladder, -1)); } }
         R::Meet => v.extend([(12, 0, Table, 1), (46, 0, Table, -1), (22, 5, Table, 0), (36, 5, Table, 0)]),

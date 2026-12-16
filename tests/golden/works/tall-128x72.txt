@@ -70,4 +70,4 @@
   │5bbd4ba891b3e125
   │5bbd4ba891b3e125
  swap 1.7/4G     cpu 54% · load 9.8 · 645 procs  8P 4E  │00e9be4792dac355
-art 256x284 at 0,1 128x71 cells: 097607ea68bec081
+art 256x284 at 0,1 128x71 cells: c80b24cab5019d31

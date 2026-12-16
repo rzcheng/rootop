@@ -84,17 +84,23 @@ impl Sc {
             if d <= r { self.cv.set(xx, yy, if dx + dy < -r * 0.3 { mix(c, WHITE, 0.4) } else { c }); } } }
     }
     // ------------------------------------------------------------ memory: sap in the root artery along the top tier's ceiling
-    fn rw_artery(&mut self, cx: &Cx) {
-        let rw = cx.rw; let y = rw.crust + 6; let (x0, x1) = (2, rw.vault.0 + 6); let m = cx.m; let len = (x1 - x0) as f32;
-        // a vein, not a ruled bar: it bends gently through the soil
-        let yo = |x: i32| -> i32 { (((x as f32) * 0.031).sin() * 1.6 + ((x as f32) * 0.083 + 1.3).sin() * 0.7).round() as i32 };
-        for x in x0..x1 { let o = yo(x); self.r(x, y - 1 + o, x + 1, y + 4 + o, ROOT[0]); self.r(x, y + o, x + 1, y + 3 + o, mix(GLASS_IN, INK, 0.25)); }
-        let cols = [hx(0x7ab84a), hx(0x5ab8a8), hx(0x9a84c8), hx(0x5a6a72)]; let mut xe = x1 as f32;
-        for (j, gb) in m.parts.iter().enumerate() { let w = gb / m.mem_tot * len; let xs = xe - w; for x in xs.round() as i32..xe.round() as i32 { let o = yo(x); let lit = ((x as f64 * 0.21 - self.t * 1.1 + j as f64).sin() > 0.96) as i32 as f32; self.r(x, y + 1 + o, x + 1, y + 3 + o, mix(cols[j], WHITE, 0.3 * lit)); self.p1(x, y + o, mix(cols[j], WHITE, 0.3)); } xe = xs; }
-        // root threads that hold it in the soil
+    /// a vein, not a ruled bar: it bends gently through the soil
+    fn vein_bend(x: i32) -> i32 { (((x as f32) * 0.031).sin() * 1.6 + ((x as f32) * 0.083 + 1.3).sin() * 0.7).round() as i32 }
+    /// What of the vein never moves: its wall and glass, and (`roots`) the root threads that hold
+    /// it in the soil, over it. Drawn once a layout (`Ground::paint`).
+    fn rw_artery_still(&mut self, rw: &Rw, roots: bool) {
+        let y = rw.crust + 6; let (x0, x1) = (2, rw.vault.0 + 6); let len = (x1 - x0) as f32; let yo = Self::vein_bend;
+        if !roots { for x in x0..x1 { let o = yo(x); self.r(x, y - 1 + o, x + 1, y + 4 + o, ROOT[0]); self.r(x, y + o, x + 1, y + 3 + o, mix(GLASS_IN, INK, 0.25)); } return; }
         let mut bx = x0 + 10; while bx < x1 - 4 { let o = yo(bx) as f32; let (b, yf) = (bx as f32, y as f32 + o); let s = if hsh(bx, 6) > 0.5 { 1.0 } else { -1.0 };
             self.root_tw(&[(b - 2.5 * s, yf - 5.0), (b - 0.8 * s, yf - 2.2), (b + 1.2 * s, yf - 1.6), (b + 2.6 * s, yf + 1.5), (b + 3.2 * s, yf + 5.0)], 1.6, 0.7, 0.0);
             bx += len as i32 / 6 + (hsh(bx, 5) * 9.0) as i32; }
+    }
+    fn rw_artery(&mut self, cx: &Cx, (bed, roots): (&Stamp, &Stamp)) {
+        let rw = cx.rw; let y = rw.crust + 6; let (x0, x1) = (2, rw.vault.0 + 6); let m = cx.m; let len = (x1 - x0) as f32; let yo = Self::vein_bend;
+        self.stamp(bed);
+        let cols = [hx(0x7ab84a), hx(0x5ab8a8), hx(0x9a84c8), hx(0x5a6a72)]; let mut xe = x1 as f32;
+        for (j, gb) in m.parts.iter().enumerate() { let w = gb / m.mem_tot * len; let xs = xe - w; for x in xs.round() as i32..xe.round() as i32 { let o = yo(x); let lit = ((x as f64 * 0.21 - self.t * 1.1 + j as f64).sin() > 0.96) as i32 as f32; self.r(x, y + 1 + o, x + 1, y + 3 + o, mix(cols[j], WHITE, 0.3 * lit)); self.p1(x, y + o, mix(cols[j], WHITE, 0.3)); } xe = xs; }
+        self.stamp(roots);
         // pressure: a valve at the cage end, which hisses when it climbs
         let vx = x1 - 10; self.r(vx, y - 3, vx + 3, y - 1, if m.press == 0 { OLD_BRASS[2] } else if m.press == 1 { hx(0xc07090) } else { ALERT });
         if m.press > 0 { self.puffa(vx + 1, y - 4, 0.0, 0.5 * m.press as f32); self.puffa(vx + 1, y - 4, 0.5, 0.5 * m.press as f32); }
@@ -122,46 +128,9 @@ impl Sc {
         for x in [a, b - 1] { self.p1(x, ly + 1, STEEL[2]); }
         self.tp(lx, ly, s, c, 0.0); ly
     }
-    // ------------------------------------------------------------ the boiler line: one firebox per core (P big, E small), the swap cistern
-    fn rw_boiler(&mut self, cx: &Cx) {
-        let rw = cx.rw; let (x0, y0, x1, y1) = rw.boil; let t = self.t; let m = cx.m; let bx1 = rw.gx - if rw.open { 0 } else { 2 };
-        for y in y0..y1 { self.r(x0, y, bx1, y + 1, mix(hx(0x1a1512), hx(0x120e0c), (y - y0) as f32 / (y1 - y0) as f32)); }
-        // the cistern
-        let mid = rwz_mid(); let (cx0, cx1, ct, cb) = (x0 + 3, x0 + if mid { 28 } else { 38 }, y0 + 4, y1 - 5); self.r(cx0 - 1, ct - 1, cx1 + 1, cb + 1, STEEL[1]); self.r(cx0, ct, cx1, cb, GLASS_IN);
-        let lv = ((cb - ct) as f32 * (m.swap / m.swap_tot).clamp(0.0, 1.0)).round() as i32;
-        for y in cb - lv..cb { let surf = y == cb - lv; for x in cx0..cx1 { let wv = ((x as f64 * 0.8 + t * 1.5).sin() * 0.5 + 0.5) as f32; self.p1(x, y, if surf { if wv > 0.6 { hx(0xa8e0f0) } else { hx(0x5aa8c8) } } else { hx(0x2a6a8a) }); } }
-        for y in (ct + 2..cb).step_by(3) { self.p1(cx1 - 1, y, GLASS_LIT); }
-        // the pump: works while it swaps
-        let (px, py) = (cx1 - 6, ct - 3); let pu = if m.swapping > 0.0 { ((t * 2.5).sin() * 0.5 + 0.5) as f32 } else { 0.3 };
-        self.r(px, py, px + 2, ct, STEEL[2]); self.ln((px as f32 + 1.0, py as f32), (px as f32 - 8.0, py as f32 - 1.0 - pu * 3.0), WOOD[3], 0.8);
-        if m.swapping > 0.0 { for j in 0..3 { let u = ((t * 1.5) + j as f64 / 3.0).fract() as f32; self.pa1(px + 1, ct + 1 + (u * (cb - ct - lv) as f32) as i32, hx(0xa8e0f0), 0.9); } }
-        self.tp(cx0 - 1, y1 - 4, &format!("swap {:.1}/{:.0}G", m.swap, m.swap_tot), if m.swapping > 0.0 { ALERT } else { SEC }, 0.0);
-        // fireboxes: each burns at its core's load, and at least as the strain says (the kilns
-        // act the level: ember beds at 0, reaching into the flues on fire)
-        let fx0 = x0 + if mid { 34 } else { 46 }; let ft = y0 + 3; let fb = y1 - 5; let h = m.heat.clamp(0.0, 3.0);
-        // one brick wall the length of the kilns (4×2 bricks, running bond, 1 px mortar)
-        let ks = kiln_spots(rw, m);
-        if let (Some(&(ka, _)), Some(&(kb, kw))) = (ks.first(), ks.last()) {
-            const BR: [Rgb; 3] = [hx(0x4a3a3a), hx(0x523f3f), hx(0x5a4646)];
-            for yy in ft - 1..fb + 1 { let row = (yy - ft + 1).div_euclid(3); let off = (row % 2) * 2;
-                for xx in ka - 1..kb + kw + 1 { let mortar = (yy - ft + 1).rem_euclid(3) == 2 || (xx - ka + off).rem_euclid(5) == 4;
-                    let c = if mortar { hx(0x261e1e) } else { let b = (xx - ka + off).div_euclid(5); let n = hsh(b * 13 + row, row * 7 + 5); BR[(n * 2.99) as usize] };
-                    self.p1(xx, yy, c); } }
-            self.r(ka - 1, fb, kb + kw + 1, fb + 1, hx(0x1e1818));
-        }
-        for (ci, ((x, w), &(_, load))) in ks.into_iter().zip(&m.cores).enumerate() {
-            // flue up through the engine's floor: a steel pipe with a flange at each end
-            let fx = x + w / 2; self.r(fx - 1, y0 - 2, fx + 2, ft, STEEL[1]); self.r(fx - 1, y0 - 2, fx, ft, STEEL[2]); self.r(fx + 1, y0 - 2, fx + 2, ft, STEEL[0]);
-            self.r(fx - 2, y0 - 1, fx + 3, y0, STEEL[2]); self.r(fx - 2, ft - 1, fx + 3, ft, STEEL[1]);
-            self.rw_kiln(x, ft, fb, w, load.max(0.25 + 0.25 * h), ci, mid);
-            self.r(x + 1, fb, x + w - 1, fb + 1, hx(0x3a3430)); }
-        let s = format!("cpu {:.0}% · load {:.1} · {} procs", m.cpu * 100.0, m.load, m.procs); let c = if m.cpu > 0.75 { ALERT } else { SEC }; self.tp(fx0, y1 - 4, &s, c, 0.0);
-        let np = m.cores.iter().filter(|c| c.0).count(); let pe = if np == m.cores.len() { format!("{np} cores") } else { format!("{np}P {}E", m.cores.len() - np) }; self.tp(fx0 + 2 * s.chars().count() as i32 + 4, y1 - 4, &pe, FAINT, 0.0);
-    }
     // ------------------------------------------------------------ the flask: today's tokens, fed by the vault
     fn rw_flask(&mut self, cx: &Cx) {
         let rw = cx.rw; let (x0, y0, x1, y1) = (rw.gx, rw.boil.1, rw.vault.2, rw.boil.3); let m = cx.m;
-        for y in y0..y1 { self.r(x0, y, x1, y + 1, mix(hx(0x1e1611), hx(0x140f0c), (y - y0) as f32 / (y1 - y0) as f32)); }
         let (fx, fy, r) = (x1 - 26, y1 - 11, 9.0f32); let neck = (x1 - 4) as f32;
         self.r(fx - 2, y0 - 2, fx + 3, (fy as f32 - r) as i32 + 1, mix(GLASS_IN, INK, 0.1)); self.r(fx - 2, y0 - 2, fx - 1, (fy as f32 - r) as i32 + 1, GLASS_MID);
         self.r(fx - 2, y0 - 3, neck as i32, y0 - 1, ROOT[1]);
@@ -211,55 +180,7 @@ thread_local! { static RWZ: std::cell::Cell<bool> = const { std::cell::Cell::new
 /// whether the machine's part is drawn small (the narrower windows)
 fn small(rw: &Rw) -> bool { rw.z == Sz4::Mid && rw.w < WIDE }
 fn rwz_mid() -> bool { RWZ.with(|z| z.get()) }
-/// the kilns' places along the boiler line (x, width; std px): one per core, P wide, E narrow
-fn kiln_spots(rw: &Rw, m: &Mach) -> Vec<(i32, i32)> {
-    let mid = small(rw); let (x0, bx1) = (rw.boil.0, rw.gx - 2);
-    let mut x = x0 + if mid { 34 } else { 46 }; let mut v = vec![];
-    for &(p, _) in &m.cores { let w = if mid { if p { 9 } else { 6 } } else if p { 20 } else { 14 }; if x + w > bx1 { break; } v.push((x, w)); x += w + if mid { 1 } else { 2 }; }
-    v
-}
 fn bead_sz(rate: f32) -> f32 { (rate / 24000.0).sqrt().clamp(0.15, 1.0) }
-
-impl Sc {
-    /// a kiln mouth per core: a stone arch, an ember bed that never goes dark, flames as tongues whose height is the load
-    fn rw_kiln(&mut self, x: i32, ft: i32, fb: i32, w: i32, load: f32, ci: usize, mid: bool) {
-        // (the mouth: 10 std px wide for a P core, 6 for an E core, in the brick wall)
-        let mw = if mid { w - 4 } else if w >= 18 { 10 } else { 6 };
-        let t = self.t; let heat = self.heat; let (mx0, mx1) = (x + (w - mw) / 2, x + (w - mw) / 2 + mw); let (my0, my1) = (ft + 3, fb - 1); let cxm = (mx0 + mx1) as f32 / 2.0;
-        // the arch: the mouth is rounded at the top
-        let rad = (mx1 - mx0) as f32 / 2.0;
-        for yy in my0..my1 { for xx in mx0..mx1 { let dx = (xx as f32 + 0.5 - cxm) / rad; let top = my0 as f32 + rad * 0.7 * (1.0 - (1.0 - dx * dx).max(0.0).sqrt()); if (yy as f32) >= top { self.p1(xx, yy, hx(0x120a06)); } } }
-        // (from level 1 the arch takes a crimson rim light)
-        let rim = mix(hx(0x5a5048), hx(0xc8405a), sstep(((heat - 0.5) / 0.5).clamp(0.0, 1.0)) * 0.85);
-        for xx in mx0 - 1..mx1 + 1 { let dx = (xx as f32 + 0.5 - cxm) / (rad + 1.0); let top = my0 as f32 + (rad + 1.0) * 0.7 * (1.0 - (1.0 - dx * dx).max(0.0).sqrt()); self.p1(xx, top as i32 - 1, rim); }
-        // the ember bed
-        for xx in mx0..mx1 { let fl = ((t * 1.3 + xx as f64 * 0.9 + ci as f64).sin() * 0.5 + 0.5) as f32; self.p1(xx, my1 - 1, mix(hx(0x5a0e1c), hx(0xb02a3a), fl * (0.4 + 0.6 * load))); if (xx + ci as i32) % 3 == 0 { self.p1(xx, my1 - 2, mix(hx(0x2e0a14), hx(0x7a1a2e), fl * load)); } }
-        // the tongues
-        // (tongues: ×0.35 of the load at level 0, ×0.7, ×1, ×1.25 on fire, up into the flue)
-        let reach = ramp(heat, &[(0.0, 0.35), (1.0, 0.7), (2.0, 1.0), (3.0, 1.25)]);
-        let h = ((my1 - my0 - 2) as f32 * load.clamp(0.0, 1.0) * reach).max(0.0); let n = if mid { 1 } else if w > 16 { 3 } else { 2 };
-        for j in 0..n { let fx = mx0 as f32 + (mx1 - mx0) as f32 * (j as f32 + 0.5) / n as f32; let fl = ((t * 6.0 + j as f64 * 2.1 + ci as f64 * 0.7).sin() * 0.5 + 0.5) as f32; let hh = h * (0.7 + 0.3 * fl) * if j == n / 2 { 1.0 } else { 0.8 };
-            let hw = ((mx1 - mx0) as f32 / n as f32 * 0.5).max(1.0); let sway = ((t * 3.1 + j as f64) .sin() * 0.6) as f32;
-            // drawn at the finest pixel the mode has, so HD tongues come to a point
-            let kf = self.k as f32; let base = (my1 - 2) as f32 + 1.0;
-            for fy in 0..(hh * kf).ceil() as i32 { let u = fy as f32 / (hh * kf).max(1.0); let half = hw * (1.0 - u).powf(0.9) * (0.55 + 0.45 * (u * 3.0).min(1.0)); let x_c = fx + sway * u;
-                let py = ((base * kf) - 1.0 - fy as f32) as i32;
-                for fxp in ((x_c - half) * kf).floor() as i32..=((x_c + half) * kf).ceil() as i32 { let dx = ((fxp as f32 + 0.5) / kf - x_c).abs(); if dx > half { continue; }
-                    let core = dx < half * 0.42 && u < 0.6; let c = if core { hx(0xffe6dc) } else if u < 0.62 { hx(0xe0505a) } else { hx(0x8a1e3a) }; self.cv.set(fxp, py, c); } } }
-        // past 70%, the light spills up out of the mouth
-        if load > 0.7 { self.glow(cxm, (my0 - 1) as f32, 6.0 + 8.0 * (load - 0.7) / 0.3, hx(0xc8405a), 0.06 + 0.12 * (load - 0.7) / 0.3); }
-        if load > 0.05 { self.glow(cxm, (my1 - 3) as f32, 3.0 + 5.0 * load, hx(0xc8405a), 0.08 + 0.12 * load); }
-        if load > 0.92 { for j in 0..2 { let u = ((t * 1.4) + j as f64 * 0.5 + ci as f64 * 0.21).fract() as f32; self.pa1((cxm + u * 3.0) as i32, ft - 1 - (u * 3.0) as i32, hx(0xffd8c8), 1.0 - u); } }
-        // HD, from level 2: the air over the mouth shimmers (3 rows shift a device px each way)
-        let sh = sstep(((heat - 1.5) / 0.7).clamp(0.0, 1.0));
-        if self.k == 2 && sh > 0.3 && !self.calm {
-            let (xa, xb) = (((mx0 - 1) * 2).max(1), ((mx1 + 1) * 2).min(self.cv.w - 1));
-            for y in (my0 - 3) * 2..my0 * 2 { if y < 0 || y >= self.cv.h { continue; } let d = ((y as f64 * 0.9 + t * 6.0).sin() * sh as f64 * 1.4).round() as i32; if d == 0 { continue; }
-                let o = (y * self.cv.w) as usize; let row: Vec<Rgb> = self.cv.px[o + xa as usize..o + xb as usize].to_vec();
-                for x in xa..xb { let src = (x - d).clamp(xa, xb - 1); self.cv.px[o + x as usize] = row[(src - xa) as usize]; } }
-        }
-    }
-}
 
 impl Sc {
     /// text at std px, returning the std px just after it
