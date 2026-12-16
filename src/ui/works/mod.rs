@@ -512,6 +512,7 @@ pub fn draw_view(buf: &mut Buffer, area: Rect, app: &mut App, fade: f32) {
         hour: crate::ui::skyclock::hour_at(app.m.snap.when.max(1.0)),
         ground: z.map(|_| ground),
     };
+    app.works.live.life.sky = z.map(|_| (crate::ui::garden::Season::now(), app.beds.iter().map(|b| b.x1).max().unwrap_or(0)));
     let pal: &Palette = &app.pal;
     let mut p = Pen { buf, area, pal, fade };
     draw(&mut p, &inp, &mut app.works);
