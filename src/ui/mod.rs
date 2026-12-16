@@ -859,6 +859,11 @@ impl App {
             }
             return false;
         }
+        // 8 · the Rootworks, a name being typed: every letter is part of it
+        if self.view == WORKS && self.works.play.typing() && !mods.contains(KeyModifiers::CONTROL) {
+            let _ = works::key(&mut self.works, code);
+            return false;
+        }
         // v2 rewind: [ ] \ R (and Esc while rewound)
         if rewind::key(self, code) {
             return false;
@@ -868,7 +873,8 @@ impl App {
             return false;
         }
         // 8 · the Rootworks: 1-9 tickets, n next, arrows pick, ⏎ details, y copy, f project, Esc
-        if self.view == WORKS {
+        // (and the scene's own: ? lists them; ctrl-c is not its `c`)
+        if self.view == WORKS && !mods.contains(KeyModifiers::CONTROL) {
             match works::key(&mut self.works, code) {
                 works::Key::Pass => {}
                 works::Key::Done => return false,
@@ -1735,6 +1741,12 @@ fn main_loop<W: Write>(term: &mut Terminal<CrosstermBackend<CountingWriter<W>>>,
                             app.works.touch(crate::tokens::util::now());
                             dirty = true;
                         }
+                        // (pointing at something in the scene: it says what it is)
+                        if let event::MouseEventKind::Moved = m.kind
+                            && works::hover(&mut app.works, m.column, m.row)
+                        {
+                            dirty = true;
+                        }
                         if let event::MouseEventKind::Down(event::MouseButton::Left) = m.kind
                             && works::click(&mut app.works, m.column, m.row)
                         {
@@ -1840,9 +1852,11 @@ pub fn snapshot_png(cfg: Config, view: usize, cols: u16, rows: u16, path: &str) 
     if let Ok(k) = std::env::var("ROOTOP_SNAP_TOKV") {
         tokens_view::script(&mut app.tokv, &k);
     }
-    // ROOTOP_SNAP_WORKS=keys: the Rootworks after these keys (digits pick tickets, d ↓, u ↑)
+    // ROOTOP_SNAP_WORKS=keys: the Rootworks after these keys (digits pick tickets, d ↓, u ↑, :b
+    // the key b, ~1.5; so long ago, @30,12; a click: see `works::script`)
     if let Ok(k) = std::env::var("ROOTOP_SNAP_WORKS") {
         works::script(&mut app.works, &k);
+        term.draw(|f| views::draw(f, &mut app)).unwrap();
     }
     let audit = std::env::var("ROOTOP_SNAP_AUDIT").is_ok();
     if audit {

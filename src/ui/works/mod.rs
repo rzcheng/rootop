@@ -13,7 +13,9 @@
 //!   `⏎` or a second click zooms in on its own page ([`den`]), `y` copies the command that resumes
 //!   it ([`resume`]);
 //! - **one project:** `f` brings the projects into focus one by one, the others step back;
-//! - **while you were away** ([`away`]): back after some minutes, a short note of what changed.
+//! - **while you were away** ([`away`]): back after some minutes, a short note of what changed;
+//! - **the scene answers** ([`play`]): `/` finds someone, `s` puts a waiting one off, `w` lights only
+//!   those who need you, things say what they are, and some keys are only for fun (`?` lists them).
 //!
 //! Elsewhere, the board ([`draw`]): the ticket rail (everyone waiting, oldest first) over the
 //! cabinet (a drawer per agent, by project: its lamp, its vial of context, its name, what it is
@@ -27,6 +29,8 @@ pub mod den;
 mod draw;
 pub mod hues;
 pub mod layout;
+mod plaques;
+pub mod play;
 pub mod resume;
 mod rooms;
 mod tags;
@@ -89,8 +93,13 @@ pub struct View {
     /// whose resume command was copied, and when
     copied: Option<(String, f64)>,
     away: away::Away,
-    /// the Rootworks scene, between frames
+    /// the Rootworks scene, between frames; whether it was drawn last
     live: rw::Live,
+    scene: bool,
+    /// what you have it do (`play`), since when each waits, and the cells its boards cover
+    pub play: play::Play,
+    waits: HashMap<String, f64>,
+    cover: Vec<Rect>,
     /// the picked agent's own page
     pub den: den::Den,
     /// the bare scene stays in `live.cv` after a frame, for a test that looks at it
@@ -127,6 +136,10 @@ impl Default for View {
             copied: None,
             away: Default::default(),
             live: rw::Live::default(),
+            scene: false,
+            play: Default::default(),
+            waits: HashMap::new(),
+            cover: vec![],
             den: Default::default(),
             #[cfg(test)]
             keep: false,
@@ -143,6 +156,7 @@ impl View {
     /// Any key or click, on any view, at `wall` (unix secs): you are here.
     pub fn touch(&mut self, wall: f64) {
         self.away.touch(wall);
+        self.play.touch();
     }
 
     fn focus_on(&mut self, project: Option<String>) {
@@ -177,6 +191,8 @@ pub struct Inputs<'a> {
     pub hour: f64,
     /// how the Sky Garden over the scene lays out its ground: (HD, density); None: no garden
     pub ground: Option<(bool, i32)>,
+    /// the busiest processes, when a plaque in the scene asks for them
+    pub busy: play::Busy,
 }
 
 /// Where the Sky Garden puts its ground line (standard px) in a strip `h` px tall, as the garden
@@ -396,8 +412,13 @@ fn lamps(v: &mut View, b: &Board, now: f64, t: f64, calm: bool) -> Vec<Rgb> {
 
 /// One frame of the board in `p`'s area.
 pub fn draw(p: &mut Pen, inp: &Inputs, v: &mut View) {
-    let b = board::build(&inp.feed, &mut v.order);
+    let mut b = board::build(&inp.feed, &mut v.order);
     let now = inp.feed.now;
+    v.away.look(&b, now, inp.t);
+    v.waits = b.agents.iter().filter(|a| a.waiting().is_some()).map(|a| (a.id.clone(), a.since)).collect();
+    v.play.set_aside(&mut b, now);
+    play::step(v, &b, inp);
+    let b = b;
     let sel = v.sel.as_ref().and_then(|id| b.find(id));
     if sel.is_none() {
         v.sel = None;
@@ -407,7 +428,6 @@ pub fn draw(p: &mut Pen, inp: &Inputs, v: &mut View) {
     }
     let focus = v.in_focus().map(String::from);
     let focus = focus.as_deref();
-    v.away.look(&b, now, inp.t);
     // zoomed in on one: its own page, nothing of the rest
     if v.den.whose().is_some() && den::draw(p, inp, v, &b) {
         return;
@@ -418,6 +438,8 @@ pub fn draw(p: &mut Pen, inp: &Inputs, v: &mut View) {
     let (w, h) = (p.area.width, p.area.height);
     let mode = layout::mode(w, h);
     let scene = if inp.graphics { scene_size(w, h, inp.ground) } else { None };
+    v.scene = scene.is_some();
+    v.cover.clear();
     let hits = if let Some(z) = scene {
         // one top line across; under it the Rootworks: the Sky Garden, the rooms over the kilns
         let k = if inp.hd { 2 } else { 1 };
@@ -433,7 +455,9 @@ pub fn draw(p: &mut Pen, inp: &Inputs, v: &mut View) {
         m.usd = b.top.cost_today.map_or(String::new(), board::money);
         let most = inp.feed.page.daily.iter().copied().max().unwrap_or(0).max(b.top.tokens).max(1);
         m.tok_f = (b.top.tokens as f32 / most as f32).clamp(0.0, 1.0);
-        m.day = live_day(&b, &inp.feed, inp.hour);
+        // (the sky may be turned to another hour: the day is the clock's)
+        let clock = (inp.hour - v.play.sky_turn(inp.t)).rem_euclid(24.0);
+        m.day = live_day(&b, &inp.feed, clock);
         let ags = live_agents(&b, &inp.feed, now, inp.t);
         let blank;
         let garden = match inp.garden {
@@ -443,6 +467,7 @@ pub fn draw(p: &mut Pen, inp: &Inputs, v: &mut View) {
                 &blank
             }
         };
+        v.live.play = v.play.scene(&b, inp.calm);
         rw::live_frame(&mut v.live, z, k, &ags, &m, garden, inp.t, inp.hour, inp.calm);
         let turns = !inp.calm;
         #[cfg(test)]
@@ -460,10 +485,22 @@ pub fn draw(p: &mut Pen, inp: &Inputs, v: &mut View) {
                 v.art.px[d..d + n].copy_from_slice(&sc.px[s0..s0 + n]);
             }
         }
+        // a picture of it, if one is being taken; light only on some of it; its words, unless
+        // they are away
+        v.play.expose(&v.art, inp.hd);
+        let shade = play::shade(v, &b, (w as i32 * 2, z.garden_rows() * 4, ih as i32 * 4), inp.t);
+        if let Some(s) = &shade {
+            s.fall(&mut v.art, k);
+        }
+        let words = v.play.words(inp.t);
+        let bare = (words > 0.0 && words < 1.0).then(|| v.art.px.clone());
+        // while a name is typed, the one it finds is the picked one
+        let found = v.play.find.as_ref().filter(|f| !f.text.trim().is_empty()).and_then(|f| f.hits(&v.play.folk).get(f.at).and_then(|o| b.find(&o.id)));
+        let sel = if v.play.typing() { found } else { sel };
         // the picked one: brackets round its sprite, and its card in the sky (or by it, where
         // there is no sky to speak of); the scene's words under the card go
         let sky = z.garden_rows() as u16;
-        let card = sel.filter(|_| !v.all).map(|i| {
+        let card = sel.filter(|_| !v.all && words > 0.0).map(|i| {
             let (cw, ch) = (60i32, 8i32);
             let sprite = v.live.sprite(&b.agents[i].id, inp.t).map(|(sx, sy, top)| (sx as i32, sy as i32, top));
             let r = rooms::card_at(w, sky).unwrap_or_else(|| {
@@ -478,15 +515,22 @@ pub fn draw(p: &mut Pen, inp: &Inputs, v: &mut View) {
             });
             (i, r, sprite)
         });
+        let typing = v.play.typing();
         let under_card = |x: i32, y: i32, n: i32| {
-            card.is_some_and(|(_, r, _)| y >= r.y as i32 - 1 && y <= (r.y + r.height) as i32 && x <= (r.x + r.width) as i32 + 2 && x + n >= r.x as i32 - 1)
+            !typing
+                && card
+                    .is_some_and(|(_, r, _)| y >= r.y as i32 - 1 && y <= (r.y + r.height) as i32 && x <= (r.x + r.width) as i32 + 2 && x + n >= r.x as i32 - 1)
         };
         // the scene's words, each on what is drawn for it (a board, a plate, the memory vein): the
         // picture shows round the letters
         for tx in &v.live.tx {
             let n = tx.s.chars().count() as i32;
-            if tx.y >= 0 && tx.x >= 0 && tx.y < ih as i32 && !under_card(tx.x, tx.y, n) {
-                p.over(tx.x as u16, 1 + tx.y as u16, &tx.s, tx.c, tx.bold);
+            if words <= 0.0 || under_card(tx.x, tx.y, n) {
+                continue;
+            }
+            if tx.y >= 0 && tx.x >= 0 && tx.y < ih as i32 {
+                let near = shade.as_ref().map_or(1.0, |s| 0.45 + 0.55 * s.at(tx.x * 2 + n, tx.y * 4 + 2));
+                p.over(tx.x as u16, 1 + tx.y as u16, &tx.s, if near < 1.0 { draw::back([8.0, 9.0, 16.0], tx.c, near) } else { tx.c }, tx.bold);
             }
         }
         // the list grows and shrinks over a third of a second
@@ -501,18 +545,20 @@ pub fn draw(p: &mut Pen, inp: &Inputs, v: &mut View) {
             tall = rows;
         }
         let mut sub = Pen { buf: &mut *p.buf, area: pic, pal: p.pal, fade: p.fade };
-        let f = rooms::Frame { b: &b, now, t: inp.t, calm: inp.calm, sel, lamps: &lamp_cols, sky, open: v.all, tall, focus };
+        let f = rooms::Frame { b: &b, now, t: inp.t, calm: inp.calm, sel, lamps: &lamp_cols, sky, open: v.all, tall, focus, play: &v.play };
         let mut px = draw::Px { cv: &mut v.art, k };
         // (the names first: the list is over them, and the open one instead of them)
-        let mut hits = if v.all {
+        let mut hits = if v.all || words <= 0.0 {
             v.tags.clear();
             vec![]
         } else {
             tags::draw(&mut sub, &mut px, &f, &v.live, &mut v.tags)
         };
-        hits.extend(rooms::draw(&mut sub, &mut px, &f, &mut v.rows));
+        if words > 0.0 {
+            hits.extend(rooms::draw(&mut sub, &mut px, &f, &mut v.rows));
+        }
         // what changed while you were away: where the card goes, or under it
-        if let Some(n) = v.away.note().filter(|_| !v.all).cloned() {
+        if let Some(n) = v.away.note().filter(|_| !v.all && words > 0.0 && !typing).cloned() {
             let at = rooms::card_at(w, sky).map(|r| Rect { height: rooms::note_rows(&n, &b), ..r });
             let at = at.map(|r| card.map_or(r, |(_, c, _)| Rect { y: c.y + c.height + 1, ..r })).filter(|r| r.y + r.height <= sky);
             if let Some(r) = at {
@@ -529,8 +575,17 @@ pub fn draw(p: &mut Pen, inp: &Inputs, v: &mut View) {
                     px.r(cx0, cy0.min(cy0 + 3 * dy), cx0 + 1, cy0.max(cy0 + 3 * dy) + 1, draw::LINE);
                 }
             }
-            rooms::card(&mut sub, &mut px, &draw::Card { b: &b, a: &b.agents[i], now, show_cost: inp.show_cost, copied }, r);
+            if !typing {
+                rooms::card(&mut sub, &mut px, &draw::Card { b: &b, a: &b.agents[i], now, show_cost: inp.show_cost, copied }, r);
+                v.cover.push(r);
+            }
         }
+        if let Some(bare) = &bare {
+            plaques::hush(&mut sub, &mut px, bare, words);
+        }
+        let boards = play::boards(&mut sub, &mut px, &v.play, &v.live, &b, inp, (sky, v.cover.last().copied()));
+        v.cover.extend(boards);
+        v.cover.iter_mut().for_each(|r| (r.x, r.y) = (r.x + pic.x, r.y + pic.y));
         p.put_bg(0, 0, &" ".repeat(w as usize), draw::TXT, draw::TOPBAND, false);
         v.chips = draw::top_line(p, &b, inp.show_cost, focus, 0, w);
         hits
@@ -540,6 +595,7 @@ pub fn draw(p: &mut Pen, inp: &Inputs, v: &mut View) {
         let hits = text::draw(p, &tf);
         v.chips = draw::top_line_on(p, &b, inp.show_cost, focus, w);
         note_cells(p, v, inp);
+        find_cells(p, v);
         hits
     } else {
         let g = layout::geo(w, h, mode);
@@ -559,6 +615,7 @@ pub fn draw(p: &mut Pen, inp: &Inputs, v: &mut View) {
         };
         v.chips = draw::top_line(p, &b, inp.show_cost, focus, 0, w);
         note_cells(p, v, inp);
+        find_cells(p, v);
         hits
     };
     let asking = b.agents.iter().any(|a| matches!(a.doing, Doing::Wait(_)));
@@ -589,6 +646,13 @@ fn note_cells(p: &mut Pen, v: &mut View, inp: &Inputs) {
     {
         v.away.show(inp.t, true);
         draw::note_line(p, &n, inp.show_cost, 1, p.area.width);
+    }
+}
+
+/// The plank a name is typed on, where there is no picture: the same line.
+fn find_cells(p: &mut Pen, v: &View) {
+    if let Some(f) = v.play.find.as_ref().filter(|_| p.area.height > 1) {
+        plaques::find_line(p, f, &v.play.folk, 1, p.area.width);
     }
 }
 
@@ -630,7 +694,8 @@ pub fn draw_view(buf: &mut Buffer, area: Rect, app: &mut App, fade: f32) {
     // --demo: a made-up crowd of 30 (the summary's own two sessions are too few to show the board);
     // ROOTOP_DEMO_WAITERS=n: exactly n of them wait on you
     let now = if app.script.is_some() { demo_now(app.m.snap.when) } else { app.m.snap.when };
-    let hour = crate::ui::skyclock::hour_at(app.m.snap.when.max(1.0));
+    let clock = crate::ui::skyclock::hour_at(app.m.snap.when.max(1.0));
+    let hour = (clock + app.works.play.sky_turn(app.t)).rem_euclid(24.0);
     let mut crowd = app.script.as_ref().map(|_| {
         let mut c = demo::crowd(now);
         if let Some(n) = std::env::var("ROOTOP_DEMO_AGENTS").ok().and_then(|v| v.parse().ok()) {
@@ -641,7 +706,7 @@ pub fn draw_view(buf: &mut Buffer, area: Rect, app: &mut App, fade: f32) {
         }
         let done = std::env::var("ROOTOP_SKY_DONE").ok().map(|v| v.split(',').filter_map(|x| x.parse().ok()).collect());
         demo::set_projects(&mut c, std::env::var("ROOTOP_DEMO_PROJECTS").ok().and_then(|v| v.parse().ok()), done, now);
-        demo::day(&mut c.1, &c.3, now, hour as u8);
+        demo::day(&mut c.1, &c.3, now, clock as u8);
         c
     });
     if let Some(id) = inside {
@@ -668,6 +733,11 @@ pub fn draw_view(buf: &mut Buffer, area: Rect, app: &mut App, fade: f32) {
         garden: z.map(|_| &app.cv),
         hour,
         ground: z.map(|_| ground),
+        busy: match (app.works.play.wants_procs(), crowd.is_some()) {
+            (false, _) => Default::default(),
+            (_, true) => play::Busy::demo(0.4 + app.heat),
+            _ => play::Busy::of(&app.m.snap),
+        },
     };
     app.works.live.life.sky = z.map(|_| crate::ui::lab::rw::Sky {
         season: crate::ui::garden::Season::now(),
@@ -678,6 +748,9 @@ pub fn draw_view(buf: &mut Buffer, area: Rect, app: &mut App, fade: f32) {
     let mut p = Pen { buf, area, pal, fade };
     app.works.away.open(crate::tokens::util::now());
     draw(&mut p, &inp, &mut app.works);
+    if let Some(s) = app.works.play.word() {
+        app.flash(&s);
+    }
 }
 
 /// What a key did on this view.
@@ -743,6 +816,9 @@ fn next_project(v: &mut View) -> Key {
 pub fn key(v: &mut View, code: KeyCode) -> Key {
     if v.den.whose().is_some() {
         return den::key(v, code);
+    }
+    if let Some(k) = play::key(v, code) {
+        return k;
     }
     match code {
         KeyCode::Char('o') if !v.spots.is_empty() || v.all => {
@@ -844,6 +920,9 @@ pub fn click(v: &mut View, col: u16, row: u16) -> bool {
     if v.den.whose().is_some() {
         return den::click(v, col, row);
     }
+    if v.play.covers() {
+        return play::click(v, col, row);
+    }
     // a project in the top line: into focus, or out of it
     if let Some((_, p)) = v.chips.iter().find(|(r, _)| row == r.y && col >= r.x && col < r.x + r.width).cloned() {
         let on = v.focus.as_ref() == Some(&p);
@@ -872,6 +951,8 @@ pub fn click(v: &mut View, col: u16, row: u16) -> bool {
             v.all = false;
             true
         }
+        // (something in the scene: the bell, a kiln, a lamp)
+        None if play::click(v, col, row) => true,
         None => v.sel.take().is_some(),
     }
 }
@@ -887,10 +968,17 @@ pub fn wheel(v: &mut View, m: ratatui::crossterm::event::MouseEventKind) -> bool
     v.den.whose().is_some() && den::scroll(v, d) == Key::Done
 }
 
+/// The pointer moved to an absolute cell. True: what is under it has something to say.
+pub fn hover(v: &mut View, col: u16, row: u16) -> bool {
+    play::hover(v, col, row)
+}
+
 /// The footer's keys: the most useful first (a narrow one drops from the end).
 pub fn hints(v: &View) -> &'static str {
     if v.den.whose().is_some() {
         den::HINTS
+    } else if v.play.typing() {
+        "type part of a task, a project or a branch · ↑↓ which · ⏎ go to it · esc close"
     } else if v.cabinet.is_empty() {
         "tab views"
     } else if v.all {
@@ -899,22 +987,47 @@ pub fn hints(v: &View) -> &'static str {
         if v.spots.is_empty() {
             "n next · y copy resume · ⏎ its page · esc close · ↑↓ pick · f project"
         } else {
-            "n next · y copy resume · ⏎ its page · esc close · ←↑↓→ move · f project · o list"
+            "n next · y copy resume · ⏎ its page · s snooze · space pat · esc close · ←↑↓→ move · ? keys"
         }
     } else if v.spots.is_empty() {
         "n who needs you · ↑↓ pick · 1-9 ticket · f project · tab views"
     } else {
-        "n who needs you · ←↑↓→ or click pick · f project · o list · 1-9 ticket · tab views"
+        "n who needs you · ←↑↓→ or click pick · / find · f project · o list · ? all keys · tab views"
     }
 }
 
 /// Script keys for snapshots and tests: digits pick tickets, `d` ↓, `u` ↑, `A`: back after 42
-/// minutes away, `z`: into the picked one's page (at rest there: no zoom).
+/// minutes away, `z`: into the picked one's page (at rest there: no zoom). `:` and a key: that very
+/// key (`:d` a duck, not ↓; `:/` then letters, up to `;`, types them); `~1.5;` what comes next began
+/// so many seconds ago; `@30,12;` a click on that cell, `^30,12;` the pointer resting on it.
 pub fn script(v: &mut View, keys: &str) {
-    for c in keys.chars() {
-        if c == 'A' {
-            v.away.pretend(42.0 * 60.0);
-            continue;
+    let mut it = keys.chars();
+    while let Some(c) = it.next() {
+        match c {
+            'A' => {
+                v.away.pretend(42.0 * 60.0);
+                continue;
+            }
+            '~' | '@' | '^' => {
+                let s: String = it.by_ref().take_while(|c| *c != ';').collect();
+                let mut n = s.split(',').filter_map(|x| x.parse::<f64>().ok());
+                let (a, b) = (n.next().unwrap_or(0.0), n.next().unwrap_or(0.0) as u16);
+                match c {
+                    '~' => v.play.ago(a),
+                    '@' => _ = click(v, a as u16, b),
+                    _ => _ = hover(v, a as u16, b),
+                }
+                continue;
+            }
+            ':' => {
+                let Some(c) = it.next() else { return };
+                let _ = key(v, KeyCode::Char(c));
+                if c == '/' {
+                    it.by_ref().take_while(|c| *c != ';').for_each(|c| drop(key(v, KeyCode::Char(c))));
+                }
+                continue;
+            }
+            _ => {}
         }
         let code = match c {
             'd' => KeyCode::Down,

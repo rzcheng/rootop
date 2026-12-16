@@ -1,0 +1,363 @@
+//! The scene's answers, on a made-up clock: each key does its one thing, eases, and goes back.
+
+use super::super::tests::{T0, crowd, inputs};
+use super::super::{View, click, draw, hover, key, script};
+use super::*;
+use crate::ui::color::Palette;
+use crate::ui::views::Pen;
+use ratatui::buffer::Buffer;
+
+type Look = (u16, u16, bool);
+const HD: Look = (128, 60, true);
+
+/// A frame at `t` (the crowd is the same all along, so only what is asked of the scene changes).
+fn at(v: &mut View, (w, h, hd): Look, t: f64, calm: bool) -> Buffer {
+    let c = crowd(T0 + 30.0);
+    let area = Rect { x: 0, y: 0, width: w, height: h };
+    let pal = Palette { truecolor: true, light: false };
+    let mut buf = Buffer::empty(area);
+    let mut inp = inputs(&c, T0 + t, (true, hd), t);
+    inp.calm = calm;
+    draw(&mut Pen { buf: &mut buf, area, pal: &pal, fade: 1.0 }, &inp, v);
+    buf
+}
+
+fn words(buf: &Buffer) -> String {
+    let a = buf.area;
+    (0..a.height).map(|y| (0..a.width).map(|x| buf[(x, y)].symbol()).collect::<String>() + "\n").collect()
+}
+
+fn press(v: &mut View, c: char) -> Key {
+    key(v, KeyCode::Char(c))
+}
+
+/// The middle cell of a thing in the scene.
+fn cell(v: &View, what: Thing) -> (u16, u16) {
+    let r = v.art_at.unwrap();
+    let (_, q) = v.live.things().into_iter().find(|t| t.0 == what).unwrap_or_else(|| panic!("no {what:?}"));
+    (r.x + ((q.0 + q.2) / 4) as u16, r.y + ((q.1 + q.3) / 8) as u16)
+}
+
+#[test]
+fn a_level_eases_and_never_jumps() {
+    let mut g = Glide::at_rest(0.0);
+    g.go(1.0, 5.0, 0.5);
+    assert_eq!(g.at(9.0), 0.0, "it begins with the next frame");
+    g.t0 = 5.0;
+    let mut was = 0.0;
+    for f in 0..=40 {
+        let t = 5.0 + f as f64 / 60.0;
+        if f == 12 {
+            // (called back half way: from where it is)
+            g.go(0.0, t, 0.5);
+            g.t0 = t;
+        }
+        let v = g.at(t);
+        assert!((v - was).abs() < 0.09, "{was} to {v}");
+        was = v;
+    }
+    assert_eq!(g.at(9.0), 0.0);
+}
+
+#[test]
+fn slash_finds_by_task_project_and_branch() {
+    let mut v = View::default();
+    at(&mut v, HD, 30.0, false);
+    press(&mut v, '/');
+    let one = v.play.folk.iter().find(|o| !o.waits).unwrap().clone();
+    let word: String = one.name.split(' ').next_back().unwrap().to_uppercase();
+    for c in word.chars() {
+        assert_eq!(press(&mut v, c), Key::Done, "letters are letters, not keys");
+    }
+    let found: Vec<String> = v.play.find.as_ref().unwrap().hits(&v.play.folk).iter().map(|o| o.id.clone()).collect();
+    assert!(found.contains(&one.id) && found.len() < v.play.folk.len(), "{word}: {found:?}");
+    at(&mut v, HD, 30.1, false);
+    let page = words(&at(&mut v, HD, 31.0, false));
+    assert!(page.contains(&format!("1 of {}", found.len())), "{page}");
+    for o in &v.play.folk {
+        assert_eq!(v.play.level(&o.id) > 0.5, found.contains(&o.id), "only those who match are lit");
+    }
+    key(&mut v, KeyCode::Enter);
+    assert_eq!(v.sel.as_ref(), found.first());
+    at(&mut v, HD, 31.1, false);
+    at(&mut v, HD, 32.0, false);
+    assert_eq!(v.play.dark(), 0.0, "and the light is back on everyone");
+}
+
+#[test]
+fn find_steps_and_closes() {
+    let mut v = View::default();
+    at(&mut v, HD, 30.0, false);
+    script(&mut v, ":/e;");
+    let n = v.play.find.as_ref().unwrap().hits(&v.play.folk).len();
+    assert!(n > 2);
+    key(&mut v, KeyCode::BackTab);
+    assert_eq!(v.play.find.as_ref().unwrap().at, n - 1);
+    key(&mut v, KeyCode::Down);
+    assert_eq!(v.play.find.as_ref().unwrap().at, 0);
+    key(&mut v, KeyCode::Backspace);
+    assert!(v.play.typing());
+    key(&mut v, KeyCode::Backspace);
+    assert!(!v.play.typing(), "nothing left to take away: it closes");
+    script(&mut v, ":/zzz;");
+    key(&mut v, KeyCode::Enter);
+    assert!(v.play.typing() && v.sel.is_none(), "no one to go to");
+    key(&mut v, KeyCode::Esc);
+    assert!(!v.play.typing());
+}
+
+#[test]
+fn a_snoozed_one_leaves_the_line_and_comes_back() {
+    let mut v = View::default();
+    assert!(matches!(press(&mut v, 's'), Key::Flash(_)), "nobody picked");
+    at(&mut v, HD, 30.0, false);
+    let n = v.tickets.len();
+    assert!(n >= 2);
+    let id = v.tickets[0].clone();
+    press(&mut v, '1');
+    assert!(matches!(press(&mut v, 's'), Key::Flash(s) if s.contains("15m")));
+    let page = words(&at(&mut v, HD, 30.1, false));
+    assert!(!v.tickets.contains(&id) && v.tickets.len() == n - 1);
+    assert!(page.contains(&format!("{} need you", n - 1)), "{page}");
+    assert!(page.contains("back in 15m"), "{page}");
+    assert_eq!(v.live.doing(&id, 31.0), Some("idle"));
+    // again: an hour; and again: back at once
+    press(&mut v, 's');
+    assert!((v.play.left(&id).unwrap() - 3600.0).abs() < 1.0);
+    press(&mut v, 's');
+    at(&mut v, HD, 30.2, false);
+    assert_eq!(v.tickets[0], id);
+    // and by itself, when its time is up
+    press(&mut v, 's');
+    at(&mut v, HD, 31.0, false);
+    assert_eq!(v.tickets.len(), n - 1);
+    at(&mut v, HD, 31.0 + SNOOZE[0], false);
+    assert_eq!(v.tickets[0], id);
+}
+
+#[test]
+fn w_dims_the_rest_but_never_hides_it() {
+    let mut v = View::default();
+    at(&mut v, HD, 30.0, false);
+    let before = v.art.px.clone();
+    press(&mut v, 'w');
+    let mut was = 0.0;
+    for f in 1..40 {
+        at(&mut v, HD, 30.0 + f as f64 / 60.0, false);
+        let d = v.play.dark();
+        assert!(d >= was && d - was < 0.08, "it falls slowly: {was} to {d}");
+        was = d;
+    }
+    assert!(was > 0.8);
+    for o in &v.play.folk {
+        assert_eq!(v.play.level(&o.id) > 0.5, o.waits);
+    }
+    // under the crust it is darker, and nothing is black that was not
+    let sum = |px: &[[f32; 3]]| px[px.len() / 2..].iter().map(|p| p[0] + p[1] + p[2]).sum::<f32>();
+    assert!((0.25..0.85).contains(&(sum(&v.art.px) / sum(&before))));
+    key(&mut v, KeyCode::Esc);
+    at(&mut v, HD, 31.0, false);
+    at(&mut v, HD, 32.0, false);
+    assert_eq!(v.play.dark(), 0.0);
+}
+
+#[test]
+fn h_hides_the_words_and_any_click_brings_them_back() {
+    let mut v = View::default();
+    at(&mut v, HD, 30.0, false);
+    press(&mut v, 'h');
+    at(&mut v, HD, 30.1, false);
+    let bare = at(&mut v, HD, 31.0, false);
+    let under: String = words(&bare).lines().skip(1).collect();
+    assert!(under.trim().is_empty(), "{under}");
+    assert!(words(&bare).lines().next().unwrap().contains("need you"), "the count stays");
+    assert!(click(&mut v, 60, 30));
+    at(&mut v, HD, 31.1, false);
+    assert!(words(&at(&mut v, HD, 32.0, false)).contains("engine"));
+}
+
+/// One who was put off and comes back asks again: the words are there for it.
+#[test]
+fn someone_new_who_asks_brings_the_words_back() {
+    let mut v = View::default();
+    at(&mut v, HD, 30.0, false);
+    script(&mut v, "1:s:h");
+    at(&mut v, HD, 30.1, false);
+    at(&mut v, HD, 31.0, false);
+    assert!(v.play.hushed() && v.play.words(31.0) == 0.0);
+    at(&mut v, HD, 30.0 + SNOOZE[0], false);
+    assert!(!v.play.hushed());
+}
+
+#[test]
+fn the_sky_turns_and_goes_back_by_itself() {
+    let mut v = View::default();
+    at(&mut v, HD, 30.0, false);
+    (0..3).for_each(|_| drop(press(&mut v, '.')));
+    press(&mut v, ',');
+    let (mut was, mut most, mut t) = (0.0f64, 0.0f64, 30.0);
+    while t < 30.0 + SKY_STAY + 6.0 {
+        t += 1.0 / 30.0;
+        at(&mut v, (120, 37, false), t, false);
+        let s = v.play.sky_turn(t);
+        assert!((s - was).abs() < 0.12, "{was} to {s}");
+        (was, most) = (s, most.max(s));
+    }
+    assert!((most - 2.0).abs() < 1e-3, "two hours on: {most}");
+    assert_eq!(was, 0.0);
+}
+
+#[test]
+fn the_tour_visits_everyone_and_waits_for_you() {
+    let mut v = View::default();
+    at(&mut v, HD, 30.0, false);
+    v.play.touch();
+    press(&mut v, 't');
+    let n = v.cabinet.len();
+    let mut seen = std::collections::HashSet::new();
+    let first = v.tickets[0].clone();
+    let mut t = 30.0;
+    for i in 0..n {
+        t += VISIT + 0.1;
+        at(&mut v, (120, 37, false), t, false);
+        if i == 0 {
+            assert_eq!(v.sel.as_ref(), Some(&first), "those who need you first");
+        }
+        seen.insert(v.sel.clone().unwrap());
+    }
+    assert_eq!(seen.len(), n);
+    // a key of your own: it stays where you are for a while
+    v.play.touch();
+    press(&mut v, '2');
+    let mine = v.sel.clone();
+    at(&mut v, (120, 37, false), t + VISIT * 2.0, false);
+    at(&mut v, (120, 37, false), t + VISIT * 3.0, false);
+    assert_eq!(v.sel, mine);
+    at(&mut v, (120, 37, false), t + VISIT * 2.0 + QUIET + 1.0, false);
+    assert_ne!(v.sel, mine, "and goes on");
+    press(&mut v, 't');
+    assert!(v.sel.is_none() && v.play.tour.is_none());
+}
+
+#[test]
+fn what_is_clicked_is_what_is_there() {
+    for look in [HD, (200, 53, false), (120, 37, true)] {
+        let mut v = View::default();
+        at(&mut v, look, 30.0, false);
+        let all = v.live.things();
+        for what in [Thing::Kiln(0), Thing::Kiln(11), Thing::Hour(9), Thing::Flask, Thing::Vein, Thing::Cistern, Thing::Gems, Thing::Whistle] {
+            let (x, y) = cell(&v, what);
+            assert_eq!(thing(&v, x, y).map(|t| t.0), Some(what), "{look:?}");
+        }
+        // none is off the picture, or under the words of another
+        let (w, h) = (v.art.w / v.art.pxc * 2, v.art.h / v.art.pyr * 4);
+        assert!(all.iter().all(|(_, r)| r.0 >= 0 && r.1 >= 0 && r.2 <= w + 1 && r.3 <= h + 1 && r.0 < r.2 && r.1 < r.3), "{look:?}: {all:?}");
+    }
+}
+
+#[test]
+fn a_kiln_says_its_load_and_takes_a_log() {
+    let mut v = View::default();
+    at(&mut v, HD, 30.0, false);
+    let (x, y) = cell(&v, Thing::Kiln(2));
+    // pointing: after a moment
+    assert!(hover(&mut v, x, y) && !hover(&mut v, x, y), "said once");
+    assert!(!words(&at(&mut v, HD, 30.05, false)).contains("core 3"));
+    at(&mut v, HD, 30.5, false);
+    let page = words(&at(&mut v, HD, 31.0, false));
+    assert!(page.contains("performance core 3") && page.contains("python3.12"), "{page}");
+    hover(&mut v, 1, 1);
+    assert!(!words(&at(&mut v, HD, 31.1, false)).contains("core 3"));
+    // a click pins it, and feeds the fire
+    assert!(click(&mut v, x, y));
+    at(&mut v, HD, 31.2, false);
+    assert!(words(&at(&mut v, HD, 32.0, false)).contains("performance core 3"));
+    assert_eq!(v.live.play.shows.len(), 1);
+    key(&mut v, KeyCode::Esc);
+    assert!(!words(&at(&mut v, HD, 35.0, false)).contains("core 3"));
+    assert!(v.live.play.shows.is_empty());
+}
+
+#[test]
+fn the_days_hours_and_the_rooms_say_what_is_in_them() {
+    let mut v = View::default();
+    at(&mut v, HD, 30.0, false);
+    for (what, has) in
+        [(Thing::Hour(9), "09:00 to 10:00"), (Thing::Vein, "memory"), (Thing::Cistern, "swap"), (Thing::Gems, "graphics"), (Thing::Flask, "today")]
+    {
+        let (x, y) = cell(&v, what);
+        click(&mut v, x, y);
+        at(&mut v, HD, 30.1, false);
+        let page = words(&at(&mut v, HD, 31.0, false));
+        assert!(page.contains(has), "{what:?}: {page}");
+        assert!(click(&mut v, x, y) || v.sel.is_none());
+    }
+}
+
+#[test]
+fn bell_whistle_pat_and_ducks_play_out() {
+    let mut v = View::default();
+    at(&mut v, HD, 30.0, false);
+    assert!(matches!(press(&mut v, ' '), Key::Flash(_)), "nobody to pat");
+    press(&mut v, '1');
+    for c in [' ', 'b', 'e', 'd', 'd'] {
+        press(&mut v, c);
+        press(&mut v, if c == 'd' { '0' } else { c });
+    }
+    at(&mut v, HD, 30.1, false);
+    assert_eq!(v.live.play.shows.len(), 4, "a bell, a whistle, two ducks (a key held does not begin them again)");
+    let waving = v.live.play.who.iter().filter(|w| matches!(w.1, Bit::Wave(_))).count();
+    assert_eq!(waving, v.tickets.len(), "all who wait look up");
+    at(&mut v, HD, 36.0, false);
+    assert!(v.live.play.who.is_empty());
+    at(&mut v, HD, 31.0 + DUCK, false);
+    assert!(v.live.play.shows.is_empty(), "and it is as it was");
+}
+
+#[test]
+fn calm_shows_each_act_as_one_still_picture() {
+    let mut v = View::default();
+    at(&mut v, HD, 30.0, true);
+    let rest = v.art.px.clone();
+    script(&mut v, "1:b: ");
+    v.sel = None;
+    at(&mut v, HD, 30.5, true);
+    let one = v.art.px.clone();
+    assert!(one != rest, "it shows");
+    at(&mut v, HD, 31.0, true);
+    assert!(v.art.px == one, "still");
+    at(&mut v, HD, 40.0, true);
+    assert!(v.art.px == rest, "and gone");
+}
+
+#[test]
+fn a_picture_is_the_scene_without_its_words() {
+    let dir = std::env::temp_dir().join(format!("rootop-play-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let f = |n: usize| Film { n, next: 0.0, each: 0.1, size: (4, 2), hd: true, frames: vec![vec![pack([10.0, 200.0, 90.0]); 8]; n] };
+    for (n, head) in [(1, b"\x89PNG".as_slice()), (3, b"GIF89a")] {
+        let path = dir.join(format!("p{n}"));
+        develop_to(&f(n), &path).unwrap();
+        assert!(std::fs::read(&path).unwrap().starts_with(head));
+    }
+    std::fs::remove_dir_all(&dir).unwrap();
+    let c = unpack(pack([10.0, 200.0, 90.0]));
+    assert!(c.iter().zip([10.0, 200.0, 90.0]).all(|(a, b)| (*a as f32 - b).abs() < 9.0));
+}
+
+#[test]
+fn the_board_of_keys_fits_and_closes() {
+    for look in [HD, (200, 53, false), (120, 37, true)] {
+        let mut v = View::default();
+        at(&mut v, look, 30.0, false);
+        press(&mut v, '?');
+        at(&mut v, look, 30.1, false);
+        let page = words(&at(&mut v, look, 31.0, false));
+        for s in ["Keys of the Works", "put off who waits", "pat the one you picked", "any key closes"] {
+            assert!(page.contains(s), "{look:?}: {s}: {page}");
+        }
+        press(&mut v, '?');
+        at(&mut v, look, 31.1, false);
+        assert!(!words(&at(&mut v, look, 32.0, false)).contains("Keys of the Works"));
+    }
+}

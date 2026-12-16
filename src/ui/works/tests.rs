@@ -5,23 +5,23 @@ use crate::tokens::{ProjTok, SessTok};
 use crate::ui::color::Palette;
 
 /// A fixed instant (a weekday afternoon).
-const T0: f64 = demo::EPOCH;
+pub(super) const T0: f64 = demo::EPOCH;
 
-struct Crowd {
+pub(super) struct Crowd {
     s: Vec<SessTok>,
     p: Page,
     m: HashMap<String, ProjTok>,
     t: ProjTok,
 }
 
-fn crowd(at: f64) -> Crowd {
+pub(super) fn crowd(at: f64) -> Crowd {
     let (s, mut p, m, t) = demo::crowd(at);
     // (a fixed hour, the pictures': the same whatever the time zone)
     demo::day(&mut p, &t, at, 13);
     Crowd { s, p, m, t }
 }
 
-fn inputs<'a>(c: &'a Crowd, now: f64, (graphics, hd): (bool, bool), t: f64) -> Inputs<'a> {
+pub(super) fn inputs<'a>(c: &'a Crowd, now: f64, (graphics, hd): (bool, bool), t: f64) -> Inputs<'a> {
     Inputs {
         feed: Feed { sessions: &c.s, page: &c.p, projects: &c.m, total: &c.t, now },
         t,
@@ -35,6 +35,7 @@ fn inputs<'a>(c: &'a Crowd, now: f64, (graphics, hd): (bool, bool), t: f64) -> I
         garden: None,
         hour: 13.6,
         ground: None,
+        busy: super::play::Busy::demo(1.0),
     }
 }
 
@@ -178,6 +179,13 @@ fn works_motion() {
         // for, WORKS_BREAK_R=secs: the right one gets work)
         if let Some(n) = std::env::var("WORKS_IDLE").ok().and_then(|v| v.parse().ok()) {
             demo::set_idle(&mut c.s, n, T0 + at);
+        }
+        // (WORKS_KEYS="1.5=:b 4=:d": the bell after 1.5 s, a duck after 4: see `script`)
+        for (s, keys) in std::env::var("WORKS_KEYS").unwrap_or_default().split(' ').filter_map(|q| q.split_once('=')) {
+            let s: f64 = s.parse().unwrap();
+            if t - at >= s && t - at < s + step - 1e-6 {
+                super::script(&mut v, keys);
+            }
         }
         crate::ui::lab::rw::only_duet(std::env::var("WORKS_DUET").ok().and_then(|v| v.parse().ok()));
         if let Some(d) = v.live.duets(t).first() {

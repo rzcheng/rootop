@@ -261,7 +261,7 @@ fn postmark(l: &mut Layer, cx: i32, cy: i32, lines: [&str; 3], waves_to: i32) {
     }
 }
 
-fn local_date(unix: f64) -> (i32, u32, u32, u32, u32) {
+pub(crate) fn local_date(unix: f64) -> (i32, u32, u32, u32, u32) {
     let t = unix as libc::time_t;
     let mut tm: libc::tm = unsafe { std::mem::zeroed() };
     unsafe { libc::localtime_r(&t, &mut tm) };

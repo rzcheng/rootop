@@ -104,7 +104,7 @@ impl Sc {
                 let fresh_wait = a.act == Act::Wait && a.since < 0.6 && ag.wk == Wk::Ask;
                 if fresh_wait { pz.tip = 0; pz.up = true; pz.mo = 1; }
                 // just answered at the porch: a green check over its head for a moment
-                let answered = a.act != Act::Wait && a.since < 0.8 && cx.prev_act(i) == Act::Wait;
+                let answered = !self.put_off(i) && a.act != Act::Wait && a.since < 0.8 && cx.prev_act(i) == Act::Wait;
                 let on_foot = a.k == Ek::Walk;
                 if answered && on_foot { pz.lid = 3; pz.mo = 3; }
                 // a newcomer waves hello off the ladder; one who leaves waves goodbye on its way
@@ -180,6 +180,7 @@ impl Sc {
     /// blit a pose at the agent's feet moved by (dx, dy) std px (pass 0 only); returns the pose
     /// and where its right and left hands are (std px)
     fn put(&mut self, g: &Sg, pz: Pz, dx: f32, dy: f32) -> (std::rc::Rc<Doll>, (f32, f32), (f32, f32)) {
+        let (pz, dx, dy) = self.played(g, pz, dx, dy);
         let kf = self.k as f32; let (x, y) = (((g.x + dx) * kf).round() as i32, ((g.y + dy) * kf).round() as i32);
         let d = doll(g.kind, pz, g.look, self.k);
         if g.pass == 0 { d.blit(&mut self.cv, x, y, g.alpha, &g.dye, &g.glim); #[cfg(test)] FACES.with(|f| f.borrow_mut().push((x + d.eye.0, y + d.eye.1))); }
