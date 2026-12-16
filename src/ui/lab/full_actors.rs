@@ -4,50 +4,16 @@
 /// an open "o", 2 flat). `turn` turns the body (`gaze` only the eyes): -1 a three-quarter view
 /// to the left, 1 to the right. `hi`: the right hand held up over the head (a bell rung overhead).
 #[derive(Clone, Copy, PartialEq, Eq, Hash)]
-struct Pz { la: i16, ra: i16, fl: (i8, i8), fr: (i8, i8), shut: bool, gaze: i8, sit: bool, sq: i8, tip: i8, up: bool, mo: u8, turn: i8, hi: bool, /** short arms, held close (on the move) */ stub: bool }
-const STAND: Pz = Pz { la: 120, ra: 60, fl: (0, 0), fr: (0, 0), shut: false, gaze: 0, sit: false, sq: 0, tip: 0, up: false, mo: 0, turn: 0, hi: false, stub: false };
-/// A drawn pose: its px (baked: x, y, colour, the face's over the body's), where its head's top,
-/// its hands and its eyes' middle are (sprite px from its feet).
-struct Act2 { spr: Spr, pix: Vec<(i16, i16, [u8; 3])>, head: i32, hand: (i32, i32), lhand: (i32, i32), eye: (i32, i32) }
-impl Act2 {
-    /// draw at `x`, `y` (canvas px of its feet), `alpha` < 1 fades it in
-    fn blit(&self, cv: &mut Canvas, x: i32, y: i32, alpha: f32) {
-        if !self.pix.is_empty() {
-            for &(px, py, c) in &self.pix { let (xx, yy) = (x + px as i32, y + py as i32); let c = [c[0] as f32, c[1] as f32, c[2] as f32];
-                if alpha >= 1.0 { cv.set(xx, yy, c); } else if alpha > 0.0 { let d = cv.get(xx, yy); cv.set(xx, yy, mix(d, c, alpha)); } }
-        } else { self.spr.blit_at(cv, x, y, None, alpha); }
-    }
-}
+struct Pz { la: i16, ra: i16, fl: (i8, i8), fr: (i8, i8), shut: bool, gaze: i8, sit: bool, sq: i8, tip: i8, up: bool, mo: u8, turn: i8, hi: bool, /** short arms, held close (on the move) */ stub: bool, /** the head over to one side (px at its top) */ lean: i8, /** the scarf's tail: how far it streams, and which way */ sw: i8, /** the lids: 0 open, 1 narrowed (hard at it), 2 shut, 3 shut in a smile, 4 heavy */ lid: u8, /** the eyes a px down */ dn: bool, /** its crown hangs */ wilt: bool }
+const STAND: Pz = Pz { la: 120, ra: 60, fl: (0, 0), fr: (0, 0), shut: false, gaze: 0, sit: false, sq: 0, tip: 0, up: false, mo: 0, turn: 0, hi: false, stub: false, lean: 0, sw: 0, lid: 0, dn: false, wilt: false };
+/// A drawn pose: where its head's top and its hands are (sprite px from its feet).
+struct Act2 { spr: Spr, head: i32, hand: (i32, i32), lhand: (i32, i32) }
 type Poses = std::collections::HashMap<(u8, Pz, i32, i32), std::rc::Rc<Act2>>;
-thread_local! { static ACTORS: std::cell::RefCell<Poses> = Default::default(); static SMALL: std::cell::RefCell<(Poses, Poses)> = Default::default(); }
+thread_local! { static ACTORS: std::cell::RefCell<Poses> = Default::default(); }
 
 fn kid(k: Kind) -> u8 { match k { Kind::Marigold => 0, Kind::Flytrap => 1, Kind::Mushroom => 2, Kind::Sundew => 3 } }
 fn actor(kind: Kind, pz: Pz, k: i32) -> std::rc::Rc<Act2> {
     ACTORS.with(|m| m.borrow_mut().entry((kid(kind), pz, k, 0)).or_insert_with(|| std::rc::Rc::new(actor_draw(kind, pz, k, k as f32))).clone())
-}
-/// how many poses are cached, and their px
-#[cfg(test)]
-fn actors_stat() -> (usize, usize) { SMALL.with(|m| { let m = m.borrow(); (m.0.len() + m.1.len(), m.0.values().chain(m.1.values()).map(|a| a.pix.len()).sum()) }) }
-/// half the size: the band's own scale (std 0.5, HD 1.0), for a crowd; baked to a list of px
-/// (breath, blinks and glances multiply the poses: the last 2000 and, until those are full, the
-/// 2000 before them that have not been asked for since; about 12 MB in HD at most)
-fn actor_s(kind: Kind, pz: Pz, k: i32) -> std::rc::Rc<Act2> {
-    SMALL.with(|m| {
-        let (new, old) = &mut *m.borrow_mut();
-        let key = (kid(kind), pz, k, 1);
-        if let Some(a) = new.get(&key) { return a.clone(); }
-        if new.len() >= 2000 { *old = std::mem::take(new); }
-        let a = old.remove(&key).unwrap_or_else(|| {
-            let mut a = actor_draw(kind, pz, 1, k as f32 * 0.5);
-            let mut all: std::collections::BTreeMap<(i32, i32), Rgb> = a.spr.px.iter().map(|(&p, &c)| (p, c)).collect();
-            for (&p, &c) in &a.spr.top { all.insert(p, c); }
-            a.pix = all.into_iter().map(|((x, y), c)| (x as i16, y as i16, c.map(|v| v.round().clamp(0.0, 255.0) as u8))).collect();
-            a.spr = Spr::new();
-            std::rc::Rc::new(a)
-        });
-        new.insert(key, a.clone());
-        a
-    })
 }
 fn actor_draw(kind: Kind, pz: Pz, k: i32, s: f32) -> Act2 {
     let l = &light();
@@ -176,7 +142,7 @@ fn actor_draw(kind: Kind, pz: Pz, k: i32, s: f32) -> Act2 {
     // (the dew under a raised hand: the hand stays in front)
     let arm_at: std::collections::HashSet<(i32, i32)> = fronts.iter().flatten().map(|p| (p.0, p.1)).collect();
     for (tx, ty) in dew { let r = if s >= 2.0 { 2 } else { 0 }; for a in -r..=r.max(1) { for b in -r..=r.max(1) { if r > 0 && a * a + b * b > 5 { continue; } if arm_at.contains(&((tx + a as f32).round() as i32, (ty + b as f32).round() as i32)) { continue; } sp.over((tx + a as f32).round(), (ty + b as f32).round(), if a + b < -1 { hx(0xFFF4F4) } else if a + b < 1 { hx(0xF0A0A8) } else { hx(0xC85060) }); } } }
-    Act2 { spr: sp, pix: vec![], head: head.floor() as i32 - 1, hand, lhand, eye: ((cx + fxo).round() as i32, ey as i32) }
+    Act2 { spr: sp, head: head.floor() as i32 - 1, hand, lhand }
 }
 /// the face at four times the band's pixels: eyes, glasses, a smile, a blush
 fn face2(sp: &mut Spr, cx: f32, ey: f32, shut: bool) {

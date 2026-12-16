@@ -159,6 +159,8 @@ pub(crate) struct Live {
     chalk_t: f64,
     /// the scenes between idle workers
     duos: Duos,
+    /// how each worker is: how hard at it, what it has just done
+    folk: Folk,
     #[cfg(test)]
     feet: Vec<Option<(f32, f32)>>,
     ags: Vec<Ag>,
@@ -184,7 +186,7 @@ pub(crate) struct Live {
 
 impl Default for Live {
     fn default() -> Live {
-        Live { z: None, k: 0, rw: None, sim: None, ids: vec![], cores: vec![], burn: vec![], burn_t: f64::NAN, chalk: (0, 0, 0.0), chalk_t: f64::NAN, duos: Duos::default(), #[cfg(test)] feet: vec![], ags: vec![], pace: vec![], tidy_t: 0.0, ground: Ground::default(), heat: (0.0, f64::NAN), cool: f64::NEG_INFINITY, wheel: (0.0, f64::NAN), calm_sig: 0, cv: Canvas::new(1, 1), tx: vec![], moving: false }
+        Live { z: None, k: 0, rw: None, sim: None, ids: vec![], cores: vec![], burn: vec![], burn_t: f64::NAN, chalk: (0, 0, 0.0), chalk_t: f64::NAN, duos: Duos::default(), folk: Folk::default(), #[cfg(test)] feet: vec![], ags: vec![], pace: vec![], tidy_t: 0.0, ground: Ground::default(), heat: (0.0, f64::NAN), cool: f64::NEG_INFINITY, wheel: (0.0, f64::NAN), calm_sig: 0, cv: Canvas::new(1, 1), tx: vec![], moving: false }
     }
 }
 
@@ -708,7 +710,8 @@ pub(crate) fn live_frame(l: &mut Live, z: LiveSize, k: i32, agents: &[LiveAg], m
     }
     l.chalk_t = t;
     l.duos.step(rw, sim, ags, &ats, t, calm);
-    let mut cx = Cx { t0: t, rw, sim, ags, ats: &ats, m: &mach, t, ask, turn, oldest: 0.0, subs, chalk: l.chalk, duos: &l.duos.on };
+    let mood = l.folk.step(ags, &ats, t, calm);
+    let mut cx = Cx { t0: t, rw, sim, ags, ats: &ats, m: &mach, t, ask, turn, oldest: 0.0, subs, chalk: l.chalk, duos: &l.duos.on, mood: &mood };
     cx.oldest = (0..ags.len()).filter(|&i| ats[i].act == Act::Wait).map(|i| cx.wait_age(i)).fold(0.0, f64::max);
     lap.at("soil");
     let g = &mut l.ground;
@@ -1353,7 +1356,7 @@ thread_local! { static PROF: std::cell::RefCell<Vec<(&'static str, f64, u32)>> =
 /// Prints (and forgets) where the frames' time went, by stage.
 #[cfg(test)]
 pub(crate) fn prof_dump() {
-    let (n, px) = actors_stat();
+    let (n, px) = dolls_stat();
     println!("  {:>12} {n} poses, {} KB", "sprites", px * 16 / 1024);
     PROF.with(|p| {
         for x in p.borrow_mut().drain(..) {
