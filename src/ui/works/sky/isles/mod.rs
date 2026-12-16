@@ -138,6 +138,8 @@ struct Isle {
     was: Option<(Picture, f64)>,
     /// where its sign was drawn last
     plate: Option<Rect>,
+    /// its sign is there (1), or steps back while another glides past it (0)
+    shown: Ease,
 }
 
 /// Finished work on its way.
@@ -198,6 +200,7 @@ impl Isle {
             pic: None,
             was: None,
             plate: None,
+            shown: Ease::at(1.0),
         };
         for (e, t) in s.grown.iter_mut().zip(&THINGS) {
             e.set((t.from <= g.done) as i32 as f32);
@@ -344,8 +347,11 @@ pub fn draw(p: &mut Pen, cv: &mut Canvas, f: &Frame, st: &mut State, out: &mut O
             plaque(cv, f.k, r, mix(hx(0x3a2a1e), hue(s.hue).1, 0.5), (s.here.get(t) * 1.6 - 0.6).max(0.0));
         }
     }
-    for (pi, g) in f.b.plots.iter().enumerate() {
-        if let Some(s) = st.isles.iter_mut().find(|s| s.name == g.name && !s.gone) {
+    // (those that wait first: where two signs glide over each other, the later one steps back)
+    let mut turn: Vec<usize> = (0..f.b.plots.len()).collect();
+    turn.sort_by_key(|&i| f.b.plots[i].waiting.is_empty());
+    for pi in turn {
+        if let Some(s) = st.isles.iter_mut().find(|s| s.name == f.b.plots[pi].name && !s.gone) {
             sign(p, cv, f, s, pi, out);
         }
     }
@@ -645,6 +651,14 @@ fn sign(p: &mut Pen, cv: &mut Canvas, f: &Frame, s: &mut Isle, pi: usize, out: &
     let w = s.need.get(t).min(1.0);
     let beat = if f.calm { 1.0 } else { 0.72 + 0.28 * (t * 2.6).sin() as f32 };
     let rim = mix(mix(hx(0x3a2a1e), tint, 0.5), AMBER, w * beat);
+    let r = Rect { x: x as u16, y: y as u16, width: wc as u16, height: rows as u16 };
+    let clear = !out.signs.iter().any(|q| q.0.intersects(r));
+    if f.calm {
+        s.shown.set(clear as i32 as f32)
+    } else {
+        s.shown.go(clear as i32 as f32, t, if clear { 0.5 } else { 0.3 })
+    }
+    let a = a * s.shown.get(t);
     let y0 = y * 4 * k;
     if say != Say::Rock {
         // (from the rock, not past it)
@@ -666,9 +680,11 @@ fn sign(p: &mut Pen, cv: &mut Canvas, f: &Frame, s: &mut Isle, pi: usize, out: &
             }
         }
     }
-    let r = Rect { x: x as u16, y: y as u16, width: wc as u16, height: rows as u16 };
     plaque(cv, k, r, rim, a);
     s.plate = Some(r);
+    if !clear {
+        return;
+    }
     out.signs.push((r, pi));
     let abs = Rect { x: p.area.x + r.x, y: p.area.y + r.y, ..r };
     if let Some(&who) = g.waiting.first().or(g.agents.first()) {
