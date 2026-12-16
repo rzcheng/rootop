@@ -202,7 +202,7 @@ impl Sc {
         pz.tip = (pz.tip + l.tip).clamp(-2, 2);
         // (the scarf's tail goes with the sprout: one sway, one picture)
         if pz.sw == 0 { pz.sw = pz.tip.signum(); }
-        if blink && l.blink && pz.lid != 3 { pz.shut = true; }
+        if blink && l.blink && pz.lid != 3 && !self.calm { pz.shut = true; }
         if look != 0 && g.meet != 0 { pz.gaze = g.meet; if pz.mo == 2 { pz.mo = 0; } if self.k == 2 { pz.lean = g.meet; } }
         else if l.glance && look != 0 { pz.gaze = look; }
         // its head all but full: the crown hangs, the lids are heavy for a moment now and then
@@ -1076,7 +1076,7 @@ impl Sc {
         let mut pz = Pz { lid: if jerk { 0 } else { 4 }, dn: !jerk, up: jerk, mo: if jerk { 1 } else { 2 }, la: 114, ra: 66, tip: if n % 2 == 0 { 1 } else { -1 }, lean: if self.k == 2 && slump && !jerk { if n % 2 == 0 { 2 } else { -2 } } else { 0 }, fr: (0, if tap && !jerk { self.k as i8 } else { 0 }), wilt: m >= 10.0, ..STAND };
         // (it breathes as a sleeper does)
         pz.sq = if jerk { -1 } else { life(g.seed, g.t, self.k == 2, true).sq.max(1) };
-        if g.lf.blink { pz.shut = true; }
+        if g.lf.blink && !self.calm { pz.shut = true; }
         if g.seat == Seat::Stool || g.seat == Seat::Chair { pz.sit = true; }
         let dy = match g.seat { Seat::Stool => -5.0, Seat::Chair => -3.0, _ => 0.0 }; let one = 1.0 / self.k as f32;
         self.put(g, pz, 0.0, dy);

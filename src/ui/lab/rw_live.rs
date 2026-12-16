@@ -193,6 +193,8 @@ pub(crate) struct Live {
     wheel: (f64, f64),
     /// calm: what the last frame showed (it is drawn again only when that changes)
     calm_sig: u64,
+    /// calm: what each one at work is shown doing, and since when (see [`Live::hold`])
+    held: (f64, std::collections::HashMap<String, crate::tokens::state::Activity>),
     /// what it acts out because you asked (set before each frame)
     pub play: Play,
     /// the frame: the picture, and the words over it
@@ -208,9 +210,16 @@ pub(crate) struct Live {
     pub moving: bool,
 }
 
+/// Calm mode: how often (seconds) it is looked at anew who is at work in which room, everyone at
+/// once: a still picture, not one where someone or other is elsewhere every second.
+const CALM_MOVES: f64 = 10.0;
+/// Calm mode: the one moment of all that sways, breathes or flows, so that a new reading is drawn
+/// without anybody moving.
+const CALM_AT: f64 = 2.0;
+
 impl Default for Live {
     fn default() -> Live {
-        Live { z: None, k: 0, rw: None, sim: None, ids: vec![], cores: vec![], glide: vec![], glide_t: f64::NAN, drip: 0.0, chalk: (0, 0, 0.0), chalk_t: f64::NAN, duos: Duos::default(), folk: Folk::default(), life: Wild::default(), #[cfg(test)] feet: vec![], ags: vec![], pace: vec![], tidy_t: 0.0, ground: Ground::default(), heat: (0.0, f64::NAN), cool: f64::NEG_INFINITY, wheel: (0.0, f64::NAN), calm_sig: 0, play: Play::default(), cv: Canvas::new(1, 1), tx: vec![], keep: vec![], glass: None, night: 0.0, moving: false }
+        Live { z: None, k: 0, rw: None, sim: None, ids: vec![], cores: vec![], glide: vec![], glide_t: f64::NAN, drip: 0.0, chalk: (0, 0, 0.0), chalk_t: f64::NAN, duos: Duos::default(), folk: Folk::default(), life: Wild::default(), #[cfg(test)] feet: vec![], ags: vec![], pace: vec![], tidy_t: 0.0, ground: Ground::default(), heat: (0.0, f64::NAN), cool: f64::NEG_INFINITY, wheel: (0.0, f64::NAN), calm_sig: 0, held: (f64::NAN, Default::default()), play: Play::default(), cv: Canvas::new(1, 1), tx: vec![], keep: vec![], glass: None, night: 0.0, moving: false }
     }
 }
 
@@ -540,20 +549,46 @@ impl Live {
     }
 }
 
+impl Live {
+    /// Calm: the agents as the still picture has them. Those at work stay in their rooms until all
+    /// are looked at anew (who starts to wait, rests, comes or goes shows at once); the waits are
+    /// counted back from `CALM_AT`, in steps of a quarter of a minute.
+    fn hold(&mut self, agents: &[LiveAg], t: f64) -> Vec<LiveAg> {
+        if !(0.0..CALM_MOVES).contains(&(t - self.held.0)) {
+            self.held = (t, Default::default());
+        }
+        let held = &mut self.held.1;
+        let hold = |mut a: LiveAg| {
+            match a.work {
+                Some(w) => a.work = Some(*held.entry(a.id.clone()).or_insert(w)),
+                None => _ = held.remove(&a.id),
+            }
+            a.wait = a.wait.map(|(ask, since)| (ask, CALM_AT - ((t - since) / 15.0).floor() * 15.0));
+            a
+        };
+        agents.iter().cloned().map(hold).collect()
+    }
+}
+
 /// Draws the live scene into `l.cv` (and its words into `l.tx`): the garden canvas `garden` is
 /// pasted at the top (its own pixels: the Sky Garden as drawn for this frame).
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn live_frame(l: &mut Live, z: LiveSize, k: i32, agents: &[LiveAg], m: &LiveMach, garden: &Canvas, t: f64, hour: f64, calm: bool) {
     let mut lap = Lap::start();
-    // calm: still between changes (the same picture until what it shows changes)
+    // calm: still between changes (the same picture until what it shows changes), and what changes
+    // moves nobody: it is always the same moment
+    let (clock, oldest) = (t, agents.iter().filter(|a| !a.gone).filter_map(|a| a.wait).map(|w| t - w.1).fold(0.0, f64::max));
+    let held = if calm { l.hold(agents, t) } else { vec![] };
+    let (agents, t) = if calm { (&held[..], CALM_AT) } else { (agents, t) };
     if calm {
         use std::hash::{Hash, Hasher};
         let mut h = std::collections::hash_map::DefaultHasher::new();
         (z, k, (night_of(hour) * 16.0) as i32, (soil_tint(hour)[2] * 16.0) as i32).hash(&mut h);
         for a in agents {
             let (act, ac) = act_of(a);
-            (&a.id, act as u8, ac as u8, a.wait.map(|w| w.0), a.gone, a.limited, a.compacting, a.stall_m.is_some()).hash(&mut h);
+            (&a.id, act as u8, ac as u8, a.wait.map(|w| (w.0, w.1 as i64)), a.gone, a.limited, a.compacting, a.stall_m.is_some()).hash(&mut h);
         }
+        age_s(oldest).hash(&mut h);
         for c in &m.cores {
             ((c.1 * 20.0) as i32).hash(&mut h);
         }
@@ -649,8 +684,8 @@ pub(crate) fn live_frame(l: &mut Live, z: LiveSize, k: i32, agents: &[LiveAg], m
     // now and then: forget the gone, start the world over from where everyone sits
     let sim = l.sim.as_ref().unwrap();
     let still = (0..sim.q.len()).all(|i| sim.legs[i].last().is_none_or(|g| g.t1 < t - 1.0));
-    if still && t - l.tidy_t > 30.0 {
-        l.tidy_t = t;
+    if still && clock - l.tidy_t > 30.0 {
+        l.tidy_t = clock;
         let keep: Vec<bool> = (0..l.ids.len()).map(|i| l.pace[i].act != Act::Empty || l.ags[i].s.act != Act::Empty).collect();
         if keep.iter().any(|k| !k) {
             let mut j = 0;
@@ -661,7 +696,7 @@ pub(crate) fn live_frame(l: &mut Live, z: LiveSize, k: i32, agents: &[LiveAg], m
             l.pace.retain(|_| (keep[j], j += 1).0);
         }
         if l.ids.len() != l.sim.as_ref().unwrap().q.len() || l.sim.as_ref().unwrap().legs.iter().any(|g| !g.is_empty()) {
-            l.rebuild(t, false);
+            l.rebuild(t, calm);
         }
     }
     lap.at("pre");
@@ -750,7 +785,7 @@ pub(crate) fn live_frame(l: &mut Live, z: LiveSize, k: i32, agents: &[LiveAg], m
     l.duos.step(rw, sim, ags, &ats, t, calm);
     let mood = l.folk.step(ags, &ats, t, calm);
     let mut cx = Cx { t0: t, rw, sim, ags, ats: &ats, m: &mach, t, ask, turn, oldest: 0.0, subs, chalk: l.chalk, duos: &l.duos.on, mood: &mood };
-    cx.oldest = (0..ags.len()).filter(|&i| ats[i].act == Act::Wait).map(|i| cx.wait_age(i)).fold(0.0, f64::max);
+    cx.oldest = if calm { oldest } else { (0..ags.len()).filter(|&i| ats[i].act == Act::Wait).map(|i| cx.wait_age(i)).fold(0.0, f64::max) };
     lap.at("soil");
     let g = &mut l.ground;
     g.relight(&s, &cx);

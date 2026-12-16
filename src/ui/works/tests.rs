@@ -292,6 +292,46 @@ fn calm_mode_is_still_and_waiting_alone_moves_fast() {
     assert!(v.moves);
 }
 
+/// Calm: a new reading is drawn where it is shown and moves nobody, however long it has been.
+/// Those at work change rooms at most every ten seconds, all at once; who starts to wait is on the
+/// porch at once.
+#[test]
+fn calm_mode_moves_only_what_changed() {
+    use crate::tokens::{AgentState, state::Activity};
+    let area = Rect { x: 0, y: 0, width: 200, height: 53 };
+    let pal = Palette { truecolor: true, light: false };
+    for hd in [false, true] {
+        let mut v = View::default();
+        let at = |v: &mut View, c: &Crowd, t: f64, load: f32| {
+            let mut buf = Buffer::empty(area);
+            let mut inp = inputs(c, T0 + 30.0, (true, hd), t);
+            (inp.calm, inp.mach) = (true, demo_mach(30.0, 1.0));
+            inp.mach.cores[0].1 = load;
+            draw(&mut Pen { buf: &mut buf, area, pal: &pal, fade: 1.0 }, &inp, v);
+            v.art.px.clone()
+        };
+        let mut c = crowd(T0 + 30.0);
+        let a = at(&mut v, &c, 30.0, 0.2);
+        let b = at(&mut v, &c, 47.3, 0.9);
+        // (a kiln's fire: nothing from the lowest rooms up is another picture)
+        let first = a.iter().zip(&b).position(|(a, b)| a != b).expect("the kiln shows it") as i32 / v.art.w;
+        let low = v.live.rooms().iter().map(|r| r.2.1).max().unwrap() * if hd { 2 } else { 1 };
+        assert!(first >= low, "hd {hd}: something moves at row {first}, over the lowest rooms ({low})");
+        // one turns to other work, one starts to wait
+        let mut busy = (0..c.s.len()).filter(|&i| c.s[i].state == AgentState::Working && c.s[i].agent == "claude" && c.s[i].activity != Activity::Running);
+        let (i, j) = (busy.next().unwrap(), busy.next().unwrap());
+        let (one, two) = (c.s[i].id.clone(), c.s[j].id.clone());
+        let was = v.live.inside(&one, 47.3);
+        c.s[i].activity = Activity::Running;
+        (c.s[j].state, c.s[j].state_since) = (AgentState::Waiting, T0 + 29.0);
+        at(&mut v, &c, 48.0, 0.9);
+        assert!(v.live.in_porch(&two, 48.0), "hd {hd}: who needs you is on the porch at once");
+        assert_eq!(v.live.inside(&one, 48.0), was, "hd {hd}: the other is still where it was");
+        at(&mut v, &c, 58.0, 0.9);
+        assert_ne!(v.live.inside(&one, 58.0), was, "hd {hd}: and now in the engine room");
+    }
+}
+
 /// Saturated warm colour (amber, orange, red) belongs to waiting: with no one waiting, neither
 /// the board's picture nor the words use it.
 #[test]
