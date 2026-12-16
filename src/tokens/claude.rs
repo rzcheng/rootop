@@ -114,6 +114,8 @@ struct SLine<'a> {
     timestamp: Cow<'a, str>,
     #[serde(rename = "sessionId", borrow, default)]
     session: Cow<'a, str>,
+    #[serde(borrow, default)]
+    cwd: Cow<'a, str>,
     #[serde(rename = "isMeta", default)]
     meta: bool,
     #[serde(rename = "isCompactSummary", default)]
@@ -199,6 +201,9 @@ fn track(line: &str, ctx: &mut Ctx) {
     };
     if ctx.session.is_empty() {
         ctx.session = l.session.into_owned();
+    }
+    if !l.cwd.is_empty() && ctx.cwd != l.cwd {
+        ctx.cwd = l.cwd.into_owned();
     }
     let Some(m) = l.message else { return };
     let mut e = Entry { assistant, ts: iso(&l.timestamp), ..Default::default() };

@@ -150,16 +150,3 @@ impl Sc {
         let x = self.pt_px(cxx, cyy + 24, "⏎", SEC); let x = self.pt_px(x + 2, cyy + 24, "attach", FAINT); let x = self.pt_px(x + 4, cyy + 24, "esc", SEC); self.pt_px(x + 2, cyy + 24, "close", FAINT);
     }
 }
-
-impl Sc {
-    fn rw_vein(&mut self, cx: &Cx) {
-        // the sap vein: down the cabinet's side and along to the flask; fixed spacing and speed, only size says how fast
-        { let b = board(cx.rw); let vx = if cx.rw.open { cx.rw.gx } else if cx.rw.rooms_x1() > cx.rw.vault.0 { 149 } else { cx.rw.vault.0 }; let (vy0, vy1) = (if cx.rw.open { cx.rw.boil.1 } else if vx == 149 { cx.rw.vault.3 } else { b.top }, cx.rw.boil.1 + 1); let fx = cx.rw.vault.2 - 26;
-          self.r(vx - 1, vy0, vx + 2, vy1 + 2, ROOT[0]); self.r(vx, vy0, vx + 1, vy1 + 1, mix(GLASS_IN, INK, 0.3)); self.r(vx - 1, vy1 - 1, fx + 2, vy1 + 2, ROOT[0]); self.r(vx, vy1, fx + 1, vy1 + 1, mix(GLASS_IN, INK, 0.3));
-          let rate: f32 = cx.ags.iter().enumerate().filter(|(i, _)| cx.ats[*i].act == Act::Work && cx.ats[*i].st != St::Out).map(|(_, a)| a.s.rate).sum();
-          if rate > 0.0 { let sz = bead_sz(rate / 8.0); let (l1, l2) = ((vy1 - vy0) as f64, (fx - vx) as f64); let l = l1 + l2; let mut j = 0.0;
-            while j < l { let u = (j + self.t * 9.0).rem_euclid(l); let (px, py) = if u < l1 { (vx as f32 + 0.5, (vy0 as f64 + u) as f32) } else { ((vx as f64 + u - l1) as f32, vy1 as f32 + 0.5) };
-              let k = self.k as f32; let r = (0.35 + sz * 0.9) * k * 0.5; let c = mix(hx(0x4a9a7a), hx(0x9ae0bc), sz); for yy in ((py * k) - r - 1.0) as i32..=((py * k) + r + 1.0) as i32 { for xx in ((px * k) - r - 1.0) as i32..=((px * k) + r + 1.0) as i32 { if (xx as f32 + 0.5 - px * k).hypot(yy as f32 + 0.5 - py * k) <= r.max(0.5) { self.cv.set(xx, yy, mix(c, INK, 0.25)); } } }
-              j += 8.0; } } }
-    }
-}

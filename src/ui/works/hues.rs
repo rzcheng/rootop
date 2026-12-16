@@ -22,6 +22,11 @@ pub fn pair(i: u8) -> (Rgb, Rgb) {
     (hx(h.0), hx(h.1))
 }
 
+/// The colour a project's name asks for.
+pub fn own(p: &str) -> u8 {
+    (p.bytes().fold(0x811c_9dc5u32, |h, b| (h ^ b as u32).wrapping_mul(0x0100_0193)) as usize % N) as u8
+}
+
 /// Which project has which: by its name, so it is the same the next time; when two here want the
 /// same one, the later comer takes the next free one. Kept for as long as the project is here.
 #[derive(Default, Debug, Clone)]
@@ -35,7 +40,7 @@ impl Hues {
             if self.0.iter().any(|h| &h.0 == p) {
                 continue;
             }
-            let own = p.bytes().fold(0x811c_9dc5u32, |h, b| (h ^ b as u32).wrapping_mul(0x0100_0193)) as usize % N;
+            let own = own(p) as usize;
             let free = (0..N).map(|j| (own + j) % N).find(|&j| !self.0.iter().any(|h| h.1 as usize == j));
             self.0.push((p.clone(), free.unwrap_or(own) as u8));
         }
