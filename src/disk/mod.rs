@@ -1425,7 +1425,8 @@ pub fn draw_view(buf: &mut Buffer, area: Rect, app: &mut App, fade: f32) {
     app.disk.panel = Some(ti);
     let mut ink = Ink { buf, pal: &app.pal, fade };
     // ---- capacity panel
-    let ci = ink.panel(cap_box, "Macintosh HD", "APFS data volume");
+    let (name, kind) = if cfg!(target_os = "macos") { ("Macintosh HD", "APFS data volume") } else { ("disk", "home volume") };
+    let ci = ink.panel(cap_box, name, kind);
     if ci.width > 10 && ci.height >= 5 {
         let xr = ci.x + ci.width;
         let free_s = format!("{} free", fmt::bytes(fs.free as f64));

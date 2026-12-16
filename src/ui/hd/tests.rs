@@ -1135,7 +1135,7 @@ fn hd_perched_bees_are_alive() {
 }
 
 /// `cargo test --release hd_fire_bench -- --ignored --nocapture`: the HD scene's frame time at
-/// full fire, at 220x26 cells and at the SPEC's 240x60-cell benchmark (median of 5 runs of 160
+/// full fire, at 220x26 cells and at 240x60 cells (median of 5 runs of 160
 /// frames, after the fire layer is built and faded in).
 #[test]
 #[ignore]

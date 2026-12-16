@@ -2,9 +2,11 @@
 //! (`demo-lab`, `web-app`, `api-server`, `docs-site`), scripted on the clock so people start and
 //! stop waiting, napping and working. Nothing here is real.
 
-use crate::tokens::page::{Live, Page, Sess};
+use crate::tokens::detail::Slot;
+use crate::tokens::page::{Live, Page, Sess, day_start};
 use crate::tokens::peek::{Fail, Peek};
 use crate::tokens::state::Activity;
+use crate::tokens::util;
 use crate::tokens::{AgentState, ProjTok, SessTok};
 use std::collections::HashMap;
 use std::sync::Arc;
@@ -221,6 +223,7 @@ pub fn crowd(t: f64) -> (Vec<SessTok>, Page, HashMap<String, ProjTok>, ProjTok) 
             ctx: (fill * window as f64) as u64,
             window,
             cost: Some(cost),
+            tools: [64, 22, 41, 5, 3, 2].map(|n: u32| (n as f64 * h01(i as u64 * 23 + n as u64) * 1.4) as u32),
             ..Default::default()
         });
         if state != AgentState::Idle {
@@ -236,6 +239,46 @@ pub fn crowd(t: f64) -> (Vec<SessTok>, Page, HashMap<String, ProjTok>, ProjTok) 
         }
     }
     (sessions, page, projects, total)
+}
+
+/// The day behind the crowd's total, for the still under the rooms: a busy morning, a lunch, an
+/// afternoon, up to the hour it is, and each project's share of every hour in its sessions'
+/// timelines. A quieter fortnight before it. `t`: now, `hour`: its hour here.
+pub fn day(page: &mut Page, total: &ProjTok, t: f64, hour: u8) {
+    let today = util::Days::new().of(t);
+    (page.today, page.hour) = (today, hour);
+    let work = total.today.work() as f64;
+    let hump = |h: f64, at: f64, w: f64| (-((h - at) / w).powi(2)).exp();
+    let mut w = [0f64; 24];
+    for (h, v) in w.iter_mut().enumerate() {
+        let hf = h as f64;
+        *v = (hump(hf, 10.5, 2.2) + 0.85 * hump(hf, 15.5, 2.4) + 0.55 * hump(hf, 21.0, 1.6) + 0.12 * hump(hf, 1.0, 1.4))
+            * (0.65 + 0.35 * h01(h as u64 * 13 + 5))
+            + 0.004;
+    }
+    // (a day before it: the same shape, smoother, not today's accidents)
+    let usual: [u64; 24] = std::array::from_fn(|h| ((w[h] * 0.5 + (w[(h + 23) % 24] + w[(h + 1) % 24]) * 0.25) * 0.075 * work) as u64);
+    w[hour as usize + 1..].fill(0.0);
+    let sum: f64 = w.iter().sum();
+    let hours: [u64; 24] = std::array::from_fn(|h| (w[h] / sum * work) as u64);
+    page.hours = vec![usual, hours];
+    page.daily = (0..14).map(|d| (work * (0.45 + 0.7 * h01(d * 29 + 3))) as u64).chain([work as u64]).collect();
+    page.day.usual = (work * 0.8) as u64;
+    let start = day_start(today, t);
+    // (each project has its own hours of the day)
+    let lean = |s: &Sess, h: usize| 0.15 + (0.5 + 0.5 * (h as f64 * 0.7 + 2.1 * s.project.len() as f64).sin()) * (0.3 + s.cost.unwrap_or(0.0));
+    for (h, &n) in hours.iter().enumerate() {
+        let all: f64 = page.sess.iter().map(|s| lean(s, h)).sum();
+        for s in &mut page.sess {
+            let v = (n as f64 * lean(s, h) / all) as u32;
+            s.tl.t0 = start;
+            s.tl.w = 3600.0;
+            s.tl.s.resize(hour as usize + 1, Slot::default());
+            if let Some(x) = s.tl.s.get_mut(h) {
+                x.work = v;
+            }
+        }
+    }
 }
 
 /// A fixed instant for reproducible demo renders (`ROOTOP_DEMO_AT` counts from here) and the
@@ -262,6 +305,51 @@ pub fn set_agents(c: &mut (Vec<SessTok>, Page, HashMap<String, ProjTok>, ProjTok
     c.0.retain(|s| keep.contains(&s.id));
     c.1.sess.retain(|s| keep.contains(&s.id));
     c.1.live.clear();
+}
+
+/// How many turns each made-up project has finished by the time the demo starts, and how often one
+/// more is (seconds): the sky has something to show.
+const DONE: [u32; 8] = [23, 12, 7, 3, 0, 1, 16, 5];
+const FIN_EVERY: f64 = 25.0;
+const NAMES: [&str; 8] = ["demo-lab", "web-app", "api-server", "docs-site", "mobile-app", "design-kit", "data-pipeline", "infra"];
+
+/// The crowd spread over `n` projects (`ROOTOP_DEMO_PROJECTS`), and the turns they finished
+/// (`ROOTOP_SKY_DONE=23,12,7,3`: how many each had). One more every [`FIN_EVERY`] seconds, for half
+/// an hour, then over again.
+pub fn set_projects(c: &mut (Vec<SessTok>, Page, HashMap<String, ProjTok>, ProjTok), n: Option<usize>, done: Option<Vec<u32>>, t: f64) {
+    if let Some(n) = n {
+        let n = n.clamp(1, NAMES.len());
+        let old = c.2.get(NAMES[0]).cloned().unwrap_or_default();
+        c.2.clear();
+        for (i, s) in c.0.iter_mut().enumerate() {
+            s.project = NAMES[i % n].into();
+            c.2.entry(s.project.clone()).or_insert_with(|| ProjTok { cost_today: old.cost_today / (2 + i) as f64, ..old.clone() });
+            if let Some(q) = c.1.sess.iter_mut().find(|q| q.id == s.id) {
+                q.project = s.project.clone();
+            }
+        }
+    }
+    let done = done.unwrap_or(DONE.to_vec());
+    let names: Vec<&str> = NAMES.iter().copied().filter(|p| c.2.contains_key(*p)).collect();
+    if names.is_empty() {
+        return;
+    }
+    let at = t.rem_euclid(1800.0);
+    for (pi, p) in names.iter().enumerate() {
+        let ids: Vec<u64> = c.0.iter().filter(|s| s.project == *p).map(|s| crate::tokens::util::fnv(s.id.as_bytes())).collect();
+        let e = c.2.get_mut(*p).expect("there");
+        e.done = done.get(pi).copied().unwrap_or(0);
+        e.fins.clear();
+        for k in 0..=(at / FIN_EVERY) as usize {
+            // (the busier a project, the more often)
+            let mine = [0usize, 1, 0, 2, 0, 1, 3, 4, 6, 1, 2, 5, 7][k % 13] % names.len() == pi;
+            if mine && let Some(&sess) = ids.get(k / 2 % ids.len().max(1)) {
+                e.done += 1;
+                e.fins.insert(0, crate::tokens::Finish { end: t - at + k as f64 * FIN_EVERY, secs: 60.0 + 700.0 * h01(k as u64 * 3 + 1), sess });
+            }
+        }
+        e.fins.truncate(crate::tokens::FINS);
+    }
 }
 
 /// Exactly `n` agents waiting on you, for checks (`ROOTOP_DEMO_WAITERS`, the tests): everyone

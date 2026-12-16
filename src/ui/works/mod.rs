@@ -1,29 +1,34 @@
 //! 8 · The Rootworks: for someone running 10–30 coding agents at once, "who needs me, about
-//! what, and where", at a glance (docs/design.md, "The Rootworks").
+//! what, and where", at a glance (docs/works.md).
 //!
 //! In a graphics terminal of 120x38 or more (the scene, `lab::rw`):
-//! - **the top line:** how many need you, the oldest wait, how many ask, the quiet problems,
-//!   ≈$ today and per hour;
+//! - **the top line:** how many need you and the longest wait, how the rest are, the projects by
+//!   colour, and today: turns finished, ≈$ and ≈$ per hour;
 //! - **the rooms:** as many as fit, always in the same places: every agent is in the room of what
 //!   it does, those waiting on you in line on the porch, by ticket number;
-//! - **the sessions** ([`rooms`]): a slim list in the sky, and over each worker what it is on in
-//!   two or three words;
-//! - **the focus card:** the arrows, `1`–`9` or a click pick an agent: the branch, context, the
-//!   ask or what it does, its last message, spend and running time. `⏎` opens its details on the
-//!   Tokens page.
+//! - **the sessions** ([`rooms`]): a board of planks in the sky, and over each worker what it is on
+//!   in two or three words;
+//! - **the focus card:** the arrows, `1`–`9`, `n` (the next who needs you) or a click pick an agent:
+//!   the branch, what it asks in full or what it does, its last message, context, spend and time.
+//!   `⏎` opens its details on the Tokens page, `y` copies the command that resumes it ([`resume`]);
+//! - **one project:** `f` brings the projects into focus one by one, the others step back;
+//! - **while you were away** ([`away`]): back after some minutes, a short note of what changed.
 //!
 //! Elsewhere, the board ([`draw`]): the ticket rail (everyone waiting, oldest first) over the
 //! cabinet (a drawer per agent, by project: its lamp, its vial of context, its name, what it is
 //! doing). Below 120x38 that becomes text ([`text`]). Motion is on the clock; calm mode draws
 //! everything still.
 
+mod away;
 pub mod board;
 pub mod demo;
 mod draw;
 pub mod hues;
 pub mod layout;
+pub mod resume;
 mod rooms;
 mod text;
+mod wood;
 
 use crate::ui::App;
 use crate::ui::canvas::Canvas;
@@ -40,6 +45,8 @@ use std::collections::HashMap;
 const LAMP_FADE: f64 = 0.4;
 /// How long the slim list takes to grow or shrink, in seconds.
 const LIST_GROW: f64 = 0.35;
+/// How long the card says "copied", in seconds.
+const COPIED: f64 = 2.5;
 
 /// The view's own state (kept on the App).
 pub struct View {
@@ -65,6 +72,18 @@ pub struct View {
     spots: Vec<rooms::Spot>,
     /// the slim list's height (rows): what it grows from, to, and since when
     list: (f32, f32, f64),
+    /// the project in focus (`f`)
+    focus: Option<String>,
+    /// last frame's: the projects here, their places in the top line, each session's agent and
+    /// project, the list's rows, the frame's clock
+    projects: Vec<String>,
+    chips: Vec<(Rect, String)>,
+    who: HashMap<String, (String, String)>,
+    rows: rooms::Rows,
+    t: f64,
+    /// whose resume command was copied, and when
+    copied: Option<(String, f64)>,
+    away: away::Away,
     /// the Rootworks scene, between frames
     live: rw::Live,
     /// the bare scene stays in `live.cv` after a frame, for a test that looks at it
@@ -91,10 +110,36 @@ impl Default for View {
             all: false,
             spots: vec![],
             list: (0.0, 0.0, f64::NEG_INFINITY),
+            focus: None,
+            projects: vec![],
+            chips: vec![],
+            who: HashMap::new(),
+            rows: HashMap::new(),
+            t: 0.0,
+            copied: None,
+            away: Default::default(),
             live: rw::Live::default(),
             #[cfg(test)]
             keep: false,
         }
+    }
+}
+
+impl View {
+    /// The project in focus (`f`): whatever draws the others can step them back.
+    pub fn in_focus(&self) -> Option<&str> {
+        self.focus.as_deref()
+    }
+
+    /// Any key or click, on any view, at `wall` (unix secs): you are here.
+    pub fn touch(&mut self, wall: f64) {
+        self.away.touch(wall);
+    }
+
+    fn focus_on(&mut self, project: Option<String>) {
+        self.focus = project;
+        // (the list is in its new order at once: you asked for it)
+        self.rows.clear();
     }
 }
 
@@ -184,6 +229,54 @@ fn live_agents(b: &Board, f: &Feed, now: f64, t: f64) -> Vec<rw::LiveAg> {
         .collect()
 }
 
+/// Today for the still under the rooms: its tokens by the hour, and each project's share of them.
+/// The hours' sums are the page's; whose they are comes from the listed sessions' timelines (what
+/// nobody listed spent has no owner). `hour`: the local time.
+fn live_day(b: &Board, f: &Feed, hour: f64) -> rw::LiveDay {
+    let p = f.page;
+    let today = crate::tokens::util::Days::new().of(f.now);
+    let mut d = rw::LiveDay { now: hour as f32, rate: b.top.rate, ..Default::default() };
+    // (the page was built on the last change: past midnight its last day is yesterday)
+    let Some(hours) = p.hours.last().filter(|_| p.today == today) else { return d };
+    let top = hours.iter().copied().max().unwrap_or(0);
+    d.peak = draw::short_tokens(top);
+    // what each hour usually has: its mean over the days before that had any work
+    let before: Vec<&[u64; 24]> = p.hours[..p.hours.len() - 1].iter().filter(|h| h.iter().any(|&t| t > 0)).collect();
+    let often: [f32; 24] = std::array::from_fn(|h| before.iter().map(|d| d[h] as f32).sum::<f32>() / before.len().max(1) as f32);
+    let most = often.iter().copied().fold(top.max(1) as f32, f32::max);
+    d.usual = p.day.usual as f32 / p.daily.iter().copied().max().unwrap_or(0).max(b.top.tokens).max(1) as f32;
+    let mut whose: Vec<(&str, [f32; 24])> = vec![];
+    let start = crate::tokens::page::day_start(today, f.now);
+    for s in p.sess.iter().filter(|s| s.last >= start) {
+        for (i, slot) in s.tl.s.iter().enumerate().filter(|(_, s)| s.work > 0) {
+            let h = (s.tl.t0 + (i as f64 + 0.5) * s.tl.w - start) / 3600.0;
+            if !(0.0..24.0).contains(&h) {
+                continue;
+            }
+            let k = whose.iter().position(|w| w.0 == s.project).unwrap_or_else(|| {
+                whose.push((&s.project, [0.0; 24]));
+                whose.len() - 1
+            });
+            whose[k].1[h as usize] += slot.work as f32;
+        }
+    }
+    let sum = |w: &[f32; 24]| w.iter().sum::<f32>();
+    whose.sort_by(|a, b| sum(&b.1).total_cmp(&sum(&a.1)).then(a.0.cmp(b.0)));
+    whose.truncate(rw::LiveDay::WHO);
+    let total: f32 = hours.iter().map(|&h| h as f32).sum::<f32>().max(1.0);
+    for h in 0..24 {
+        d.hours[h] = hours[h] as f32 / most;
+        d.often[h] = often[h] / most;
+    }
+    for (name, by) in &whose {
+        // a project that is not on the board has the colour it would get there
+        let hue = b.groups.iter().find(|g| &g.name == name).map_or_else(|| hues::own(name), |g| g.hue);
+        let part: [f32; 24] = std::array::from_fn(|h| (by[h] / (hours[h] as f32).max(1.0)).min(1.0));
+        d.who.push(rw::DayOf { name: name.to_string(), hue: hues::pair(hue), tok: draw::short_tokens(sum(by) as u64), all: (sum(by) / total).min(1.0), part });
+    }
+    d
+}
+
 /// The machine as the scene needs it (today's tokens and spend come from the board).
 pub fn live_mach(s: &crate::collect::Snapshot, heat: f32) -> rw::LiveMach {
     let g = |b: u64| b as f32 / (1u64 << 30) as f32;
@@ -231,7 +324,11 @@ pub fn demo_mach(t: f64, heat: f32) -> rw::LiveMach {
         parts: [9.0 + 9.0 * base, 4.1, 3.4, 1.5 + 1.0 * base],
         swap: 0.6 + 2.0 * base,
         swap_tot: 4.0,
-        gpu: 0.1 + 0.6 * base,
+        gpu: (0.1 + 0.6 * base + 0.12 * (t * 0.21).sin() as f32).clamp(0.0, 1.0),
+        net: 0.6 + 2.0 * base + 0.5 * (t * 0.31).sin() as f32,
+        net_in: 1.4 + 5.0 * base + 1.1 * (t * 0.23 + 2.0).sin() as f32,
+        press: (h > 2.3) as u8 + (h > 2.85) as u8,
+        swapping: (h > 2.3) as u8 as f32,
         heat: h,
         procs: 480 + (300.0 * base) as u32,
         ..Default::default()
@@ -296,6 +393,13 @@ pub fn draw(p: &mut Pen, inp: &Inputs, v: &mut View) {
     if sel.is_none() {
         v.sel = None;
     }
+    if v.focus.as_ref().is_some_and(|p| !b.groups.iter().any(|g| &g.name == p)) {
+        v.focus = None;
+    }
+    let focus = v.in_focus().map(String::from);
+    let focus = focus.as_deref();
+    v.away.look(&b, now, inp.t);
+    let copied = sel.is_some_and(|i| v.copied.as_ref().is_some_and(|(id, at)| id == &b.agents[i].id && inp.t - at < COPIED));
     let lamp_cols = lamps(v, &b, now, inp.t, inp.calm);
     let fading = !inp.calm && v.lamps.values().any(|l| inp.t - l.t0 < LAMP_FADE);
     let (w, h) = (p.area.width, p.area.height);
@@ -316,6 +420,7 @@ pub fn draw(p: &mut Pen, inp: &Inputs, v: &mut View) {
         m.usd = b.top.cost_today.map_or(String::new(), board::money);
         let most = inp.feed.page.daily.iter().copied().max().unwrap_or(0).max(b.top.tokens).max(1);
         m.tok_f = (b.top.tokens as f32 / most as f32).clamp(0.0, 1.0);
+        m.day = live_day(&b, &inp.feed, inp.hour);
         let ags = live_agents(&b, &inp.feed, now, inp.t);
         let blank;
         let garden = match inp.garden {
@@ -345,7 +450,7 @@ pub fn draw(p: &mut Pen, inp: &Inputs, v: &mut View) {
         // the picked one: brackets round its sprite, and its card in the sky (or by it, where
         // there is no sky to speak of); the scene's words under the card go
         let sky = z.garden_rows() as u16;
-        let focus = sel.filter(|_| !v.all).map(|i| {
+        let card = sel.filter(|_| !v.all).map(|i| {
             let (cw, ch) = (60i32, 8i32);
             let sprite = v.live.sprite(&b.agents[i].id, inp.t).map(|(sx, sy, top)| (sx as i32, sy as i32, top));
             let r = rooms::card_at(w, sky).unwrap_or_else(|| {
@@ -361,7 +466,7 @@ pub fn draw(p: &mut Pen, inp: &Inputs, v: &mut View) {
             (i, r, sprite)
         });
         let under_card = |x: i32, y: i32, n: i32| {
-            focus.is_some_and(|(_, r, _)| y >= r.y as i32 - 1 && y <= (r.y + r.height) as i32 && x <= (r.x + r.width) as i32 + 2 && x + n >= r.x as i32 - 1)
+            card.is_some_and(|(_, r, _)| y >= r.y as i32 - 1 && y <= (r.y + r.height) as i32 && x <= (r.x + r.width) as i32 + 2 && x + n >= r.x as i32 - 1)
         };
         // the scene's words: a dark pill under those that ask for one, the picture showing round
         // the letters
@@ -396,10 +501,19 @@ pub fn draw(p: &mut Pen, inp: &Inputs, v: &mut View) {
             tall = rows;
         }
         let mut sub = Pen { buf: &mut *p.buf, area: pic, pal: p.pal, fade: p.fade };
-        let f = rooms::Frame { b: &b, now, t: inp.t, calm: inp.calm, sel, lamps: &lamp_cols, sky, open: v.all, tall };
+        let f = rooms::Frame { b: &b, now, t: inp.t, calm: inp.calm, sel, lamps: &lamp_cols, sky, open: v.all, tall, focus };
         let mut px = draw::Px { cv: &mut v.art, k };
-        let hits = rooms::draw(&mut sub, &mut px, &f, &v.live);
-        if let Some((i, r, _)) = focus {
+        let hits = rooms::draw(&mut sub, &mut px, &f, &v.live, &mut v.rows);
+        // what changed while you were away: where the card goes, or under it
+        if let Some(n) = v.away.note().filter(|_| !v.all).cloned() {
+            let at = rooms::card_at(w, sky).map(|r| Rect { height: rooms::note_rows(&n, &b), ..r });
+            let at = at.map(|r| card.map_or(r, |(_, c, _)| Rect { y: c.y + c.height + 1, ..r })).filter(|r| r.y + r.height <= sky);
+            if let Some(r) = at {
+                let u = v.away.show(inp.t, inp.calm);
+                rooms::note(&mut sub, &mut px, &f, &n, r, inp.show_cost, u);
+            }
+        }
+        if let Some((i, r, _)) = card {
             // (round its body where it is drawn: up in its berth, not at the bunk's foot)
             if let Some((bx, by, hw, tall)) = v.live.body(&b.agents[i].id, inp.t) {
                 let [x0, y0, x1, y1] = [bx - hw, by - tall, bx + hw, by + 1.0].map(|q| q.floor() as i32);
@@ -408,20 +522,23 @@ pub fn draw(p: &mut Pen, inp: &Inputs, v: &mut View) {
                     px.r(cx0, cy0.min(cy0 + 3 * dy), cx0 + 1, cy0.max(cy0 + 3 * dy) + 1, draw::LINE);
                 }
             }
-            draw::card_in(&mut sub, Some(&mut px), &draw::Card { a: &b.agents[i], now, show_cost: inp.show_cost }, r);
+            rooms::card(&mut sub, &mut px, &draw::Card { b: &b, a: &b.agents[i], now, show_cost: inp.show_cost, copied }, r);
         }
         p.put_bg(0, 0, &" ".repeat(w as usize), draw::TXT, draw::TOPBAND, false);
-        draw::top_line(p, &b.top, inp.show_cost, 0, w);
+        v.chips = draw::top_line(p, &b, inp.show_cost, focus, 0, w);
         hits
     } else if mode == Mode::Text {
         v.art_at = None;
-        let tf = text::Text { b: &b, now, t: inp.t, calm: inp.calm, sel, lamps: &lamp_cols, show_cost: inp.show_cost, machine: &inp.machine };
-        text::draw(p, &tf)
+        let tf = text::Text { b: &b, now, t: inp.t, calm: inp.calm, sel, lamps: &lamp_cols, show_cost: inp.show_cost, machine: &inp.machine, focus, copied };
+        let hits = text::draw(p, &tf);
+        v.chips = draw::top_line_on(p, &b, inp.show_cost, focus, w);
+        note_cells(p, v, inp);
+        hits
     } else {
         let g = layout::geo(w, h, mode);
         let pl = layout::place(&g, &b);
-        let fr = draw::Frame { b: &b, g: &g, pl: &pl, now, t: inp.t, calm: inp.calm, sel, lamps: &lamp_cols, show_cost: inp.show_cost };
-        if inp.graphics {
+        let fr = draw::Frame { b: &b, g: &g, pl: &pl, now, t: inp.t, calm: inp.calm, sel, lamps: &lamp_cols, show_cost: inp.show_cost, focus, copied };
+        let hits = if inp.graphics {
             let k = if inp.hd { 2 } else { 1 };
             v.art.pxc = 2 * k;
             v.art.pyr = 4 * k;
@@ -432,7 +549,10 @@ pub fn draw(p: &mut Pen, inp: &Inputs, v: &mut View) {
         } else {
             v.art_at = None;
             draw::board(p, None, &fr)
-        }
+        };
+        v.chips = draw::top_line(p, &b, inp.show_cost, focus, 0, w);
+        note_cells(p, v, inp);
+        hits
     };
     let asking = b.agents.iter().any(|a| matches!(a.doing, Doing::Wait(_)));
     let bubbles = inp.graphics && mode != Mode::Text && b.agents.iter().any(|a| matches!(a.doing, Doing::Work(_)) && a.ctx.is_some());
@@ -441,11 +561,26 @@ pub fn draw(p: &mut Pen, inp: &Inputs, v: &mut View) {
     v.hits = hits.into_iter().map(|(r, i)| (r, b.agents.get(i).map_or(String::new(), |a| a.id.clone()))).collect();
     v.tickets = b.tickets.iter().map(|&i| b.agents[i].id.clone()).collect();
     v.cabinet = b.agents.iter().map(|a| a.id.clone()).collect();
+    v.projects = b.groups.iter().map(|g| g.name.clone()).collect();
+    v.who = b.agents.iter().map(|a| (a.id.clone(), (a.provider.clone(), a.project.clone()))).collect();
+    v.t = inp.t;
     v.spots.clear();
-    if scene.is_some() {
+    if scene.is_some() || mode == Mode::Text {
         // (Tab goes down the list as it is shown)
-        v.cabinet = rooms::order(&b).into_iter().map(|(i, _)| b.agents[i].id.clone()).collect();
+        v.cabinet = board::listed(&b, focus).into_iter().map(|(i, _)| b.agents[i].id.clone()).collect();
+    }
+    if scene.is_some() {
         v.spots = b.agents.iter().filter_map(|a| v.live.sprite(&a.id, inp.t).map(|(x, _, top)| (a.id.clone(), top, x))).collect();
+    }
+}
+
+/// The note of what changed while you were away, where there is no picture: a line under the top one.
+fn note_cells(p: &mut Pen, v: &mut View, inp: &Inputs) {
+    if let Some(n) = v.away.note().cloned()
+        && p.area.height > 1
+    {
+        v.away.show(inp.t, true);
+        draw::note_line(p, &n, inp.show_cost, 1, p.area.width);
     }
 }
 
@@ -483,6 +618,7 @@ pub fn draw_view(buf: &mut Buffer, area: Rect, app: &mut App, fade: f32) {
     // --demo: a made-up crowd of 30 (the summary's own two sessions are too few to show the board);
     // ROOTOP_DEMO_WAITERS=n: exactly n of them wait on you
     let now = if app.script.is_some() { demo_now(app.m.snap.when) } else { app.m.snap.when };
+    let hour = crate::ui::skyclock::hour_at(app.m.snap.when.max(1.0));
     let crowd = app.script.as_ref().map(|_| {
         let mut c = demo::crowd(now);
         if let Some(n) = std::env::var("ROOTOP_DEMO_AGENTS").ok().and_then(|v| v.parse().ok()) {
@@ -491,6 +627,9 @@ pub fn draw_view(buf: &mut Buffer, area: Rect, app: &mut App, fade: f32) {
         if let Some(n) = std::env::var("ROOTOP_DEMO_WAITERS").ok().and_then(|v| v.parse().ok()) {
             demo::set_waiters(&mut c.0, n, now);
         }
+        let done = std::env::var("ROOTOP_SKY_DONE").ok().map(|v| v.split(',').filter_map(|x| x.parse().ok()).collect());
+        demo::set_projects(&mut c, std::env::var("ROOTOP_DEMO_PROJECTS").ok().and_then(|v| v.parse().ok()), done, now);
+        demo::day(&mut c.1, &c.3, now, hour as u8);
         c
     });
     let tok = &app.tok;
@@ -509,11 +648,12 @@ pub fn draw_view(buf: &mut Buffer, area: Rect, app: &mut App, fade: f32) {
         // (the demo acts its machine from the strain level, never the real one's)
         mach: if crowd.is_some() { demo_mach(app.t, app.heat) } else { live_mach(&app.m.snap, app.heat) },
         garden: z.map(|_| &app.cv),
-        hour: crate::ui::skyclock::hour_at(app.m.snap.when.max(1.0)),
+        hour,
         ground: z.map(|_| ground),
     };
     let pal: &Palette = &app.pal;
     let mut p = Pen { buf, area, pal, fade };
+    app.works.away.open(crate::tokens::util::now());
     draw(&mut p, &inp, &mut app.works);
 }
 
@@ -526,6 +666,55 @@ pub enum Key {
     /// open this session's details (the Tokens page)
     Details(String),
     Flash(String),
+    /// put this on the clipboard, and say so
+    Copy(String, String),
+}
+
+/// The next one who needs you, down the tickets from the picked one and round again (the first is
+/// who has asked longest); with a project in focus, one of its own.
+fn next_need(v: &mut View) -> Key {
+    let mine: Vec<&String> = v.tickets.iter().filter(|id| v.focus.is_none() || v.who.get(*id).map(|w| &w.1) == v.focus.as_ref()).collect();
+    let at = v.sel.as_ref().and_then(|s| mine.iter().position(|id| *id == s));
+    match mine.get(at.map_or(0, |i| (i + 1) % mine.len())) {
+        Some(&id) => {
+            if at.is_some() && mine.len() == 1 {
+                return Key::Flash("no one else needs you".into());
+            }
+            v.sel = Some(id.clone());
+            v.all = false;
+            Key::Done
+        }
+        None => Key::Flash(v.focus.as_ref().map_or("no one needs you".into(), |p| format!("no one in {p} needs you (f: the next project)"))),
+    }
+}
+
+/// Copy the picked one's resume command.
+fn copy(v: &mut View) -> Key {
+    let Some((id, (provider, project))) = v.sel.as_ref().and_then(|s| v.who.get_key_value(s)) else {
+        return Key::Flash("pick an agent first, then y copies the command that resumes it".into());
+    };
+    match resume::command(provider, id) {
+        Some(cmd) => {
+            let say = format!("copied: {cmd} · run it in {project}");
+            v.copied = Some((id.clone(), v.t));
+            Key::Copy(cmd, say)
+        }
+        None => Key::Flash(format!("no resume command for {} sessions", if provider.is_empty() { "these" } else { provider })),
+    }
+}
+
+/// The next project into focus, after the last one none.
+fn next_project(v: &mut View) -> Key {
+    if v.projects.len() < 2 && v.focus.is_none() {
+        return Key::Flash(match v.projects.first() {
+            Some(p) => format!("everyone is on {p}"),
+            None => "no agents running".into(),
+        });
+    }
+    let i = v.focus.as_ref().and_then(|f| v.projects.iter().position(|p| p == f)).map_or(0, |i| i + 1);
+    let next = v.projects.get(i).cloned();
+    v.focus_on(next);
+    Key::Flash(v.focus.as_ref().map_or("all projects".into(), |p| format!("{p} in focus · f next · esc all")))
 }
 
 pub fn key(v: &mut View, code: KeyCode) -> Key {
@@ -538,6 +727,13 @@ pub fn key(v: &mut View, code: KeyCode) -> Key {
             v.all = false;
             Key::Done
         }
+        KeyCode::Esc if v.away.showing() => {
+            v.away.close();
+            Key::Done
+        }
+        KeyCode::Char('n') => next_need(v),
+        KeyCode::Char('y') => copy(v),
+        KeyCode::Char('f') => next_project(v),
         KeyCode::Char(c @ '1'..='9') => {
             let n = c as usize - '0' as usize;
             match v.tickets.get(n - 1) {
@@ -586,6 +782,10 @@ pub fn key(v: &mut View, code: KeyCode) -> Key {
             v.sel = None;
             Key::Done
         }
+        KeyCode::Esc if v.focus.is_some() => {
+            v.focus_on(None);
+            Key::Done
+        }
         KeyCode::Enter => match &v.sel {
             Some(id) => Key::Details(id.clone()),
             None => Key::Flash("pick an agent first (arrows, 1-9 or a click)".into()),
@@ -612,6 +812,12 @@ fn step(v: &mut View, d: i32) {
 /// A mouse click at an absolute cell: picks what is there (a ticket or a drawer), or clears the
 /// pick on empty board. True when it changed something.
 pub fn click(v: &mut View, col: u16, row: u16) -> bool {
+    // a project in the top line: into focus, or out of it
+    if let Some((_, p)) = v.chips.iter().find(|(r, _)| row == r.y && col >= r.x && col < r.x + r.width).cloned() {
+        let on = v.focus.as_ref() == Some(&p);
+        v.focus_on((!on).then_some(p));
+        return true;
+    }
     let hit = v.hits.iter().find(|(r, _)| col >= r.x && col < r.x + r.width && row >= r.y && row < r.y + r.height).map(|h| h.1.clone());
     match hit {
         // "+N more"
@@ -634,27 +840,33 @@ pub fn click(v: &mut View, col: u16, row: u16) -> bool {
     }
 }
 
+/// The footer's keys: the most useful first (a narrow one drops from the end).
 pub fn hints(v: &View) -> &'static str {
     if v.cabinet.is_empty() {
         "tab views"
     } else if v.all {
-        "1-9 ticket · ↑↓ pick · o or esc close the list"
-    } else if !v.spots.is_empty() {
-        if v.sel.is_some() {
-            "←↑↓→ move · tab next · ⏎ details · esc let go · o list"
-        } else {
-            "←↑↓→ or click: focus a worker · 1-9 ticket · o list · tab views"
-        }
+        "↑↓ pick · n next · y copy resume · f project · o or esc close the list"
     } else if v.sel.is_some() {
-        "1-9 ticket · ↑↓ pick · ⏎ details · esc close · tab views"
+        if v.spots.is_empty() {
+            "n next · y copy resume · ⏎ details · esc close · ↑↓ pick · f project"
+        } else {
+            "n next · y copy resume · ⏎ details · esc close · ←↑↓→ move · f project · o list"
+        }
+    } else if v.spots.is_empty() {
+        "n who needs you · ↑↓ pick · 1-9 ticket · f project · tab views"
     } else {
-        "1-9 ticket · ↑↓ pick · click a drawer · tab views"
+        "n who needs you · ←↑↓→ or click pick · f project · o list · 1-9 ticket · tab views"
     }
 }
 
-/// Script keys for snapshots and tests: digits pick tickets, `d` ↓, `u` ↑, `e` ⏎ is ignored.
+/// Script keys for snapshots and tests: digits pick tickets, `d` ↓, `u` ↑, `A`: back after 42
+/// minutes away.
 pub fn script(v: &mut View, keys: &str) {
     for c in keys.chars() {
+        if c == 'A' {
+            v.away.pretend(42.0 * 60.0);
+            continue;
+        }
         let code = match c {
             'd' => KeyCode::Down,
             'u' => KeyCode::Up,
