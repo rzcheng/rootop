@@ -1473,7 +1473,8 @@ fn words_are_clear(c: &Crowd, v: &mut View, size: (u16, u16), hd: bool, t: f64, 
         assert!(a.1 >= 0 && a.1 + a.3 <= size.0 as i32, "{at}: {a:?} is cut by the window's edge");
         let (x0, y0, x1, y1) = (a.1 * 2 * k, a.2 * 4 * k, (a.1 + a.3) * 2 * k, (a.2 + 1) * 4 * k);
         for &(ex, ey) in &faces {
-            let on = x0 < ex + 4 * k && ex - 4 * k < x1 && y0 < ey + 4 * k && ey - k < y1;
+            // (from the rim of its glasses, one px over its eyes at either size, down to its mouth)
+            let on = x0 < ex + 4 * k && ex - 4 * k < x1 && y0 < ey + 4 * k && ey - 1 < y1;
             let near = || {
                 v.spots
                     .iter()
@@ -1518,6 +1519,61 @@ fn no_word_covers_another_or_a_face() {
     }
 }
 
+/// A name on the picture: whose it is, its words, its first cell, its row, how many cells.
+type Name = (String, String, i32, i32, i32);
+
+/// A name is read as that of whoever it is nearest to: below or beside its worker it is nearer
+/// their head than anyone else's, and it only hangs over the head of another whose own is plainly
+/// below or beside them. (With nobody picked, and everyone in their place.)
+fn names_are_by_their_own(v: &View, t: f64, at: &str) {
+    // (who, their room, the middle of their face)
+    let mut heads = vec![];
+    for (id, _, _) in &v.spots {
+        if let (Some(b), Some(room), true) = (v.live.body(id, t), v.live.inside(id, t), v.live.settled(id, t)) {
+            let [x, y, tall] = [b.0, b.1, b.3].map(|q| q.round() as i32);
+            heads.push((id, room, (x, y - tall + if tall < 14 { tall / 2 } else { 7 })));
+        }
+    }
+    let mid = |d: &Name| (d.2 * 2 + d.4, d.3 * 4 + 2);
+    // (higher than a face, and over its column)
+    let over = |d: &Name, f: (i32, i32)| mid(d).1 < f.1 && d.2 * 2 - 2 < f.0 + 4 && f.0 - 4 < (d.2 + d.4) * 2 + 1;
+    for d in &v.tags.drawn {
+        let &(_, room, own) = heads.iter().find(|h| *h.0 == d.0).expect("its worker");
+        if !over(d, own) {
+            let (x, y) = mid(d);
+            let far = |f: (i32, i32)| (f.0 - x).pow(2) + (f.1 - y).pow(2);
+            let near = heads.iter().find(|h| *h.0 != d.0 && far(h.2) <= far(own));
+            assert!(near.is_none(), "{at}: the name {d:?} is nearer {near:?} than its own, at {own:?}");
+        }
+        for h in heads.iter().filter(|h| *h.0 != d.0 && h.1 == room && over(d, h.2)) {
+            // (the first head down is the one it is over: there are berths under berths)
+            if heads.iter().any(|o| o.1 == room && over(d, o.2) && (o.2.0 - h.2.0).abs() < 6 && o.2.1 < h.2.1) {
+                continue;
+            }
+            let theirs = v.tags.drawn.iter().find(|o| o.0 == *h.0);
+            assert!(theirs.is_some_and(|o| !over(o, h.2)), "{at}: the name {d:?} hangs over {h:?}, whose own is {theirs:?}");
+        }
+    }
+}
+
+/// Nobody's name can be taken for another's, however many there are and wherever they sit.
+#[test]
+fn a_name_is_by_its_own_worker() {
+    for size in [(200u16, 53u16), (128, 72), (120, 38), (160, 50)] {
+        for (n, waiting) in [(5usize, 1usize), (14, 1), (14, 3), (30, 2), (30, 6)] {
+            for t in [30.0, 100.0, 270.0] {
+                let mut q = demo::crowd(T0 + t);
+                demo::set_agents(&mut q, n);
+                demo::set_waiters(&mut q.0, waiting, T0 + t);
+                let c = Crowd { s: q.0, p: q.1, m: q.2, t: q.3 };
+                let mut v = View::default();
+                frame(&c, &mut v, size, (true, false), t);
+                names_are_by_their_own(&v, t, &format!("{size:?} {n} agents, {waiting} waiting, t={t}"));
+            }
+        }
+    }
+}
+
 /// A name stays where it is for as long as its worker and those round it do; when it has to move
 /// it fades out there and in here, it is never in one place in one frame and elsewhere in the next.
 #[test]
@@ -1536,6 +1592,7 @@ fn names_keep_their_places() {
             // (once everyone is in their place)
             if (36.0..40.0).contains(&t) {
                 assert_eq!(first.get_or_insert_with(|| now.clone()), &now, "{size:?} t={t:.2}: nobody moved");
+                names_are_by_their_own(&v, t, &format!("{size:?} t={t:.2}"));
             }
             for (id, p) in &now {
                 if let Some(q) = last.get(id) {
