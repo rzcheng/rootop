@@ -221,7 +221,10 @@ fn keys_pick_tickets_and_step_through_the_cabinet() {
     assert!(tk.len() >= 2, "the crowd has people waiting");
     assert_eq!(key(&mut v, KeyCode::Char('2')), Key::Done);
     assert_eq!(v.sel.as_deref(), Some(tk[1].as_str()));
-    assert_eq!(key(&mut v, KeyCode::Enter), Key::Details(tk[1].clone()));
+    assert_eq!(key(&mut v, KeyCode::Enter), Key::Done);
+    assert_eq!(v.den.whose(), Some(tk[1].as_str()));
+    assert_eq!(key(&mut v, KeyCode::Char('t')), Key::Details(tk[1].clone()));
+    key(&mut v, KeyCode::Esc);
     assert!(matches!(key(&mut v, KeyCode::Char('9')), Key::Flash(_)) || tk.len() >= 9);
     assert_eq!(key(&mut v, KeyCode::Esc), Key::Done);
     assert_eq!(v.sel, None);

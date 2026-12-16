@@ -1014,7 +1014,7 @@ pub fn card_words(p: &mut Pen, mut px: Option<&mut Px>, f: &Card, r: Rect) {
     // the keys
     let mut x = x0;
     let copy = super::resume::command(&a.provider, &a.id).is_some();
-    for (k, what, on) in [("⏎", "details", true), ("y", if f.copied { "copied" } else { "copy resume" }, copy), ("esc", "close", true)] {
+    for (k, what, on) in [("⏎", "its page", true), ("y", if f.copied { "copied" } else { "copy resume" }, copy), ("esc", "close", true)] {
         if on {
             let lit = k == "y" && f.copied;
             x = put(p, x, 7, k, if lit { CLEAR_T } else { SEC }, false) + 1;

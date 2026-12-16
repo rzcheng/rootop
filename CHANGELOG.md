@@ -2,7 +2,7 @@
 
 ## Unreleased
 
-- **View 8, the Works:** which agent needs you, and what each one is doing. In graphics terminals of 120x38 or more it is a cutaway under the garden, with every agent in the room of what it does and those waiting on you in line on the porch. Other terminals get a board. `1`–`9`, the arrows or a click pick an agent, `o` lists them all, `⏎` opens its details. See [docs/works.md](docs/works.md).
+- **View 8, the Works:** which agent needs you, and what each one is doing. In graphics terminals of 120x38 or more it is a cutaway under the garden, with every agent in the room of what it does and those waiting on you in line on the porch. Other terminals get a board. `1`–`9`, the arrows or a click pick an agent, `o` lists them all, `⏎` zooms in on its own page: what it asks or is on, its time as a tapestry, every step, its files, processes, helpers and context. See [docs/works.md](docs/works.md).
 - **In its rooms:** agents toddle between rooms, sleepers have a berth each, and idle neighbours chat, share a drink or splash each other until there is work. A clay kiln per CPU core glows as high as that core's load.
 - **One colour per project** in the Works, and a name for every session: one without a title is called by its project and agent, such as "web-app Codex 2".
 - **Less to draw:** the Works sends the terminal only the parts of its picture that changed.
