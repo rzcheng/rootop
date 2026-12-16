@@ -79,7 +79,7 @@ Every room keeps its height. Extra rows go to the garden and extra columns go to
 
 Each room is staged in small groups, at two heights or more, with people facing each other across their work. Each seat has one action of its own, and its loop's period varies a little, so no two agents move in step. Props never cover a face.
 
-A worker's crown says which tool it is: a marigold for Claude, a flytrap for Codex, a mushroom for Gemini, a sundew for ChatGPT. Its scarf has its project's colour. What it wears (glasses, a pencil, headphones, freckles) comes from its session's id, so it looks the same every time; its size never varies (`look_by` in `rw_folk.rs`).
+A worker's crown says which tool it is: a marigold for Claude, a flytrap for Codex, a mushroom for Gemini, a sundew for ChatGPT. Its scarf has its project's colour. What it wears (glasses, a pencil, headphones, freckles) comes from its session's id, so it looks the same every time; its size never varies (`look_by` in `rw_folk.rs`), and nothing it wears is ever over its eyes.
 
 Everyone breathes, blinks and glances about, and works as hard as its tokens per minute: a fast one hammers the keys, a slow one stops to think. One that finishes its turn throws up a handful of paper stars. Stalled agents doze at their station, with a cobweb after ten minutes. A rate-limited one turns over an empty cup. One that compacts its context squeezes a pile of papers into a book. With little context left, the crown wilts.
 
@@ -92,7 +92,7 @@ The porch is a line you can count.
 - An agent that asks rings a hand bell. An agent that is done holds up a letter.
 - A long wait shows: a cup beside the agent for every three minutes (four at most), a lean after five, a seat after ten.
 - Those past the numbered places wait by the hatch, and "+N" says how many.
-- Over the porch hangs the one lit sign of the view: "N need you · oldest 4m". It counts everyone waiting, drawn or not. Its glass takes the colour of the oldest wait, its light falls on the wood round it, and it is in front of everything, so no raised letter covers it. With no one waiting it is a dark board that says "all clear".
+- Over the porch hangs the one lit sign of the view: "N need you · oldest 4m". It counts everyone waiting, drawn or not. Its glass takes the colour of the oldest wait, its light falls on the wood round it, and it is in front of everything, so no raised letter covers it (the row on the bench holds its letters just under it). With no one waiting it is a dark board that says "all clear".
 - Each ticket number is cut out of a small lit plate: the front row's on the floor beam at its feet, the back row's on its owner.
 - Once answered, an agent leaves with a green check over its head.
 
