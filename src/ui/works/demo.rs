@@ -223,6 +223,7 @@ pub fn crowd(t: f64) -> (Vec<SessTok>, Page, HashMap<String, ProjTok>, ProjTok) 
             ctx: (fill * window as f64) as u64,
             window,
             cost: Some(cost),
+            tools: [64, 22, 41, 5, 3, 2].map(|n: u32| (n as f64 * h01(i as u64 * 23 + n as u64) * 1.4) as u32),
             ..Default::default()
         });
         if state != AgentState::Idle {

@@ -1257,3 +1257,182 @@ fn every_core_has_a_kiln() {
         }
     }
 }
+
+/// What a frame says, row by row.
+fn rows_of(buf: &Buffer) -> Vec<String> {
+    (0..buf.area.height).map(|y| (0..buf.area.width).map(|x| buf[(x, y)].symbol().to_string()).collect()).collect()
+}
+
+/// The three ways the view is drawn: the scene, the board on cells, text.
+const LOOKS: [((u16, u16), (bool, bool)); 3] = [((128, 72), (true, true)), ((200, 53), (false, false)), ((100, 30), (false, false))];
+
+/// `n` goes down the tickets and round again, also from someone who isn't waiting, and keeps to the
+/// project in focus.
+#[test]
+fn n_goes_to_the_next_who_needs_you() {
+    let mut c = crowd(T0 + 30.0);
+    demo::set_waiters(&mut c.s, 4, T0 + 30.0);
+    for (size, look) in LOOKS {
+        let mut v = View::default();
+        frame(&c, &mut v, size, look, 30.0);
+        let tk = ticket_ids(&v);
+        assert_eq!(tk.len(), 4);
+        for k in 0..6 {
+            assert_eq!(key(&mut v, KeyCode::Char('n')), Key::Done);
+            assert_eq!(v.sel.as_ref(), Some(&tk[k % 4]), "press {k}");
+        }
+        v.sel = v.cabinet.iter().find(|id| !tk.contains(id)).cloned();
+        key(&mut v, KeyCode::Char('n'));
+        assert_eq!(v.sel.as_ref(), Some(&tk[0]), "from anyone else: the first");
+        let home = v.who[&tk[1]].1.clone();
+        v.focus_on(Some(home.clone()));
+        let mut seen = std::collections::HashSet::new();
+        for _ in 0..4 {
+            key(&mut v, KeyCode::Char('n'));
+            seen.insert(v.who[v.sel.as_ref().unwrap()].1.clone());
+        }
+        assert_eq!(seen.into_iter().collect::<Vec<_>>(), [home]);
+    }
+    // nobody waits: it says so
+    demo::set_waiters(&mut c.s, 0, T0 + 30.0);
+    let mut v = View::default();
+    frame(&c, &mut v, (128, 72), (true, true), 30.0);
+    assert!(matches!(key(&mut v, KeyCode::Char('n')), Key::Flash(_)) && v.sel.is_none());
+}
+
+/// `y` hands the app the picked one's command, and the card says "copied" for a moment.
+#[test]
+fn y_copies_the_resume_command_and_says_so() {
+    let c = crowd(T0 + 30.0);
+    for (size, look) in LOOKS {
+        let mut v = View::default();
+        frame(&c, &mut v, size, look, 30.0);
+        assert!(matches!(key(&mut v, KeyCode::Char('y')), Key::Flash(_)), "nobody picked");
+        for s in &c.s {
+            v.sel = Some(s.id.clone());
+            let want = match s.agent.as_str() {
+                "codex" => format!("codex resume {}", s.id),
+                a => format!("{a} --resume {}", s.id),
+            };
+            assert!(matches!(key(&mut v, KeyCode::Char('y')), Key::Copy(cmd, _) if cmd == want), "{want}");
+        }
+        let says = |v: &mut View, t: f64| rows_of(&frame(&c, v, size, look, t)).iter().any(|r| r.contains("y copied"));
+        assert!(says(&mut v, 30.1), "{size:?}");
+        assert!(!says(&mut v, 30.0 + COPIED + 0.1), "{size:?}: not for ever");
+    }
+    // an agent with no such command
+    let mut c = crowd(T0 + 30.0);
+    c.s[0].agent = "chatgpt".into();
+    let mut v = View { sel: Some(c.s[0].id.clone()), ..Default::default() };
+    let buf = frame(&c, &mut v, (128, 72), (true, true), 30.0);
+    assert!(!rows_of(&buf).iter().any(|r| r.contains("copy resume")), "not offered where there is none");
+    assert!(matches!(key(&mut v, KeyCode::Char('y')), Key::Flash(_)));
+}
+
+/// `f` brings each project into focus in turn, then none; its own come first in the list; Esc, its
+/// name in the top line and the project leaving let go of it.
+#[test]
+fn f_brings_one_project_after_another_into_focus() {
+    let mut c = crowd(T0 + 30.0);
+    let (size, look) = ((200, 53), (true, true));
+    let mut v = View::default();
+    frame(&c, &mut v, size, look, 30.0);
+    let all = v.projects.clone();
+    assert_eq!(all.len(), 4);
+    for p in &all {
+        key(&mut v, KeyCode::Char('f'));
+        assert_eq!(v.in_focus(), Some(p.as_str()));
+        frame(&c, &mut v, size, look, 30.0);
+        let own = c.s.iter().filter(|s| &s.project == p).count();
+        assert!(v.cabinet[..own].iter().all(|id| &v.who[id].1 == p), "{p}'s own come first");
+        assert_eq!(v.cabinet.len(), c.s.len(), "and nobody is hidden");
+    }
+    key(&mut v, KeyCode::Char('f'));
+    assert_eq!(v.in_focus(), None);
+    key(&mut v, KeyCode::Char('f'));
+    assert_eq!(key(&mut v, KeyCode::Esc), Key::Done);
+    assert_eq!(v.in_focus(), None);
+    // a click on its name, and another
+    let (r, p) = v.chips[2].clone();
+    assert!(click(&mut v, r.x + 2, r.y) && v.in_focus() == Some(p.as_str()));
+    assert!(click(&mut v, r.x + 2, r.y) && v.in_focus().is_none());
+    // everyone on it leaves
+    v.focus_on(Some(all[0].clone()));
+    c.s.retain(|s| s.project != all[0]);
+    frame(&c, &mut v, size, look, 31.0);
+    assert_eq!(v.in_focus(), None);
+}
+
+/// Back after a while, in each look: the note is there, over no room, gives way to a card only
+/// where there is no place for both, and Esc closes it before anything else.
+#[test]
+fn the_note_shows_when_you_are_back() {
+    let mut c = crowd(T0 + 30.0);
+    demo::set_waiters(&mut c.s, 4, T0 + 30.0);
+    for (size, look) in LOOKS.into_iter().chain([((120, 38), (true, false))]) {
+        let mut v = View::default();
+        frame(&c, &mut v, size, look, 30.0);
+        script(&mut v, "A");
+        let says = |v: &mut View| rows_of(&frame(&c, v, size, look, 30.2)).iter().position(|r| r.contains("away") && r.contains("42m"));
+        let row = says(&mut v).unwrap_or_else(|| panic!("{size:?}: no note")) as i32;
+        if look.0 {
+            assert!(row < super::scene_size(size.0, size.1, None).unwrap().rooms_rows().0);
+        }
+        v.sel = v.tickets.first().cloned();
+        assert_eq!(says(&mut v).is_some(), size != (120, 38), "{size:?}: beside the card");
+        v.sel = None;
+        assert!(says(&mut v).is_some());
+        assert_eq!(key(&mut v, KeyCode::Esc), Key::Done);
+        assert!(says(&mut v).is_none());
+    }
+}
+
+/// The list's rows say who, what is asked and for how long, whole numbers first; nothing runs into
+/// anything else at either width.
+#[test]
+fn a_row_says_what_is_asked() {
+    let mut c = crowd(T0 + 30.0);
+    demo::set_waiters(&mut c.s, 3, T0 + 30.0);
+    for size in [(128u16, 72u16), (120, 38), (240, 66)] {
+        let mut v = View::default();
+        let buf = frame(&c, &mut v, size, (true, true), 30.0);
+        let b = board::build(&Feed { sessions: &c.s, page: &c.p, projects: &c.m, total: &c.t, now: T0 + 30.0 }, &mut v.order);
+        for (k, &i) in b.tickets.iter().enumerate() {
+            let (r, _) = v.hits.iter().rev().find(|h| h.1 == b.agents[i].id && h.0.width >= 40).expect("its row").clone();
+            let row: String = (r.x..r.x + r.width).map(|x| buf[(x, r.y)].symbol().to_string()).collect();
+            let a = &b.agents[i];
+            assert!(row.contains(&format!("{} {}", k + 1, &draw::terse(&a.name)[..8])), "{row}");
+            assert!(row.contains(&format!(" {}", board::age(a.wait_age(T0 + 30.0)))), "{row}");
+            let ask = board::now_at(a);
+            assert!(row.contains(&ask.trim_start_matches("run ")[..6]), "{ask}: {row}");
+        }
+    }
+}
+
+#[test]
+fn a_long_ask_wraps_at_words() {
+    let w = |s: &str, n, most| draw::wrap(s, n, most);
+    assert_eq!(w("run cargo test --workspace", 40, 2), ["run cargo test --workspace"]);
+    assert_eq!(w("run cargo test --workspace", 16, 2), ["run cargo test", "--workspace"]);
+    assert_eq!(w("run cargo test --workspace and then some", 16, 2), ["run cargo test", "--workspace and…"]);
+    assert_eq!(w("abcdefghijklmnop", 6, 3), ["abcdef", "ghijkl", "mnop"]);
+    assert!(w("", 10, 2).is_empty());
+}
+
+/// The top line keeps its first answer at any width and never runs into itself.
+#[test]
+fn the_top_line_fits_any_width() {
+    let mut c = crowd(T0 + 30.0);
+    for (p, n) in [("web-app", 12), ("demo-lab", 23)] {
+        c.m.get_mut(p).unwrap().done = n;
+    }
+    for w in (40..=260).step_by(7) {
+        let mut v = View::default();
+        let buf = frame(&c, &mut v, (w, 53), (false, false), 30.0);
+        let top = rows_of(&buf)[0].clone();
+        assert!(top.contains("need you"), "{w}: {top}");
+        assert!(w < 110 || top.contains("35 done"), "{w}: {top}");
+        assert!(w < 220 || ["demo-lab", "web-app", "api-server", "docs-site"].iter().all(|p| top.contains(p)), "{w}: {top}");
+        assert!(top.ends_with(' '), "{w}: {top}");
+    }
+}
