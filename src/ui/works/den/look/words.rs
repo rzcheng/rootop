@@ -146,7 +146,7 @@ fn head(k: &mut Ink, s: &Sheet, hits: &mut Vec<(Rect, Hit)>) {
         }
     };
     match &a.branch {
-        Some(b) => bit(k, &format!("⎇ {}", cut(b, 34)), TXT),
+        Some(b) => bit(k, &cut(b, 36), TXT),
         None => bit(k, "branch not reported", FAINT),
     }
     bit(k, &format!("{} · {}", data::brand(&a.provider), a.model), SOFT);
@@ -383,22 +383,23 @@ fn journal(k: &mut Ink, s: &Sheet, hits: &mut Vec<(Rect, Hit)>) {
         }
         return;
     };
+    // (what matters most comes first, and as many as there is room for)
     let mut sum = vec![];
     let count = |w: What| st.beats.iter().filter(|b| b.what == w).count();
-    let turns = count(What::You);
     let some = |n: usize, w: &str| (n > 0).then(|| format!("{n} {w}{}", if n == 1 { "" } else { "s" }));
-    sum.extend(some(turns, "prompt"));
-    sum.extend(some(count(What::Edit), "edit"));
-    sum.extend(some(count(What::Run), "run"));
+    if s.g.todo.is_none() {
+        sum.extend(data::tasks(st).map(|(d, n, _)| format!("to do {d} of {n}")));
+    }
     let bad = st.beats.iter().filter(|b| b.bad).count();
     sum.extend((bad > 0).then(|| format!("{bad} failed")));
-    let mut right = sum.join(" · ");
-    if s.g.todo.is_none()
-        && let Some((d, n, _)) = data::tasks(st)
-    {
-        right = format!("to do {d} of {n} · {right}");
+    sum.extend(some(count(What::Edit), "edit"));
+    sum.extend(some(count(What::Run), "run"));
+    sum.extend(some(count(What::You), "prompt"));
+    let room = r.width - 18;
+    while sum.len() > 1 && len(&sum.join(" · ")) > room {
+        sum.pop();
     }
-    k.right(x1, r.y, &cut(&right, r.width - 18), FAINT, false);
+    k.right(x1, r.y, &cut(&sum.join(" · "), room), FAINT, false);
     let w = text_w(s.g);
     let shown = page(s.g, s.rows, s.cur);
     for &(y, i, n) in &shown {
@@ -486,6 +487,29 @@ fn todo(k: &mut Ink, s: &Sheet, r: Rect) {
 
 // ------------------------------------------------------------------ the cabinet
 
+/// From this width on, what fills the context stands in two columns.
+const TWO: u16 = 34;
+
+/// How many rows a niche this wide needs for all it has to say.
+pub fn need(c: Cub, wide: u16, f: &Facts) -> u16 {
+    let (helpers, near) = (f.helpers().len().max(1) as u16, f.near().len().max(1) as u16);
+    match c {
+        // (its title, the count, the bar; what fills it; the plan's limits; what it cost)
+        Cub::Room if f.a.ctx.is_none() => 3,
+        Cub::Room => {
+            let n = parts(f).len();
+            let rows = if wide >= TWO { n.div_ceil(2) } else { n };
+            (3 + rows + f.story.map_or(0, |s| s.limits.len()).clamp(1, 2) + 1) as u16
+        }
+        Cub::Files => 1 + f.story.map_or(0, |s| s.files.len()).max(1) as u16,
+        // (why there are none takes two)
+        Cub::Machines => 1 + f.procs.len().max(2) as u16,
+        Cub::Helpers => 1 + helpers,
+        Cub::Near => 1 + near,
+        Cub::With => helpers + near + 3,
+    }
+}
+
 fn title(k: &mut Ink, r: Rect, s: &str, right: &str, c: Rgb) -> u16 {
     k.say(r.x + 1, r.y, s, SOFT, true);
     k.right(r.x + r.width - 1, r.y, &cut(right, r.width.saturating_sub(len(s) + 3)), c, false);
@@ -553,7 +577,7 @@ fn context(k: &mut Ink, s: &Sheet, r: Rect) {
     // what fills it
     let mut y = y + 1;
     let list = parts(f);
-    let two = r.width >= 34;
+    let two = r.width >= TWO;
     let col = if two { (r.width - 2) / 2 } else { r.width - 2 };
     let limits = f.story.map_or(0, |s| s.limits.len()).min(2) as u16;
     let room = end.saturating_sub(y + 1 + limits.max((r.height >= 9) as u16)) as usize;
@@ -576,8 +600,8 @@ fn context(k: &mut Ink, s: &Sheet, r: Rect) {
         k.say(x2, y, &cut(&back, x1.saturating_sub(x2)), SOFT, false);
         y += 1;
     }
-    if limits == 0 && r.height >= 9 && y < end - 1 {
-        k.say(x, y, &cut("plan limits not reported in its log", r.width - 2), FAINT, false);
+    if limits == 0 && r.height >= 8 && y < end - 1 {
+        k.say(x, y, &cut("no plan limits in its log", r.width - 2), FAINT, false);
     }
     costs(k, s, r, end - 1);
 }

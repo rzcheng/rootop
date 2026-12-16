@@ -91,7 +91,9 @@ pub fn story(s: &SessTok, now: f64) -> Story {
                 4 | 7 => (What::Edit, files[(i + n / 2) % 3], 1.5),
                 5 | 8 => (What::Run, runs[(n + k) % 4], 8.0 + 70.0 * r),
                 6 if i % 2 == 0 => (What::Web, "docs.example.com/guide/routing", 4.0),
-                9 if k % 2 == 1 => (What::Helper, "Find every caller of the old route", 95.0),
+                9 if k % 2 == 1 => {
+                    (What::Helper, if st.helpers.is_empty() { "Find every caller of the old route" } else { "List the tests that cover it" }, 95.0)
+                }
                 10 => (What::Edit, files[(i + n) % 5], 1.5),
                 _ => (What::Read, files[(i + n * 3) % 5], 1.0),
             };

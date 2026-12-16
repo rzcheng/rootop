@@ -54,7 +54,7 @@ enum Cub {
     With,
 }
 
-/// Where everything is, in cells. Only the window's size decides it.
+/// Where everything is, in cells: the window's size decides it, and how much the niches hold.
 #[derive(Clone, Debug, PartialEq)]
 struct Geo {
     w: u16,
@@ -86,24 +86,44 @@ fn rect(x: u16, y: u16, width: u16, height: u16) -> Rect {
     Rect { x, y, width, height }
 }
 
-fn geo(w: u16, h: u16) -> Geo {
+/// The heights of the cabinet's lines of niches: one, or two where the window is narrow and tall.
+type Lines = [u16; 2];
+
+/// The most a window has for them.
+fn most(w: u16, h: u16) -> Lines {
+    match h {
+        58.. if w < 150 => [9, 9],
+        62.. => [13, 0],
+        54.. => [12, 0],
+        47.. => [10, 0],
+        _ => [8, 0],
+    }
+}
+
+/// As tall as what is in them needs, and no taller: the rest of the rows goes to the room and the
+/// journal. In steps of two, so that one more file or process seldom moves the page.
+fn lines(w: u16, h: u16, f: &data::Facts) -> Lines {
+    let most = most(w, h);
+    let mut need: Lines = [8, 5];
+    let g = geo(w, h, most);
+    for (c, r) in &g.cubs {
+        let i = (r.y > g.base.y) as usize;
+        need[i] = need[i].max(words::need(*c, r.width, f));
+    }
+    [need[0].next_multiple_of(2).min(most[0]), (need[1] | 1).min(most[1])]
+}
+
+fn geo(w: u16, h: u16, [first, second]: Lines) -> Geo {
     let head = if h < 44 { 2 } else { 3 };
     let tape = rect(3, head + 1, w - 6, 6);
     let top = tape.y + 7 + (h >= 44) as u16;
-    // the cabinet: one row of niches, or two where the window is narrow and tall
-    let two = w < 150 && h >= 58;
-    let each = match h {
-        58.. if two => 9,
-        62.. => 13,
-        54.. => 12,
-        47.. => 10,
-        _ => 8,
-    };
+    // the cabinet
+    let two = second > 0;
     let foot = (h >= 50) as u16;
-    let base_h = if two { each * 2 + 1 } else { each } + foot;
+    let base_h = if two { first + 1 + second } else { first } + foot;
     let base = rect(0, h - base_h, w, base_h);
     let mut cubs = vec![];
-    let mut line = |y: u16, list: &[(Cub, f32)]| {
+    let mut line = |y: u16, each: u16, list: &[(Cub, f32)]| {
         let sum: f32 = list.iter().map(|c| c.1).sum();
         let wide = (w - 4 - 2 * (list.len() as u16 - 1)) as f32;
         let mut x = 2.0f32;
@@ -115,12 +135,12 @@ fn geo(w: u16, h: u16) -> Geo {
         }
     };
     if two {
-        line(base.y, &[(Cub::Room, 1.1), (Cub::Files, 0.85), (Cub::Machines, 1.0)]);
-        line(base.y + each + 1, &[(Cub::Helpers, 1.0), (Cub::Near, 1.0)]);
+        line(base.y, first, &[(Cub::Room, 1.1), (Cub::Files, 0.85), (Cub::Machines, 1.0)]);
+        line(base.y + first + 1, second, &[(Cub::Helpers, 1.0), (Cub::Near, 1.0)]);
     } else if w >= 150 {
-        line(base.y, &[(Cub::Room, 1.25), (Cub::Files, 0.95), (Cub::Machines, 1.2), (Cub::Helpers, 1.0), (Cub::Near, 1.15)]);
+        line(base.y, first, &[(Cub::Room, 1.25), (Cub::Files, 0.95), (Cub::Machines, 1.2), (Cub::Helpers, 1.0), (Cub::Near, 1.15)]);
     } else {
-        line(base.y, &[(Cub::Room, 1.15), (Cub::Files, 0.9), (Cub::Machines, 1.05), (Cub::With, 1.05)]);
+        line(base.y, first, &[(Cub::Room, 1.15), (Cub::Files, 0.9), (Cub::Machines, 1.05), (Cub::With, 1.05)]);
     }
     let bot = base.y - 1;
     let scene_w = ((w as f32 * 0.44).round() as u16).clamp(50, 106);
@@ -140,7 +160,7 @@ fn geo(w: u16, h: u16) -> Geo {
         let n = (wide * 32 / 100).clamp(30, 44);
         log.width -= n + 2;
         todo = Some(rect(x + wide - n, y, n, log.height));
-    } else if log.height >= 26 {
+    } else if log.height >= 32 {
         todo = Some(rect(x, y, wide, 8));
         log = rect(x, y + 9, wide, log.height - 9);
     }
@@ -195,7 +215,7 @@ fn geo_text(w: u16, h: u16) -> Geo {
 /// (0..1). Returns what a click hits (cells of the view).
 pub fn words(p: &mut Pen, show: &Show, pic: bool, a: f32) -> Vec<(Rect, Hit)> {
     let (w, h) = (p.area.width, p.area.height);
-    let g = if pic { geo(w, h) } else { geo_text(w, h) };
+    let g = if pic { geo(w, h, lines(w, h, show.f)) } else { geo_text(w, h) };
     words::all(&mut words::Ink { p, flat: !pic, on: room::SLATE, a }, &Sheet { show, g: &g })
 }
 
@@ -216,11 +236,12 @@ pub fn ground(p: &mut Pen, show: &Show) {
 
 // ------------------------------------------------------------------ the picture
 
-/// What the still room is painted for: the size, the density, the species, the project's colour,
-/// the light, the daylight (in steps of ten minutes) and whose it is.
+/// What the still room is painted for: the size, the niches' heights, the density, the species, the
+/// project's colour, the light, the daylight (in steps of ten minutes) and whose it is.
 #[derive(Clone, Copy, PartialEq, Debug)]
 struct Still {
     size: (u16, u16),
+    lines: Lines,
     k: i32,
     kind: Kind,
     hue: u8,
@@ -263,11 +284,12 @@ impl Look {
 
     /// The page's picture at this moment, over all of `art` (a page of `size` cells).
     pub fn paint(&mut self, art: &mut Canvas, show: &Show, size: (u16, u16), c: &Clock) {
-        let g = geo(size.0, size.1);
+        let lines = lines(size.0, size.1, show.f);
+        let g = geo(size.0, size.1, lines);
         let s = &Sheet { show, g: &g };
         let (k, a) = (art.pxc / 2, show.f.a);
         let seed = a.id.bytes().fold(17u32, |h, b| h.wrapping_mul(31).wrapping_add(b as u32)) % 997;
-        let key = Still { size, k, kind: crate::ui::lab::kind_of(&a.provider), hue: a.hue, mood: show.mood, hour: (c.hour * 6.0) as i32, seed };
+        let key = Still { size, lines, k, kind: crate::ui::lab::kind_of(&a.provider), hue: a.hue, mood: show.mood, hour: (c.hour * 6.0) as i32, seed };
         self.lay_still(key, s, c);
         let span = show.f.story.map(|st| data::span(st, show.f.now));
         let scale = span.map(|sp| tape::Scale::of(g.tape, sp));
@@ -288,13 +310,13 @@ impl Look {
         }
     }
 
-    /// The still room, painted again when something of [`Still`] changed. When only the light did,
-    /// it goes over slowly.
+    /// The still room, painted again when something of [`Still`] changed. When only the light or the
+    /// niches' heights did, it goes over slowly.
     fn lay_still(&mut self, key: Still, s: &Sheet, c: &Clock) {
         if self.still.as_ref().is_some_and(|q| q.0 == key) {
             return;
         }
-        let same = self.still.as_ref().is_some_and(|q| Still { mood: key.mood, hour: key.hour, ..q.0 } == key);
+        let same = self.still.as_ref().is_some_and(|q| Still { mood: key.mood, hour: key.hour, lines: key.lines, ..q.0 } == key);
         if !same {
             (self.dusk, self.was, self.pose) = (None, None, None);
         } else if !c.calm && self.base.px.len() > 1 {
@@ -381,7 +403,7 @@ impl Look {
         if matches!(pose, Pose::Run | Pose::Crash | Pose::Stall) {
             room::screen(p, pl, pose, c);
         }
-        let at = folk::At { cx: pl.cx, back: pl.back, front: pl.front, r: pl.r, since: c.since };
+        let at = folk::At { cx: pl.cx, back: pl.back, front: pl.front, r: pl.r, ends: (pl.desk.0, pl.x1), narrow: pl.narrow, since: c.since };
         self.folk.draw(p, &folk::Who { kind: key.kind, hue, seed: key.seed }, &at, pose, c.t, c.calm);
         if let Some((tx, tw)) = pl.table {
             let out = s.f.helpers().iter().filter(|h| h.end == 0.0).count().min(3);
