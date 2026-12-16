@@ -43,6 +43,7 @@ include!("rw_kiln.rs");
 include!("rw_still.rs");
 include!("rw_cab.rs");
 include!("rw_folk.rs");
+include!("rw_signs.rs");
 include!("rw_agents.rs");
 include!("rw_slate.rs");
 include!("rw_spring.rs");

@@ -386,20 +386,29 @@ impl Sc {
         let Some(q) = cx.rw.room(R::Front) else { return };
         let mut shown = 0; let mut foot: Option<f32> = None; let mut rest_age = 0.0f64;
         let chip = |x: f32, s: &str| { let w = s.chars().count() as i32; (((x.round() as i32 - w + 1).div_euclid(2)) * 2, w) };
+        // how far off the nearest face is (0: over it): a plate makes way for someone walking by, and one on its way
+        // for those it passes
+        let way = |i: usize, lx: i32, ly: i32, w: i32, all: bool| cx.ats.iter().enumerate().filter(|(j, o)| *j != i && o.st != St::Out && (all || o.st != St::Parked) && ly as f32 + 4.5 > o.y - 17.0 && (ly as f32) < o.y)
+            .map(|(_, o)| ((((lx + w) as f32 - o.x).abs() - w as f32 - 6.0) / 5.0).clamp(0.0, 1.0)).fold(1.0, f32::min);
         for (n, &i) in tk.iter().enumerate() {
             let a = &cx.ats[i]; let age = cx.wait_age(i); let s = format!("{}", n + 1);
             if a.st == St::Out { rest_age = rest_age.max(age); continue; }
             if a.st == St::Parked && a.room == R::Front {
                 match cx.sim.kind(R::Front, a.spot) {
                     Seat::Hall => { rest_age = rest_age.max(age); if q.rise(a.spot) == 0 { foot = Some(a.x); } }
+                    // (the front row's on the floor beam at its feet; the back row's on its owner: at its feet it
+                    // would be between two faces of the front row)
                     k => { shown += 1;
-                        let ly = if k == Seat::Step { ((q.fy - q.rise(a.spot) + 3).div_euclid(4)) * 4 } else { ((q.fy + 3).div_euclid(4)) * 4 };
-                        let (lx, w) = chip(a.x, &s); if !self.clash_n(lx, ly, w) { self.tp(lx, ly, &s, age_c(age), 0.75); } }
+                        let ly = if k == Seat::Step { ((q.fy - q.rise(a.spot) + 3).div_euclid(4) - 1) * 4 } else { ((q.fy + 3).div_euclid(4)) * 4 };
+                        let (lx, w) = chip(a.x, &s); if !self.clash_n(lx, ly, w) { self.ticket_plate(lx, ly, &s, age_c(age), k != Seat::Step, way(i, lx, ly, w, false)); self.keep.push([lx - 1, ly, lx + 2 * w + 1, ly + 4]); } }
                 }
                 continue;
             }
             let ly = ((a.y as i32 - 22).div_euclid(4)) * 4; let (lx, w) = chip(a.x, &s);
-            if !self.clash_n(lx, ly, w) { self.tp(lx, ly, &s, age_c(age), 0.75); }
+            let on_sign = self.keep.iter().any(|k| lx - 1 < k[2] && k[0] < lx + 2 * w + 1 && ly < k[3] && k[1] < ly + 4);
+            if !on_sign && !self.clash_n(lx, ly, w) { self.ticket_plate(lx, ly, &s, age_c(age), false, way(i, lx, ly, w, true));
+                // (no room in the porch: it waits where it is, and its number with it)
+                if a.st == St::Parked { self.keep.push([lx - 1, ly, lx + 2 * w + 1, ly + 4]); } }
         }
         // the rest of the line (out by the hatch, up its ladder, beyond): "+N" on the floor
         // with the numbers, under the one at the hatch's foot
@@ -408,7 +417,7 @@ impl Sc {
             let s = format!("+{more}"); let w = s.chars().count() as i32;
             let x = foot.unwrap_or(cx.rw.hatch as f32 - 12.0).max(q.x0 as f32 + w as f32 + 1.0);
             let (lx, _) = chip(x, &s); let ly = ((q.fy + 3).div_euclid(4)) * 4;
-            if !self.clash_n(lx, ly, w) { self.tp(lx, ly, &s, age_c(rest_age), 0.75); }
+            if !self.clash_n(lx, ly, w) { self.ticket_plate(lx, ly, &s, age_c(rest_age), false, 1.0); self.keep.push([lx - 1, ly, lx + 2 * w + 1, ly + 4]); }
         }
     }
 

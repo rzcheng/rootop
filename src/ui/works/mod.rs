@@ -27,6 +27,7 @@ pub mod hues;
 pub mod layout;
 pub mod resume;
 mod rooms;
+mod tags;
 mod text;
 mod wood;
 
@@ -72,6 +73,8 @@ pub struct View {
     spots: Vec<rooms::Spot>,
     /// the slim list's height (rows): what it grows from, to, and since when
     list: (f32, f32, f64),
+    /// the names over the workers, between frames
+    tags: tags::Tags,
     /// the project in focus (`f`)
     focus: Option<String>,
     /// last frame's: the projects here, their places in the top line, each session's agent and
@@ -110,6 +113,7 @@ impl Default for View {
             all: false,
             spots: vec![],
             list: (0.0, 0.0, f64::NEG_INFINITY),
+            tags: tags::Tags::default(),
             focus: None,
             projects: vec![],
             chips: vec![],
@@ -468,24 +472,11 @@ pub fn draw(p: &mut Pen, inp: &Inputs, v: &mut View) {
         let under_card = |x: i32, y: i32, n: i32| {
             card.is_some_and(|(_, r, _)| y >= r.y as i32 - 1 && y <= (r.y + r.height) as i32 && x <= (r.x + r.width) as i32 + 2 && x + n >= r.x as i32 - 1)
         };
-        // the scene's words: a dark pill under those that ask for one, the picture showing round
-        // the letters
+        // the scene's words, each on what is drawn for it (a board, a plate, the memory vein): the
+        // picture shows round the letters
         for tx in &v.live.tx {
             let n = tx.s.chars().count() as i32;
-            if under_card(tx.x, tx.y, n) {
-                continue;
-            }
-            if tx.pill > 0.0 {
-                for py in tx.y * 4 * k..(tx.y + 1) * 4 * k {
-                    for px in tx.x * 2 * k - k..(tx.x + n) * 2 * k + k {
-                        if px >= 0 && py >= 0 && px < v.art.w && py < v.art.h {
-                            let i = (py * v.art.w + px) as usize;
-                            v.art.px[i] = mix(v.art.px[i], [10.0, 14.0, 8.0], tx.pill);
-                        }
-                    }
-                }
-            }
-            if tx.y >= 0 && tx.x >= 0 && tx.y < ih as i32 {
+            if tx.y >= 0 && tx.x >= 0 && tx.y < ih as i32 && !under_card(tx.x, tx.y, n) {
                 p.over(tx.x as u16, 1 + tx.y as u16, &tx.s, tx.c, tx.bold);
             }
         }
@@ -503,7 +494,14 @@ pub fn draw(p: &mut Pen, inp: &Inputs, v: &mut View) {
         let mut sub = Pen { buf: &mut *p.buf, area: pic, pal: p.pal, fade: p.fade };
         let f = rooms::Frame { b: &b, now, t: inp.t, calm: inp.calm, sel, lamps: &lamp_cols, sky, open: v.all, tall, focus };
         let mut px = draw::Px { cv: &mut v.art, k };
-        let hits = rooms::draw(&mut sub, &mut px, &f, &v.live, &mut v.rows);
+        // (the names first: the list is over them, and the open one instead of them)
+        let mut hits = if v.all {
+            v.tags.clear();
+            vec![]
+        } else {
+            tags::draw(&mut sub, &mut px, &f, &v.live, &mut v.tags)
+        };
+        hits.extend(rooms::draw(&mut sub, &mut px, &f, &mut v.rows));
         // what changed while you were away: where the card goes, or under it
         if let Some(n) = v.away.note().filter(|_| !v.all).cloned() {
             let at = rooms::card_at(w, sky).map(|r| Rect { height: rooms::note_rows(&n, &b), ..r });
