@@ -113,6 +113,7 @@ fn peek(i: usize, agent: &str, state: AgentState, act: Activity, t: f64) -> Opti
         branch: Some(format!("{}/{slug}", if i.is_multiple_of(3) { "fix" } else { "feat" })),
         last_msg: Some(last.into()),
         fail,
+        story: None,
     }))
 }
 

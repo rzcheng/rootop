@@ -19,6 +19,7 @@ pub mod prices;
 pub mod source;
 pub mod state;
 mod store;
+pub mod story;
 pub(crate) mod util;
 
 use serde::{Deserialize, Serialize};
@@ -415,6 +416,8 @@ struct Scanner {
     peeks: HashMap<String, (u64, f64, Arc<peek::Peek>)>,
     /// Codex's own names for its threads
     names: peek::Names,
+    /// the present sessions' stories, told on as their logs grow; memory only
+    tellers: story::Tellers,
 }
 
 /// The "chatgpt" agent's index among the sources.
@@ -440,6 +443,7 @@ impl Scanner {
             pacer: Pacer { duty: 0.15, start: thread_cpu() },
             peeks: HashMap::new(),
             names: Default::default(),
+            tellers: Default::default(),
         };
         let load = |p: PathBuf| -> Option<Cache> {
             let f = std::fs::File::open(p).ok()?;
@@ -942,12 +946,15 @@ impl Scanner {
             let fresh = last.is_some_and(|(size, at, p)| (*size == f.size || t - at < peek::EVERY_S) && (name.is_none() || name == p.title.as_ref()));
             if !fresh {
                 let seen = last.map(|(size, _, p)| (*size, &**p));
-                let p = match src {
+                let mut p = match src {
                     Some("claude") => peek::claude(&f.path, seen),
                     Some("codex") => peek::codex(&f.path, name, seen),
                     _ if f.size <= WHOLE_CAP => peek::gemini(&f.path, seen),
                     _ => Default::default(),
                 };
+                if f.size <= WHOLE_CAP || src != Some("gemini") {
+                    p.story = Some(Arc::new(self.tellers.follow(src.unwrap_or(""), &f.path)));
+                }
                 self.peeks.insert(f.path.clone(), (f.size, t, Arc::new(p)));
             }
             if let Some((_, _, p)) = self.peeks.get(&f.path) {
@@ -955,6 +962,7 @@ impl Scanner {
             }
         }
         self.peeks.retain(|k, _| keep.contains(k));
+        self.tellers.retain(|k| keep.contains(k));
         out
     }
 
@@ -1339,6 +1347,7 @@ mod bench {
             pacer: Pacer { duty: 1.0, start: thread_cpu() },
             peeks: HashMap::new(),
             names: Default::default(),
+            tellers: Default::default(),
         };
         let t0 = std::time::Instant::now();
         let c0 = thread_cpu();

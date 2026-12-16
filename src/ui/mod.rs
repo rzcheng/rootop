@@ -1560,7 +1560,7 @@ fn main_loop<W: Write>(term: &mut Terminal<CrosstermBackend<CountingWriter<W>>>,
         let ambient = if app.focused { app.m.cfg.fps } else { app.m.cfg.fps_unfocused };
         let interval = if bursting {
             Some(Duration::from_secs_f64((1.0 / ambient.max(1.0)).min(1.0 / 30.0)))
-        } else if animating || panel_anim || tok_glide {
+        } else if animating || panel_anim || tok_glide || (app.view == WORKS && !app.calm && app.works.den.rushes(app.t)) {
             Some(Duration::from_secs_f64(1.0 / ambient.max(1.0)))
         } else if tok_lab {
             // the lab's drips, packets and gags are slow: 8 frames a second is enough (and so are
@@ -1740,6 +1740,7 @@ fn main_loop<W: Write>(term: &mut Terminal<CrosstermBackend<CountingWriter<W>>>,
                         {
                             dirty = true;
                         }
+                        dirty |= works::wheel(&mut app.works, m.kind);
                     }
                     Event::FocusLost => {
                         app.focused = false;
