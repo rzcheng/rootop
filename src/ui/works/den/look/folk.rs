@@ -742,9 +742,10 @@ impl Folk {
                 arm(p, (ls.0 - 0.05 * r, ls.1 - 0.1 * r), (cx - 0.10 * r, at.back + 0.42 * depth), r, &skin, -1.0);
                 arm(p, (rs.0 + 0.05 * r, rs.1 - 0.1 * r), (cx + 0.16 * r, at.back + 0.52 * depth), r, &skin, 1.0);
                 for i in 0..3 {
-                    let u = if calm { 0.25 + 0.25 * i as f32 } else { ((t / 5.4 + i as f64 / 3.0).fract()) as f32 };
-                    let s = (0.12 + 0.12 * u) * r;
-                    let (x, y) = (cx + (1.28 + 0.34 * u + 0.08 * (u * 9.0).sin()) * r, cy - (0.98 + u) * r);
+                    // (three letters a third of the way apart, each smaller than that third)
+                    let u = if calm { 0.15 + 0.33 * i as f32 } else { ((t / 5.4 + i as f64 / 3.0).fract()) as f32 };
+                    let s = (0.11 + 0.05 * u) * r;
+                    let (x, y) = (cx + (1.28 + 0.34 * u + 0.08 * (u * 9.0).sin()) * r, cy - (0.98 + 1.15 * u) * r);
                     let a = (u * 6.0).min(1.0) * ((1.0 - u) * 3.0).min(1.0) * 0.9;
                     let c = hex(0xcdd8ff);
                     let z = (one * 0.5).max(0.028 * r);
