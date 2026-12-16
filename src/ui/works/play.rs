@@ -60,7 +60,8 @@ impl Glide {
             return self.from;
         }
         let u = ((t - self.t0) / self.over).clamp(0.0, 1.0) as f32;
-        self.from + (self.to - self.from) * u * u * (3.0 - 2.0 * u)
+        // (there: that very number, whatever the sum would round to)
+        if u >= 1.0 { self.to } else { self.from + (self.to - self.from) * u * u * (3.0 - 2.0 * u) }
     }
     /// From where it is at `t` (the last frame) to `to`.
     fn go(&mut self, to: f32, t: f64, over: f64) {
@@ -163,6 +164,8 @@ pub struct Play {
     /// the keys' board; the words over the picture
     pub(super) legend: Glide,
     words: Glide,
+    /// the scene's boards: away while a picture is taken
+    boards: Glide,
     /// the hour's turn, and when it goes back
     sky: Glide,
     sky_back: f64,
@@ -198,6 +201,7 @@ impl Default for Play {
             night: Glide::at_rest(0.0),
             legend: Glide::at_rest(0.0),
             words: Glide::at_rest(1.0),
+            boards: Glide::at_rest(1.0),
             sky: Glide::at_rest(0.0),
             sky_back: past,
             over: None,
@@ -320,7 +324,7 @@ impl Play {
 
     /// What the scene acts out this frame.
     pub(super) fn scene(&self, b: &Board, calm: bool) -> rw::Play {
-        let mut p = rw::Play::default();
+        let mut p = rw::Play { bare: 1.0 - self.words.at(self.t) * self.boards.at(self.t), ..Default::default() };
         for s in &self.asleep {
             p.who.push((s.id.clone(), Bit::Cup));
         }
@@ -369,6 +373,7 @@ impl Play {
             return;
         }
         let mut f = self.film.take().unwrap();
+        self.boards.go(1.0, self.t, EASE);
         // (a frame lasts as long as they came apart)
         f.each = (self.t - f.each) / (f.frames.len().max(2) - 1) as f64;
         let (tx, rx) = std::sync::mpsc::channel();
@@ -516,7 +521,7 @@ pub(super) fn step(v: &mut View, b: &Board, inp: &Inputs) {
         }
     }
     // the clock of what just began
-    let starts = [&mut p.night, &mut p.legend, &mut p.words, &mut p.sky].into_iter().chain(p.levels.values_mut());
+    let starts = [&mut p.night, &mut p.legend, &mut p.words, &mut p.boards, &mut p.sky].into_iter().chain(p.levels.values_mut());
     for g in starts.chain(p.dark_rooms.iter_mut().map(|r| &mut r.1)).filter(|g| g.t0.is_nan()) {
         // (calm: there at once)
         g.t0 = if inp.calm { f64::NEG_INFINITY } else { begin };
@@ -706,6 +711,7 @@ pub(super) fn key(v: &mut View, code: KeyCode) -> Option<Key> {
                 return Some(Key::Flash("nothing moves in calm mode: c takes a picture".into()));
             }
             let n = if c == 'C' { FILM.1 } else { 1 };
+            p.boards = Glide::at_rest(0.0);
             p.film = Some(Film { n, next: f64::NAN, each: 0.0, size: (0, 0), hd: false, frames: vec![] });
             if n > 1 { Key::Flash(format!("filming {:.0} seconds …", n as f64 / FILM.0)) } else { Key::Done }
         }

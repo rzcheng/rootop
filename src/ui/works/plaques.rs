@@ -220,7 +220,7 @@ const KEYS: [&[(&str, &str)]; 2] = [
         ("f", "light one project after another"),
         ("o", "the whole list"),
         ("t", "a tour: everyone, one by one"),
-        ("⏎ y", "its details · copy its resume command"),
+        ("⏎ y", "its own page · copy its resume command"),
         ("", "point at or click a kiln, an hour's vial,"),
         ("", "the memory vein, a room's name"),
     ],
