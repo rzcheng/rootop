@@ -590,7 +590,14 @@ pub(crate) mod tests {
         use std::sync::Arc;
         let now = 1_000_000.0;
         let pk = |title: &str, ask: Option<&str>, fail: Option<Fail>| {
-            Some(Arc::new(Peek { title: Some(title.into()), ask: ask.map(String::from), branch: Some("feat/x".into()), last_msg: Some("Done.".into()), fail }))
+            Some(Arc::new(Peek {
+                title: Some(title.into()),
+                ask: ask.map(String::from),
+                branch: Some("feat/x".into()),
+                last_msg: Some("Done.".into()),
+                fail,
+                story: None,
+            }))
         };
         let mut s = vec![
             sess("a", "web-app", AgentState::Waiting, 30.0, now),
