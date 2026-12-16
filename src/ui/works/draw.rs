@@ -115,12 +115,18 @@ pub fn terse(s: &str) -> String {
 
 /// What a session is on, in two or three words, for the name over its worker's head: the start of
 /// its title without the articles, up to where the title turns to the where and the how ("on",
-/// "in", "for", a comma). No model is asked: it only cuts.
+/// "in", "for", a comma). A fourth word stays if the phrase ends with it ("Fix flaky seed test"),
+/// and it never ends on a word that leads on to the next ("Migrate to new"). No model is asked: it
+/// only cuts.
 pub fn gist(s: &str) -> String {
     const TURN: [&str; 22] = [
         "on", "to", "in", "for", "with", "from", "of", "at", "by", "and", "via", "into", "after", "so", "that", "when", "using", "as", "or", "vs", "before",
         "without",
     ];
+    // (these don't count as one of the three)
+    const LEADS: [&str; 6] = ["to", "up", "out", "off", "down", "new"];
+    let leads = |w: &str| LEADS.contains(&w.to_lowercase().as_str());
+    let tells = |v: &[&str]| v.iter().filter(|w| !leads(w)).count();
     let mut out: Vec<&str> = vec![];
     for w in s.split_whitespace() {
         let bare = w.trim_end_matches(['.', ',', ':', ';', '!', '?']);
@@ -128,18 +134,23 @@ pub fn gist(s: &str) -> String {
         if matches!(low.as_str(), "the" | "a" | "an" | "my" | "our" | "this" | "some") || !w.chars().any(|c| c.is_alphanumeric()) {
             continue;
         }
-        if TURN.contains(&low.as_str()) && (out.len() >= 2 || out.is_empty()) {
+        if TURN.contains(&low.as_str()) && (tells(&out) >= 2 || out.is_empty()) {
             if out.is_empty() {
                 continue;
             }
             break;
         }
         out.push(bare);
-        if out.len() == 3 || (out.len() == 2 && bare.len() < w.len()) {
+        if tells(&out) >= 2 && bare.len() < w.len() {
             break;
         }
     }
-    while out.len() > 1 && out.last().is_some_and(|w| TURN.contains(&w.to_lowercase().as_str())) {
+    if tells(&out) > 4 {
+        while tells(&out) > 3 {
+            out.pop();
+        }
+    }
+    while out.len() > 1 && out.last().is_some_and(|w| leads(w) || TURN.contains(&w.to_lowercase().as_str())) {
         out.pop();
     }
     if out.is_empty() { s.trim().to_string() } else { out.join(" ") }
