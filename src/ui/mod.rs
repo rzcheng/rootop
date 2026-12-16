@@ -356,7 +356,7 @@ impl App {
             tok_value: cfg_tok_value,
             kitty_tok: [kitty::Kitty::new(caps, 7312), kitty::Kitty::new(caps, 7313)],
             tok_glide_until: 0.0,
-            works: Default::default(),
+            works: works::View::open(!DEMO.load(std::sync::atomic::Ordering::Relaxed)),
             kitty_works: kitty::Kitty::new(caps, 7314),
             mouse_on: false,
         }

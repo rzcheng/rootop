@@ -64,6 +64,8 @@ pub struct Inputs {
     pub low: bool,
     pub pressure: u8,
     pub big_fruit: u8,
+    /// what it leaves out (`works::sky::bare`)
+    pub bare: u8,
 }
 
 /// The mood isn't `PartialEq` (floats); its quantized bits stand in for it.
@@ -1472,8 +1474,8 @@ impl Builder {
                     &[(0.1, 0.7, 1.1, 0.45), (0.44, 0.56, 0.7, 0.6), (0.3, 0.86, 1.4, 0.3), (0.6, 0.84, 1.0, 0.38)]
                 };
                 let hz = g.horizon as f32;
-                // (concept: the sky's islands are the projects, drawn by `works::isles`)
-                let isl = if std::env::var("ROOTOP_SKY").is_ok_and(|v| v != "0" && v != "3") { &isl[..0] } else { isl };
+                // (the Rootworks' sky has islands, or trains, of its own)
+                let isl = if self.inp.bare & crate::ui::works::sky::NO_ISLETS != 0 { &isl[..0] } else { isl };
                 for (j, &(fx, fy, s, dep)) in isl.iter().enumerate() {
                     let x = w as f32 * fx;
                     // keep clear of the crown

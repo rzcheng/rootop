@@ -292,6 +292,7 @@ impl Hd {
             low: si.disk_low > 0.5,
             pressure: td.pressure,
             big_fruit: td.big_fruit,
+            bare: crate::ui::works::sky::bare(),
         };
         #[cfg(test)]
         let mut pt = Instant::now();
