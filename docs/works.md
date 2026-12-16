@@ -73,13 +73,18 @@ The porch is a line you can count.
 - An agent that asks rings a hand bell. An agent that is done holds up a letter.
 - A long wait shows: a cup beside the agent for every three minutes (four at most), a lean after five, a seat after ten.
 - Those past the numbered places wait by the hatch, and "+N" says how many.
-- The beam above says "N need you · oldest 4m". It counts everyone waiting, drawn or not.
+- Over the porch hangs the one lit sign of the view: "N need you · oldest 4m". It counts everyone waiting, drawn or not. Its glass takes the colour of the oldest wait, its light falls on the wood round it, and it is in front of everything, so no raised letter covers it. With no one waiting it is a dark board that says "all clear".
+- Each ticket number is cut out of a small lit plate: the front row's on the floor beam at its feet, the back row's on its owner.
 - Once answered, an agent leaves with a green check over its head.
 
-### The list, the labels and the card
+### The list, the signs and the card
 
 - **The slim list** hangs in the sky, one line per session, those waiting first. It is as tall as it needs to be, up to two fifths of the sky (18 rows at most). Its last line, "+N more", opens all of it over the rooms.
-- **A label** over a worker's head says what it is on, in two or three words cut from the session's title. There is none on the porch, for sessions with no title, or in a room of four or more (unless the worker is picked).
+- **A name board** hangs under each room's ceiling, in the room's own colour, clear of the ladders, pipes and high seats. It has the head count, and a pip for each agent there in its project's colour. Where the number doesn't fit between two pipes, the pips say it alone.
+- **A name tag** says what a worker is on, in two or three words cut from the session's title, with its project's colour along the edge. The picked one's, and those of agents waiting on you, are on paper. There is none for sessions with no title, unless picked.
+  - A tag goes over the head if it can, else on the floor beam under the feet or beside the worker. It never covers another tag, a sign, a ticket or a face.
+  - A name loses whole words before it goes. Where there is no room for everyone, the least useful goes first: a sleeper's, then an idle one's, never the picked one's. The porch's line is named whole or not at all, which in practice is while one or two wait: some names out of six would look like a choice, and everyone there has a number.
+  - Places are worked out again only when someone settles or leaves, and a tag that can stay does. One that moves, or makes way for someone walking by, fades in 0.22 s.
 - **The card** for the picked agent opens in the sky, so it hides no room. It has the branch, context, ask, last message, spend and running time.
 
 A session with no title is called by its project and agent, such as "web-app Codex 2".

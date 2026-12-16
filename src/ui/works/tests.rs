@@ -1436,3 +1436,134 @@ fn the_top_line_fits_any_width() {
         assert!(top.ends_with(' '), "{w}: {top}");
     }
 }
+
+/// Every word over the picture this frame: (what, its first cell, its row, how many).
+fn words(v: &View) -> Vec<(String, i32, i32, i32)> {
+    let scene = v.live.tx.iter().map(|w| (w.s.clone(), w.x, w.y, w.s.chars().count() as i32));
+    scene.chain(v.tags.drawn.iter().map(|d| (d.1.clone(), d.2, d.3, d.4))).collect()
+}
+
+/// No two words over each other, no name over a sign or a plate, no word over a face.
+/// Returns how many names there were.
+fn words_are_clear(c: &Crowd, v: &mut View, size: (u16, u16), hd: bool, t: f64, at: &str) -> usize {
+    crate::ui::lab::rw::faces_drawn();
+    frame(c, v, size, (true, hd), t);
+    let faces = crate::ui::lab::rw::faces_drawn();
+    let k = if hd { 2 } else { 1 };
+    let w = words(v);
+    for (i, a) in w.iter().enumerate() {
+        for b in &w[..i] {
+            // (a part of a line may be written again in its own colour: the same letters in the same cells)
+            let at_cell = |w: &(String, i32, i32, i32), x: i32| w.0.chars().nth((x - w.1) as usize);
+            let same = || (a.1.max(b.1)..(a.1 + a.3).min(b.1 + b.3)).all(|x| at_cell(a, x) == at_cell(b, x));
+            assert!(a.2 != b.2 || a.1 >= b.1 + b.3 || b.1 >= a.1 + a.3 || same(), "{at}: {a:?} over {b:?}");
+        }
+        assert!(a.1 >= 0 && a.1 + a.3 <= size.0 as i32, "{at}: {a:?} is cut by the window's edge");
+        let (x0, y0, x1, y1) = (a.1 * 2 * k, a.2 * 4 * k, (a.1 + a.3) * 2 * k, (a.2 + 1) * 4 * k);
+        for &(ex, ey) in &faces {
+            let on = x0 < ex + 4 * k && ex - 4 * k < x1 && y0 < ey + 4 * k && ey - k < y1;
+            let near = || {
+                v.spots
+                    .iter()
+                    .filter_map(|s| v.live.body(&s.0, t))
+                    .filter(|b| (b.0 - (ex / k) as f32).abs() < 9.0 && (b.1 - (ey / k) as f32).abs() < 20.0)
+                    .collect::<Vec<_>>()
+            };
+            assert!(!on, "{at}: {a:?} is on the face at ({}, {}) std px, of one of {:?}", ex / k, ey / k, near());
+        }
+    }
+    for d in &v.tags.drawn {
+        let r = [d.2 * 2 - 2, d.3 * 4, (d.2 + d.4) * 2 + 1, d.3 * 4 + 4];
+        for s in &v.live.keep {
+            // (its top edge may be touched, never its letters or the pips along its foot)
+            let on = r[0] < s[2] - 1 && s[0] + 1 < r[2] && r[1] < s[3] && s[1] + 1 < r[3];
+            assert!(!on, "{at}: the name {d:?} is on a sign at {s:?}");
+        }
+    }
+    v.tags.drawn.len()
+}
+
+/// At any size, density and head count, at any moment, while people walk to other rooms and back.
+#[test]
+fn no_word_covers_another_or_a_face() {
+    for size in [(200u16, 53u16), (128, 72), (120, 38), (160, 50)] {
+        for hd in [true, false] {
+            for n in [5usize, 14, 30] {
+                let mut v = View::default();
+                let mut most = 0;
+                for j in 0..36 {
+                    // (who waits changes every few seconds: some walk to the porch, some back)
+                    let t = 30.0 + j as f64 * 0.45;
+                    let mut q = demo::crowd(T0 + 30.0);
+                    demo::set_agents(&mut q, n);
+                    demo::set_waiters(&mut q.0, [2, 4, 1, 9][j / 9].min(n), T0 + 30.0);
+                    let c = Crowd { s: q.0, p: q.1, m: q.2, t: q.3 };
+                    most = most.max(words_are_clear(&c, &mut v, size, hd, t, &format!("{size:?} hd={hd} {n} agents t={t:.2}")));
+                }
+                assert!(most >= n.min(10) * 2 / 3, "{size:?} hd={hd} {n} agents: {most} names at most");
+            }
+        }
+    }
+}
+
+/// A name stays where it is for as long as its worker and those round it do; when it has to move
+/// it fades out there and in here, it is never in one place in one frame and elsewhere in the next.
+#[test]
+fn names_keep_their_places() {
+    for size in [(128u16, 72u16), (120, 38)] {
+        let mut v = View::default();
+        let mut last: HashMap<String, (String, i32, i32)> = HashMap::new();
+        let (mut moved, mut first) = (0, None);
+        for j in 0..320 {
+            let t = 30.0 + j as f64 / 16.0;
+            let mut q = demo::crowd(T0 + 30.0);
+            demo::set_waiters(&mut q.0, if t < 40.0 { 3 } else { 6 }, T0 + 30.0);
+            let c = Crowd { s: q.0, p: q.1, m: q.2, t: q.3 };
+            frame(&c, &mut v, size, (true, true), t);
+            let now: HashMap<String, (String, i32, i32)> = v.tags.drawn.iter().map(|d| (d.0.clone(), (d.1.clone(), d.2, d.3))).collect();
+            // (once everyone is in their place)
+            if (36.0..40.0).contains(&t) {
+                assert_eq!(first.get_or_insert_with(|| now.clone()), &now, "{size:?} t={t:.2}: nobody moved");
+            }
+            for (id, p) in &now {
+                if let Some(q) = last.get(id) {
+                    assert_eq!(p, q, "{size:?} t={t:.2}: {id}'s name jumped");
+                }
+            }
+            moved += last.iter().filter(|(id, p)| now.get(*id) != Some(*p)).count();
+            last = now;
+        }
+        assert!(moved > 0 && last.len() >= 8, "{size:?}: {moved} names went, {} are there", last.len());
+    }
+}
+
+/// Whoever is picked has their name wherever they are. The porch's line is named whole or not at all:
+/// never only some of it, and all of it while one or two wait and the porch has a row to spare.
+#[test]
+fn the_picked_and_the_waiting_are_named() {
+    for size in [(200u16, 53u16), (128, 72), (120, 38)] {
+        let c = crowd(T0 + 30.0);
+        let mut v = View::default();
+        let mut t = 30.0;
+        frame(&c, &mut v, size, (true, true), t);
+        for (id, _, _) in v.spots.clone() {
+            v.sel = Some(id.clone());
+            for _ in 0..2 {
+                t += 3.0;
+                frame(&c, &mut v, size, (true, true), t);
+            }
+            let named = v.tags.drawn.iter().any(|d| d.0 == id);
+            assert!(named, "{size:?}: {id} is picked and has no name ({:?} in {:?})", v.live.body(&id, t), v.live.inside(&id, t));
+        }
+        for n in 1..=9 {
+            let mut c = crowd(T0 + 30.0);
+            demo::set_waiters(&mut c.s, n, T0 + 30.0);
+            let mut v = View::default();
+            frame(&c, &mut v, size, (true, true), 30.0);
+            let line = ticket_ids(&v);
+            let named = line.iter().filter(|id| v.tags.drawn.iter().any(|d| &d.0 == *id)).count();
+            assert!(named == 0 || named == line.len(), "{size:?}: {named} of the {n} who wait are named");
+            assert!(named == n || n > 2 || size == (120, 38), "{size:?}: {n} wait, and none of them is named");
+        }
+    }
+}

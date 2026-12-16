@@ -143,6 +143,8 @@ struct Sc {
     calm: bool,
     cache: LabCache,
     tx: Vec<Tx>,
+    /** the Rootworks: what no word may cover (signs and plates: std px, x0 y0 x1 y1) */
+    keep: Vec<[i32; 4]>,
     cols: i32,
     rows: i32,
     top: i32,
@@ -180,6 +182,7 @@ impl Sc {
             calm: false,
             cache: LabCache::default(),
             tx: vec![],
+            keep: vec![],
             cols,
             rows: sr,
             top: 1,
