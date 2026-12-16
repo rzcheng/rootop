@@ -4,7 +4,7 @@
 use super::brush::{Brush, Ink, h2};
 use super::build::{Form, N, What};
 use crate::ui::color::{Rgb, hex as hx, mix};
-use crate::ui::hd::px::WHITE;
+use crate::ui::hd::px::{WHITE, ease};
 use crate::ui::works::draw::AMBER;
 use std::f32::consts::{FRAC_PI_2, TAU};
 
@@ -349,7 +349,8 @@ impl<T: Ink> Brush<'_, T> {
         let x0 = d * f.w * 0.95;
         let y0 = f.gy(x0, 0.5);
         let top = y0 - 33.0f32.min(room + y0) * up;
-        let c = self.dim(0x4a3424, 0.7);
+        // (by night in the light of its own lantern, or that would hang there on nothing)
+        let c = mix(self.dim(0x4a3424, 0.7), hx(0x8a6a50), self.night() * 0.75);
         self.line((x0, y0), (x0, top + 3.0), 1.6, c, 1.0);
         let mut last = (x0, top + 3.0);
         for j in 1..=6 {
@@ -358,9 +359,10 @@ impl<T: Ink> Brush<'_, T> {
             self.line(last, q, 1.4, c, 1.0);
             last = q;
         }
-        // (on a good second, half out for half of one)
-        let u = (self.t * 0.72).fract() as f32;
-        let on = if calm { 1.0 } else { 1.0 - 0.62 * ((u - 0.62) / 0.06).clamp(0.0, 1.0) * ((1.0 - u) / 0.06).clamp(0.0, 1.0) };
+        // (on for most of a second and a half, then dimmer for a while; each island in its own time)
+        let u = (self.t * 0.68 + f.own as f64 * 0.31).fract() as f32;
+        let side = |v: f32| ease(v / 0.18);
+        let on = if calm { 1.0 } else { 1.0 - 0.6 * side(u - 0.55) * side(1.0 - u) };
         for j in 0..3 {
             let g = (n - j as f32).clamp(0.0, 1.0);
             if g <= 0.01 {
@@ -375,8 +377,9 @@ impl<T: Ink> Brush<'_, T> {
     /// a paper lantern hung from (0, 0), 14 wide
     pub fn lantern(&mut self, on: f32) {
         let y = 7.5;
-        self.glow(0.0, y, 27.0, AMBER, 0.58 * on);
-        self.glow(0.0, y, 14.0, AMBER, 0.75 * on);
+        let halo = 0.6 + 0.4 * on;
+        self.glow(0.0, y, 27.0, AMBER, 0.56 * halo);
+        self.glow(0.0, y, 14.0, AMBER, 0.75 * halo);
         let dark = self.dim(0x5a3210, 0.6);
         self.disc(0.0, y, 8.2, 0.94, dark, 1.0);
         let body = mix(hx(0xb86a08), AMBER, on);
