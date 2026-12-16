@@ -825,7 +825,8 @@ mod life_tests {
         }
     }
 
-    /// They live behind the agents: with them or without, every agent's face is the same px.
+    /// They live behind the agents: with them or without, every agent's face is the same (but for
+    /// the little that shows through the thin dark line round it).
     #[test]
     fn no_face_is_ever_covered() {
         let mut faces = 0;
@@ -838,7 +839,7 @@ mod life_tests {
             assert!(l.cv.px != m.cv.px, "{size:?} at {t}: the small life is nowhere");
             for id in ids {
                 let Some((x, y, _, tall)) = m.body(id, t) else { continue }; faces += 1;
-                for yy in (y - tall * 0.62) as i32..(y - tall * 0.3) as i32 { for xx in x as i32 - 2..=x as i32 + 2 { assert_eq!(l.cv.get(xx, yy), m.cv.get(xx, yy), "{size:?} at {t}: {id}'s face at ({xx},{yy})"); } }
+                for yy in (y - tall * 0.62) as i32..(y - tall * 0.3) as i32 { for xx in x as i32 - 2..=x as i32 + 2 { let (a, b) = (l.cv.get(xx, yy), m.cv.get(xx, yy)); assert!((0..3).all(|c| (a[c] - b[c]).abs() < 8.0), "{size:?} at {t}: {id}'s face at ({xx},{yy}): {a:?} or {b:?}"); } }
             }
         } }
         assert!(faces > 150, "only {faces} faces looked at");

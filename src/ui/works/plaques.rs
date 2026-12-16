@@ -51,11 +51,6 @@ impl Plaque {
     fn tall(&self) -> u16 {
         1 + self.bar.is_some() as u16 + !self.head.is_empty() as u16 + self.rows.len() as u16
     }
-    #[cfg(test)]
-    pub fn words(&self) -> String {
-        let rows = self.rows.iter().map(|r| format!("{} {}", r.name, r.val));
-        [format!("{} {}", self.title, self.val), self.head.clone()].into_iter().chain(rows).collect::<Vec<_>>().join("\n")
-    }
 }
 
 const WIDE: u16 = 38;
@@ -228,6 +223,7 @@ const KEYS: [&[(&str, &str)]; 2] = [
         ("", "the picture"),
         ("h", "hide the words, and back"),
         ("c C", "save a picture · a short film"),
+        ("i", "an island per project, or the garden"),
         (", .", "turn the sky back or on an hour"),
         ("z", "calm: nothing moves"),
         ("", "for fun"),
@@ -237,7 +233,6 @@ const KEYS: [&[(&str, &str)]; 2] = [
         ("d", "a duck for the hot spring"),
         ("", "click a lamp, a kiln, the bell,"),
         ("", "the boiler, the spring"),
-        ("", ""),
     ],
 ];
 

@@ -10,7 +10,7 @@
 //! what it grew by since the one before is what came in between (the agent's own words, then the
 //! tool results and your prompts, shared out by their size in the log).
 
-use super::peek::{capital, one_line, prompt_of};
+use super::peek::{one_line, prompt_of};
 use super::util::{fnv, iso};
 use serde::Deserialize;
 use serde::de::{Deserializer, IgnoredAny, MapAccess, SeqAccess, Visitor};
@@ -960,11 +960,6 @@ impl Tellers {
     pub fn retain(&mut self, keep: impl Fn(&str) -> bool) {
         self.0.retain(|k, _| keep(k));
     }
-}
-
-/// "explorer", "general-purpose": a helper's kind as a title ("Explorer").
-pub fn title(kind: &str) -> String {
-    capital(&kind.replace(['-', '_'], " "))
 }
 
 #[cfg(test)]

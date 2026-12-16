@@ -41,6 +41,18 @@ Four groups, from the left:
 
 A narrow window drops the least useful first. Who needs you always stays.
 
+## The sky
+
+Each project floats over the rooms as an island: every one with an agent here or a turn finished today. `i` turns the islands into the plain Sky Garden and back, and rootop remembers which you had (`~/.cache/rootop/sky`).
+
+- **It grows with the day's work.** The first finished turns bring flowers, a tree and a tent, then a house, a garden and a landmark of the project's own, such as a windmill. From 35 there is a second: a lighthouse, a clock tower or a tree house. Midnight clears it.
+- **A finished turn comes home** as a parcel under a balloon that rises from the meadow, with the task's name under it. The parcels on the grass go into the next thing that is built.
+- **Its sign** has the name, ≈$ today, who is at work there and the turns finished. If someone there waits on you it says so instead, in amber.
+- **Amber lanterns** at its rim are agents waiting on you, one each, three at most. A small raincloud is a crash. The small figures on the grass are its agents at work.
+- **A click** on an island or its sign picks whoever has waited longest there, or else its first agent. `f` lets the other islands step back, as it does with their workers.
+
+Places go by the window and the number of projects, never by who is busy. Projects without room are counted ("+2 more"), never one that waits on you while one that doesn't has a place. The islands need 12 rows of sky, about 120x42; under that the garden's own sky shows.
+
 ## The rooms
 
 | Room | Who is there |
@@ -185,6 +197,7 @@ Drawers take one line from about 120x40 and two from about 180x52. Smaller windo
 | `s` | put the picked one off, if it waits on you: 15 minutes, again an hour, again not at all. It leaves the porch and the count, sits in the spring with a cup, and comes back by itself, or at once if something new comes of it |
 | `w` | light only those who need you |
 | `f` | light one project after another; after the last one, all. `n` keeps to the lit one |
+| `i` | the sky: an island for each project, or the plain garden |
 | `t` | a tour: the light goes from one to the next every 7 seconds, those who need you first. It waits 45 seconds after anything you press |
 | `h` | hide the words, and bring them back. The top line stays |
 | `c`, `C` | save the scene without its words: a picture (PNG), a short film (GIF) |

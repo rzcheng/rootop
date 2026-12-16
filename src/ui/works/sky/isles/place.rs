@@ -141,7 +141,7 @@ fn rows_of(n: usize, rows: usize, mini: bool, w: f32, all: f32, r: &Room) -> Opt
             let at = if c == 1 && q == 0 && rows == 1 { 0.44 } else { 0.5 };
             // (rows a little aside of each other)
             let room = (wide - all * g / 2.0).max(0.0) * 0.5;
-            let aside = if rows > 1 { room * if (rows - q) % 2 == 0 { -0.8 } else { 0.8 } } else { 0.0 };
+            let aside = if rows > 1 { room * if (rows - q).is_multiple_of(2) { -0.8 } else { 0.8 } } else { 0.0 };
             let x = a + wide * (j as f32 + at) + aside;
             let z = if back > 0.0 { 0.92 } else { 1.0 };
             let y = 1.0 + q as f32 * h + (spare - amp) * 0.55 + amp * if c == 1 && rows == 1 { 0.5 } else { o } + top * g / 2.0;
