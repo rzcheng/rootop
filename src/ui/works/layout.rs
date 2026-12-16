@@ -52,8 +52,10 @@ pub struct Geo {
 pub fn geo(w: u16, h: u16, mode: Mode) -> Geo {
     let (rail_rows, cw_min, dh, name_w) = match mode {
         Mode::Full => (if h >= 50 { 6 } else { 4 }, 26u16, 2u16, 20u16),
-        _ => (4, 24, 1, 16),
+        _ => (if h >= 45 { 6 } else { 4 }, 24, 1, 16),
     };
+    // (a wide window has room for whole names)
+    let name_w = if w >= 150 { 30 } else { name_w };
     let proj_w = if w >= 100 { 12 } else { 0 };
     let bar_y = 1;
     let rail_y = bar_y + 1;
@@ -183,6 +185,8 @@ mod tests {
                     titled: true,
                     doing: super::super::board::Doing::Idle,
                     act: Default::default(),
+                    act_since: 0.0,
+                    tools: [0; 6],
                     since: 0.0,
                     ctx: None,
                     cost: None,

@@ -82,12 +82,16 @@ pub struct Agent {
     pub doing: Doing,
     /// the kind of its current / last tool call (what a waiting agent's pending call is)
     pub act: Activity,
+    /// when that call began (unix secs)
+    pub act_since: f64,
     /// when the current state began (unix secs)
     pub since: f64,
     /// context fill 0..1, when known
     pub ctx: Option<f32>,
     /// ≈$ of the session so far, when its model is priced
     pub cost: Option<f64>,
+    /// its tool calls so far by kind ([`crate::tokens::source::TOOL_KINDS`])
+    pub tools: [u32; 6],
     /// when the session began
     pub first: f64,
     /// the pending tool call ("Bash: rm -rf .cache/auth"), when known
@@ -161,6 +165,9 @@ pub struct Top {
     pub asking: usize,
     /// the longest wait, seconds
     pub oldest: f64,
+    /// at work (the quiet ones are counted apart), and with nothing to do
+    pub working: usize,
+    pub idle: usize,
     pub quiet: usize,
     pub crashed: usize,
     pub limited: usize,
@@ -170,6 +177,8 @@ pub struct Top {
     pub tokens: u64,
     /// work tokens a minute (the last 5 minutes)
     pub rate: f32,
+    /// turns finished today, over all projects
+    pub done: u32,
 }
 
 #[derive(Clone, Debug, Default)]
@@ -188,6 +197,10 @@ pub struct Board {
 impl Board {
     pub fn find(&self, id: &str) -> Option<usize> {
         self.agents.iter().position(|a| a.id == id)
+    }
+    /// Turns a project finished today.
+    pub fn done(&self, project: &str) -> u32 {
+        self.plots.iter().find(|p| p.name == project).map_or(0, |p| p.done)
     }
 }
 
@@ -266,6 +279,8 @@ fn agent_of(s: &SessTok, sess: Option<&Sess>, now: f64) -> Agent {
         name: pk.and_then(|p| p.title.clone()).or_else(|| stand_in(s)).unwrap_or_else(|| short_id(&s.id)),
         doing,
         act: s.activity,
+        act_since: s.act_since,
+        tools: sess.map_or([0; 6], |x| x.tools),
         since: if s.state_since > 0.0 { s.state_since } else { s.last_ts },
         ctx: sess.and_then(|x| x.fill()),
         cost: sess.and_then(|x| x.cost),
@@ -378,6 +393,9 @@ pub fn build(f: &Feed, order: &mut Order) -> Board {
         per_hour,
         tokens: work,
         rate: f.total.rate,
+        working: present.iter().filter(|a| matches!(a.doing, Doing::Work(_)) && !matches!(a.prob, Prob::Stalled(_))).count(),
+        idle: present.iter().filter(|a| matches!(a.doing, Doing::Idle | Doing::Nap) && !matches!(a.prob, Prob::Crashed(_) | Prob::Limited(_))).count(),
+        done: plots.iter().map(|p| p.done).sum(),
     };
     Board { agents: present, groups, plots, tickets, top }
 }
@@ -431,6 +449,74 @@ pub fn verb(a: Activity) -> &'static str {
         Activity::Delegating => "helpers",
         Activity::None => "work",
     }
+}
+
+/// What a row says someone is at, short: what is asked of you, "your turn", what is wrong, or what
+/// it does now.
+pub fn now_at(a: &Agent) -> String {
+    match (&a.prob, a.doing) {
+        (_, Doing::Wait(Wait::Ask)) => match (&a.ask, ask_verb(a)) {
+            (Some(s), _) => s.trim_start_matches("asks: ").to_string(),
+            (None, Some(v)) => format!("asks to {v}"),
+            _ => "asks you".into(),
+        },
+        (Prob::Crashed(_), _) => "crashed".into(),
+        (Prob::Limited(r), _) if r.is_empty() => "rate limited".into(),
+        (Prob::Limited(r), _) => format!("limited till {r}"),
+        (Prob::Compacting, _) => "compacting".into(),
+        (_, Doing::Wait(Wait::Done)) => "your turn".into(),
+        (Prob::Stalled(_), _) => "quiet".into(),
+        (_, Doing::Work(k)) => at_work(k).into(),
+        (_, Doing::Idle) => "idle".into(),
+        (_, Doing::Nap) => "asleep".into(),
+    }
+}
+
+/// How long a row's state has lasted (seconds).
+pub fn now_for(a: &Agent, now: f64) -> f64 {
+    match a.prob {
+        Prob::Stalled(s) | Prob::Crashed(s) if a.waiting().is_none() => s,
+        _ => (now - a.since).max(0.0),
+    }
+}
+
+/// What a working agent is doing, as a row says it.
+fn at_work(a: Activity) -> &'static str {
+    match a {
+        Activity::Writing => "writing",
+        Activity::Reading => "reading",
+        Activity::Thinking => "thinking",
+        Activity::Running => "running",
+        Activity::Web => "on the web",
+        Activity::Delegating => "with helpers",
+        Activity::None => "working",
+    }
+}
+
+/// What it has been doing so far: its tool calls by kind, the most first ("42 runs, 18 edits").
+/// None: no calls counted.
+pub fn so_far(a: &Agent) -> Option<String> {
+    const ONE: [&str; 6] = ["read", "edit", "run", "web look", "helper", "other"];
+    let mut v: Vec<(u32, &str)> = a.tools.iter().copied().zip(ONE).filter(|t| t.0 > 0).collect();
+    v.sort_by_key(|t| std::cmp::Reverse(t.0));
+    (!v.is_empty()).then(|| v.iter().take(4).map(|(n, w)| format!("{n} {w}{}", if *n == 1 { "" } else { "s" })).collect::<Vec<_>>().join(" · "))
+}
+
+/// The order of a list of everyone: those waiting on you in ticket order, then those in trouble,
+/// then the working, the idle, the sleeping, each kind in the board's own order (by project). With
+/// a project in focus its own come first. Each with its ticket number.
+pub fn listed(b: &Board, focus: Option<&str>) -> Vec<(usize, Option<usize>)> {
+    let rank = |a: &Agent| match (&a.prob, a.doing) {
+        (_, Doing::Wait(_)) => 0,
+        (Prob::Crashed(_) | Prob::Limited(_) | Prob::Stalled(_), _) => 1,
+        (_, Doing::Work(_)) => 2,
+        (_, Doing::Idle) => 3,
+        _ => 4,
+    };
+    let mut v: Vec<(usize, Option<usize>)> = b.tickets.iter().enumerate().map(|(n, &i)| (i, Some(n + 1))).collect();
+    v.extend((0..b.agents.len()).filter(|i| !b.tickets.contains(i)).map(|i| (i, None)));
+    v.sort_by_key(|&(i, _)| (focus.is_some_and(|f| f != b.agents[i].project), rank(&b.agents[i])));
+    v
 }
 
 /// "$7.37", "$14", "$1.2k".
@@ -590,6 +676,37 @@ pub(crate) mod tests {
         // a new day
         m.clear();
         assert!(build(&feed(&[], &p, &m, &t, now), &mut o).plots.is_empty());
+    }
+
+    #[test]
+    fn the_list_is_waiting_troubled_working_idle_and_a_focus_comes_first() {
+        let now = 1_000_000.0;
+        use AgentState::*;
+        let mut s = vec![
+            sess("idle", "web-app", Idle, 60.0, now),
+            sess("work", "web-app", Working, 60.0, now),
+            sess("quiet", "demo-lab", Working, 900.0, now),
+            sess("turn", "demo-lab", YourTurn, 900.0, now),
+            sess("asks", "web-app", Waiting, 20.0, now),
+            sess("nap", "demo-lab", Idle, 60.0, now),
+            sess("work2", "demo-lab", Working, 60.0, now),
+        ];
+        s[2].last_ts = now - 400.0;
+        s[2].log_ts = now - 400.0;
+        s[5].last_ts = now - NAP_S - 5.0;
+        let (p, m, t) = (Page::default(), HashMap::new(), ProjTok::default());
+        let b = build(&feed(&s, &p, &m, &t, now), &mut Order::default());
+        let ids = |f: Option<&str>| listed(&b, f).into_iter().map(|(i, n)| (b.agents[i].id.as_str(), n)).collect::<Vec<_>>();
+        let all = ids(None);
+        assert_eq!(all[..3], [("asks", Some(1)), ("turn", Some(2)), ("quiet", None)]);
+        assert_eq!(all[5..], [("idle", None), ("nap", None)]);
+        // the numbers stay whoever comes first
+        let lab = ids(Some("demo-lab"));
+        assert_eq!(lab, [("turn", Some(2)), ("quiet", None), ("work2", None), ("nap", None), ("asks", Some(1)), ("work", None), ("idle", None)]);
+        let say = |id: &str| now_at(&b.agents[b.find(id).unwrap()]);
+        assert_eq!([say("asks"), say("turn"), say("quiet"), say("work"), say("nap")], ["asks you", "your turn", "quiet", "thinking", "asleep"]);
+        assert_eq!(now_for(&b.agents[b.find("quiet").unwrap()], now), 400.0);
+        assert_eq!((b.top.working, b.top.idle, b.top.quiet), (2, 2, 1));
     }
 
     #[test]
