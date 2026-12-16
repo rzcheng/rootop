@@ -25,6 +25,7 @@ const NO_HUE: (Rgb, Rgb) = (hx(0x2f8f86), hx(0x57c4b4));
 
 /// The light a worker stands in. Workers are the brightest things in their rooms, so it is a touch
 /// only: the room's air over all of it, its lamp's colour along the top, a cool rim down the sides.
+/// It comes with the dusk; by day they keep their own colours as they are.
 #[derive(Clone, Copy, PartialEq, Debug)]
 struct Glim { air: Rgb, top: Rgb, top_a: f32, rim: Rgb, rim_a: f32, /** how far the underside sinks */ low: f32 }
 impl Glim { const PLAIN: Glim = Glim { air: [1.0; 3], top: WHITE, top_a: 0.0, rim: WHITE, rim_a: 0.0, low: 0.0 }; }
@@ -38,10 +39,11 @@ impl Sc {
         let (mut key, mut wall) = (hx(0xc8d4f0).map(|v| v * dark), hx(0x8c9cc8).map(|v| v * dark));
         for q in &cx.rw.rooms { let w = near(q); if w > 0.0 { let h = hue(q.r); for j in 0..3 { key[j] += h.key[j] * w; wall[j] += h.w[4][j] * w; } } }
         let (key, wall) = (key.map(|v| v / sum), wall.map(|v| v / sum));
-        // (the air leans to the wall's colour, no darker for it; at night a little darker too)
-        let l = (0.3 * wall[0] + 0.59 * wall[1] + 0.11 * wall[2]).max(1.0); let air = mix([1.0; 3], wall.map(|v| v / l), 0.08 + 0.10 * nf + 0.04 * dk).map(|v| v * (1.0 - 0.07 * nf));
-        let rim = mix(mix(wall, WHITE, 0.2), mix(hx(0x86a4f4), wall, 0.45), nf);
-        Glim { air, top: mix(key, hx(0xffc4d0), 0.35 * dk), top_a: 0.16 + 0.16 * nf, rim, rim_a: 0.12 + 0.30 * nf + 0.10 * dk, low: 0.10 + 0.12 * nf }
+        // (the air leans to the wall's colour, no darker for it; at night a little darker too; in
+        // standard mode edges are a third of the body, so they take less)
+        let l = (0.3 * wall[0] + 0.59 * wall[1] + 0.11 * wall[2]).max(1.0); let air = mix([1.0; 3], wall.map(|v| v / l), 0.16 * nf + 0.06 * dk).map(|v| v * (1.0 - 0.07 * nf));
+        let rim = mix(mix(wall, WHITE, 0.2), mix(hx(0x86a4f4), wall, 0.45), nf); let f = if self.k == 1 { 0.7 } else { 1.0 };
+        Glim { air, top: mix(key, hx(0xffc4d0), 0.35 * dk), top_a: (0.28 * nf + 0.12 * dk) * f, rim, rim_a: (0.38 * nf + 0.12 * dk) * f, low: 0.20 * nf + 0.08 * dk }
     }
     /// Its shadow on the floor, under its feet (`x`, `y` std px): soft, darkest in the middle.
     fn foot_shadow(&mut self, x: f32, y: f32, a: f32) {
@@ -608,7 +610,7 @@ mod folk_tests {
     }
 
     /// The light on a worker comes and goes with the way it walks: never a jump from one px to the
-    /// next, through a wall or up a ladder; by night or day it only touches its colours.
+    /// next, through a wall or up a ladder. By night it only touches its colours, by day not at all.
     #[test]
     fn the_light_on_a_worker_never_jumps() {
         let c = rw_cast("busy", Sz4::Full); let rw = rw_full(43); let sim = Sim::new(rw.world(), c.who.clone()); let ats: Vec<At> = (0..c.ags.len()).map(|i| sim.at(i, 0.0)).collect();
@@ -619,6 +621,7 @@ mod folk_tests {
                 let (x, y) = (x as f32, y as f32); let l = s.glim(&cx, x, y);
                 assert!(far(l, s.glim(&cx, x + 1.0, y)) < 24.0 && far(l, s.glim(&cx, x, y + 1.0)) < 24.0, "the light jumps at ({x}, {y})");
                 assert!(l.air.iter().all(|v| (0.74..1.2).contains(v)), "({x}, {y}): the air is too thick: {:?}", l.air);
+                assert!(night || (l.air, l.top_a, l.rim_a, l.low) == ([1.0; 3], 0.0, 0.0, 0.0), "({x}, {y}): it is day: {l:?}");
             } }
         }
     }
