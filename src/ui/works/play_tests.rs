@@ -118,7 +118,7 @@ fn a_snoozed_one_leaves_the_line_and_comes_back() {
     assert!(matches!(press(&mut v, 's'), Key::Flash(s) if s.contains("15m")));
     let page = words(&at(&mut v, HD, 30.1, false));
     assert!(!v.tickets.contains(&id) && v.tickets.len() == n - 1);
-    assert!(page.contains(&format!("{} need you", n - 1)), "{page}");
+    assert!(page.contains(&crate::attention::need_you(n - 1)), "{page}");
     assert!(page.contains("back in 15m"), "{page}");
     assert_eq!(v.live.doing(&id, 31.0), Some("idle"));
     // again: an hour; and again: back at once

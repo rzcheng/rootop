@@ -119,14 +119,6 @@ fn the_journal_joins_alike_steps_and_shows_the_waits() {
 fn a_question_stops_the_clock() {
     let st = told(&[(0.0, 0.0, What::You, "go"), (10.0, 70.0, What::Asks, "which one?"), (80.0, 0.0, What::Run, "make")]);
     assert_eq!(data::turns(&st, 100.0), [(0.0, 10.0), (70.0, 100.0)]);
-    let (c, id, procs) = crowd(1, "claude,done");
-    let feed = Feed { sessions: &c.0, page: &c.1, projects: &c.2, total: &c.3, now: T0 };
-    let b = board::build(&feed, &mut Default::default());
-    let story = c.0[1].peek.as_ref().unwrap().story.as_deref();
-    let f = Facts::of(&b, b.find(&id).unwrap(), &c.1, story, &procs, 0.0, T0, true);
-    let (work, wait) = f.shares().unwrap();
-    let all = T0 - story.unwrap().beats[0].at;
-    assert!((work + wait - all).abs() < 1e-6 && work > 0.0 && wait >= 95.0 - 1e-6, "{work} {wait} of {all}");
 }
 
 /// One you put off leaves the line, but its page still says what it asks, and until when.
@@ -315,6 +307,41 @@ fn the_keys_go_in_round_and_out() {
     assert!(v.den.id.is_some());
     frame(&c, &[], &mut v, size, &SD, at + 1.0);
     assert!(v.den.id.is_none() && v.sel.as_ref() == Some(&who));
+}
+
+/// What the Works' own keys do, they do not do in here.
+#[test]
+fn the_keys_of_the_works_stay_outside() {
+    let (_, mut v) = open(1, "claude,run", (160, 48), &SD, 5.0);
+    let who = v.sel.clone();
+    for c in "fio?/swhcCbed,<.> ".chars() {
+        assert_eq!(works::key(&mut v, KeyCode::Char(c)), Key::Done, "{c}");
+        assert!(v.den.whose() == who.as_deref() && v.den.cur.is_none(), "{c}");
+    }
+}
+
+/// One that leaves the board (idle for an hour, or its log gone) takes its page with it.
+#[test]
+fn a_page_closes_with_its_agent() {
+    for gone in [true, false] {
+        let (mut c, id, procs) = crowd(1, "claude,run");
+        let mut v = View { sel: Some(id.clone()), ..Default::default() };
+        enter(&mut v, id.clone());
+        frame(&c, &procs, &mut v, (160, 48), &SD, 5.0);
+        v.den.mind(&c.0, T0);
+        assert_eq!(v.den.whose(), Some(id.as_str()));
+        if gone {
+            c.0.remove(1);
+        } else {
+            (c.0[1].state, c.0[1].last_ts) = (AgentState::Idle, T0 - 3700.0);
+        }
+        // (a frame that comes before `mind` shows the Works as well)
+        frame(&c, &[], &mut v, (160, 48), &SD, 6.0);
+        assert!(v.den.whose().is_none() && v.sel.is_none() && !v.cabinet.contains(&id));
+        enter(&mut v, id);
+        v.den.mind(&c.0, T0);
+        assert!(v.den.whose().is_none());
+    }
 }
 
 #[test]

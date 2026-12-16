@@ -646,11 +646,7 @@ fn sign(p: &mut Pen, cv: &mut Canvas, f: &Frame, s: &mut Isle, pi: usize, out: &
     let say = s.slot.say;
     let need = g.waiting.len();
     let waits = |room: i32| {
-        let all = [
-            format!("{need} need{} you", if need == 1 { "s" } else { "" }),
-            format!("{need} wait{}", if need == 1 { "s" } else { "" }),
-            format!("\u{25cf}{need}"),
-        ];
+        let all = [crate::attention::need_you(need), format!("{need} wait{}", if need == 1 { "s" } else { "" }), format!("\u{25cf}{need}")];
         all.iter().find(|s| len(s) <= room).unwrap_or(&all[2]).clone()
     };
     let cost = g.cost.filter(|_| f.show_cost).map_or(String::new(), money);

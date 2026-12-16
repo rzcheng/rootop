@@ -232,13 +232,18 @@ impl Notifier {
     }
 }
 
+/// "1 needs you", "3 need you".
+pub fn need_you(n: usize) -> String {
+    format!("{n} need{} you", if n == 1 { "s" } else { "" })
+}
+
 /// The window / tab title: `rootop`, or `rootop · 2 need you`.
 /// Only alerts count: gentle cues (an agent's turn, a loss spike) stay in the garden, so the
 /// title and the pill stay quiet unless something is actually wrong or blocked.
 pub fn title(needs: &[Need]) -> String {
     match alerts(needs) {
         0 => "rootop".into(),
-        n => format!("rootop · {n} need you"),
+        n => format!("rootop · {}", need_you(n)),
     }
 }
 
@@ -399,7 +404,7 @@ mod tests {
         assert_eq!(title(&gentle), "rootop");
         assert_eq!(pill(&gentle, 80), None);
         let mixed = [need(Kind::Nan, Sev::Alert), need(Kind::YourTurn, Sev::Gentle)];
-        assert_eq!(title(&mixed), "rootop · 1 need you");
+        assert_eq!(title(&mixed), "rootop · 1 needs you");
         assert_eq!(pill(&mixed, 80), Some(("lr4 s1 · loss NaN".into(), String::new())));
         assert_eq!(osc_safe("a\x07b\x1bc"), "abc");
     }
