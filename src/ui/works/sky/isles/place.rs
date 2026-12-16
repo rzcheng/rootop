@@ -11,7 +11,7 @@ pub struct Room {
     /// the list's left edge, and how far right the sky goes under it
     pub list: f32,
     pub right: f32,
-    /// the list's foot, when it is as long as it gets
+    /// the foot of what hangs there: the list as long as it gets, and some air
     pub foot: f32,
     /// nothing under this
     pub floor: f32,
@@ -43,6 +43,13 @@ pub struct Slot {
     pub mini: bool,
     pub say: Say,
     pub cols: i32,
+}
+
+impl Slot {
+    /// Half its width and how high it reaches over its grass (std px), lanterns and all.
+    pub fn span(&self) -> (f32, f32) {
+        ((self.w + 16.0) * self.g / 2.0, if self.mini { TOP_MINI } else { TOP } * self.g / 2.0)
+    }
 }
 
 /// A whole island, and a small one: half its width, and all it takes with its jetty and its
@@ -174,11 +181,11 @@ mod tests {
     #[test]
     fn every_island_has_a_place_of_its_own() {
         for (name, r, all) in [
-            ("276x75", Room { list: 360.0, right: 456.0, foot: 72.0, floor: 151.0, k: 2 }, 8),
-            ("200x53", Room { list: 208.0, right: 304.0, foot: 44.0, floor: 63.0, k: 2 }, 8),
-            ("160x60", Room { list: 222.0, right: 252.0, foot: 40.0, floor: 54.0, k: 1 }, 8),
-            ("128x72", Room { list: 158.0, right: 188.0, foot: 64.0, floor: 103.0, k: 2 }, 8),
-            ("120x40", Room { list: 118.0, right: 172.0, foot: 20.0, floor: 15.0, k: 2 }, 4),
+            ("276x75", Room { list: 360.0, right: 456.0, foot: 88.0, floor: 151.0, k: 2 }, 8),
+            ("200x53", Room { list: 208.0, right: 304.0, foot: 60.0, floor: 63.0, k: 2 }, 8),
+            ("160x60", Room { list: 222.0, right: 252.0, foot: 56.0, floor: 54.0, k: 1 }, 8),
+            ("128x72", Room { list: 158.0, right: 188.0, foot: 80.0, floor: 103.0, k: 2 }, 8),
+            ("120x40", Room { list: 118.0, right: 172.0, foot: 36.0, floor: 15.0, k: 2 }, 4),
         ] {
             for n in 1..=8 {
                 let v = place(n, &r);

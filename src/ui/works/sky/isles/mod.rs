@@ -44,6 +44,8 @@ const NEXT: f64 = 3.5;
 const SAME: f64 = 11.0;
 /// no balloon waits longer than this for its turn
 const WAIT: f64 = 60.0;
+/// Rows kept free under the agents' list, for what hangs there.
+const SPARE: i32 = 4;
 /// A whale comes by so often.
 const WHALE: f64 = 260.0;
 
@@ -174,6 +176,14 @@ fn wide(slot: &Slot, done: u32) -> f32 {
     if slot.say == Say::Rock { slot.w } else { slot.w * (0.62 + 0.38 * (level(done) as f32 / 13.0).min(1.0).sqrt()) }
 }
 
+/// How far what is at `x0..x1`, its top at `y` (std px), can rise: not into the agents' list, nor
+/// what hangs under it.
+fn rise(f: &Frame, x0: f32, x1: f32, y: f32) -> f32 {
+    let l = &f.list;
+    let beside = x1 < l.x as f32 * 2.0 - 4.0 || x0 > (l.x + l.width) as f32 * 2.0 + 4.0;
+    if beside { f32::MAX } else { (y - ((l.y + l.height) as i32 + SPARE) as f32 * 4.0).max(0.0) }
+}
+
 impl Isle {
     fn new(g: &Plot, slot: Slot) -> Isle {
         let mut s = Isle {
@@ -290,7 +300,7 @@ pub fn draw(p: &mut Pen, cv: &mut Canvas, f: &Frame, st: &mut State, out: &mut O
     let room = Room {
         list: (f.list.x * 2) as f32,
         right: (f.right * 2) as f32,
-        foot: (f.list.height as i32).max((f.sky * 2 / 5).clamp(5, 18)) as f32 * 4.0,
+        foot: ((f.list.height as i32).max((f.sky * 2 / 5).clamp(5, 18)) + SPARE) as f32 * 4.0,
         floor: f.floor as f32,
         k: f.k,
     };
@@ -336,7 +346,7 @@ pub fn draw(p: &mut Pen, cv: &mut Canvas, f: &Frame, st: &mut State, out: &mut O
         island(cv, f, &st.isles[i], i);
     }
     let mut words = balloons(cv, f, st);
-    let mut taken: Vec<Rect> = vec![f.list];
+    let mut taken: Vec<Rect> = vec![Rect { height: f.list.height + SPARE as u16, ..f.list }];
     if f.picked
         && let Some(c) = f.card
     {
@@ -381,8 +391,10 @@ fn settle(f: &Frame, st: &mut State, room: &Room, snap: bool, out: &mut Out) {
         if !s.gone && !show.iter().any(|&i| plots[i].name == s.name) {
             s.gone = true;
             s.here.go(0.0, t, DRIFT * 0.6);
+            let (hw, top) = s.slot.span();
+            let up = rise(f, s.x.to - hw - 26.0, s.x.to + hw, s.y.to - top);
             s.x.go(s.x.to - 26.0, t, DRIFT);
-            s.y.go(s.y.to - 30.0, t, DRIFT);
+            s.y.go(s.y.to - up.min(30.0), t, DRIFT);
         }
     }
     st.isles.retain(|s| !s.gone || (!snap && s.here.moves(t)));
@@ -400,10 +412,14 @@ fn settle(f: &Frame, st: &mut State, room: &Room, snap: bool, out: &mut Out) {
         } else {
             let mut s = Isle::new(g, *slot);
             if !snap {
-                // in from afar, a little from above
+                // in from afar, a little from above and the right (but not through the list)
+                let (hw, top) = slot.span();
+                let up = rise(f, slot.x - hw, slot.x + hw, slot.y - top).min(22.0);
+                let free = rise(f, slot.x - hw, slot.x + hw + 34.0, slot.y - top - up);
+                let dx = if free > 0.0 { 34.0 } else { (f.list.x as f32 * 2.0 - 4.0 - slot.x - hw).clamp(0.0, 34.0) };
                 s.here = Ease { from: 0.0, to: 1.0, t0: t, dur: DRIFT * 0.5 };
-                s.x = Ease { from: slot.x + 34.0, to: slot.x, t0: t, dur: DRIFT };
-                s.y = Ease { from: slot.y - 22.0, to: slot.y, t0: t, dur: DRIFT };
+                s.x = Ease { from: slot.x + dx, to: slot.x, t0: t, dur: DRIFT };
+                s.y = Ease { from: slot.y - up, to: slot.y, t0: t, dur: DRIFT };
             }
             st.isles.push(s);
         }
@@ -756,7 +772,7 @@ fn balloons(cv: &mut Canvas, f: &Frame, st: &State) -> Vec<Word> {
         let x0 = m0 + (m1 - m0) * (ix / (f.right * 2) as f32).clamp(0.0, 1.0);
         // up beside its island (on the side with more sky, nearer to where it starts), then in over it
         let out = form.w * g / 2.0 + 15.0 * up;
-        let side = if ix + out > (f.list.x * 2) as f32 - 8.0 && iy < (f.list.height * 4) as f32 + 20.0 {
+        let side = if ix + out > (f.list.x * 2) as f32 - 8.0 && iy < ((f.list.height as i32 + SPARE) * 4) as f32 + 20.0 {
             -1.0
         } else if ix - out < 14.0 || x0 > ix {
             1.0
@@ -777,8 +793,11 @@ fn balloons(cv: &mut Canvas, f: &Frame, st: &State) -> Vec<Word> {
         if u > DOWN {
             // lighter now: up and away
             let v = (u - DOWN) / (GONE - DOWN);
-            x += 34.0 * v * v * form.flip();
-            y -= 44.0 * v * v + 4.0 * v;
+            let (hw, high) = (14.0 * up, y - 34.0 * up);
+            let to = if rise(f, x - hw, x + hw + 34.0, high - 48.0) > 0.0 { form.flip() } else { -1.0 };
+            let climb = rise(f, x - hw + to.min(0.0) * 34.0, x + hw, high).min(48.0);
+            x += 34.0 * v * v * to;
+            y -= climb * (v * v * 11.0 + v) / 12.0;
             a = 1.0 - smooth(((v - 0.45) / 0.55).clamp(0.0, 1.0));
             rope = rope0;
         }
