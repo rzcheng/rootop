@@ -32,9 +32,11 @@ A process's folder, program, arguments and agent tag are read once, then cached 
 ## How often
 
 - The machine's own readings (CPU, memory, GPU, network) are taken 16 times a second. `--hz N`, or `+` and `-` while running, changes that from 60 a second to one in 10 seconds.
+- GPU use and network rates are read at most four times a second.
 - The list of processes and the progress files are read at most twice a second, whatever the rate (`FULL_EVERY` in `src/model.rs`). That scan is the expensive part.
 - Readings less than 1.5 seconds apart are blended with the one before, so the digits stay steady at any rate.
 - Calm mode reads at most once a second.
+- All of this, and the free disk space, is read on a thread of its own (`src/sampler.rs`). The loop that draws waits at most 2 ms for a reading and then goes on, so a call the system holds up delays the numbers, never the picture or a key. The first frame is drawn after 0.3 seconds even with no reading yet.
 
 CPU per process is CPU time over wall time, so 100% is one full core.
 

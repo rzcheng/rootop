@@ -86,6 +86,7 @@ pub struct Disk {
     skip: Vec<String>,
     _tx: Option<Sender<Vec<(String, u32)>>>,
     pub new_rows: HashMap<String, f64>,
+    glanced: Option<Glance>,
     /// the tree close-up (drawn by `draw_view`; shown as an image in graphics terminals)
     pub tower: crate::ui::canvas::Canvas,
     pub tower_rect: Option<Rect>,
@@ -97,6 +98,10 @@ pub struct Disk {
     panel: Option<Rect>,
     screen: Buffer,
 }
+
+/// What the Guardian Tree needs each data tick: the usage split (see `categories_of`) and the
+/// recent big files (path, bytes, modified).
+pub type Glance = ([u64; 6], Vec<(String, u64, f64)>);
 
 fn now() -> f64 {
     std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_secs_f64()).unwrap_or(0.0)
@@ -241,6 +246,7 @@ impl Disk {
             skip: vec![],
             _tx: None,
             new_rows: HashMap::new(),
+            glanced: None,
             tower: crate::ui::canvas::Canvas::new(1, 1),
             tower_rect: None,
             hd: Box::default(),
@@ -304,6 +310,7 @@ impl Disk {
             skip,
             _tx: Some(tx),
             new_rows: HashMap::new(),
+            glanced: None,
             tower: crate::ui::canvas::Canvas::new(1, 1),
             tower_rect: None,
             hd: Box::default(),
@@ -312,7 +319,8 @@ impl Disk {
         }
     }
 
-    /// Called every data tick (cheap: no disk access).
+    /// Called every data tick (cheap: no disk access, and it never waits for the scanner, which
+    /// runs at the lowest priority and may hold the lock for a while on a busy machine).
     pub fn poll(&mut self, fs: sys::Fs) {
         let t = now();
         if fs.total > 0 && t - self.last_hist >= 300.0 {
@@ -322,7 +330,7 @@ impl Disk {
             }
             self.last_hist = t;
         }
-        let mut g = self.sh.lock().unwrap();
+        let Ok(mut g) = self.sh.try_lock() else { return };
         for r in &g.recent {
             if !self.new_rows.contains_key(&r.path) {
                 self.new_rows.insert(r.path.clone(), if g.cache_loaded || t - r.seen > 5.0 { 0.0 } else { r.seen });
@@ -997,8 +1005,8 @@ fn scanner(sh: Arc<Mutex<Shared>>, home: String, skip: Vec<String>, rx: Receiver
         // Recheck: a full walk once a week, or at most daily while the totals claim more than
         // the disk can hold (they drifted). It replaces the sizes and the folder table outright.
         let due = {
+            let cap = volume_bytes(&home); // (asks the disk: not while holding the lock)
             let g = sh.lock().unwrap();
-            let cap = volume_bytes(&home);
             let over = cap > 0 && g.sizes.get(&home).copied().unwrap_or(0) > cap && tnow - last_recheck > 86400.0;
             g.scanned_at > 0.0 && (tnow - g.scanned_at > RECHECK_EVERY || over)
         };
@@ -1209,11 +1217,16 @@ fn categories_of(g: &Shared, home: &str, roots: &[String], fs: sys::Fs) -> [u64;
 }
 
 impl Disk {
-    /// Disk usage split, in fill order [system, apps, other, VMs, projects, caches] (bytes).
-    /// One lock, no disk access: cheap enough to call every data tick.
-    pub fn categories(&self, fs: sys::Fs) -> [u64; 6] {
-        let g = self.sh.lock().unwrap();
-        categories_of(&g, &self.home, &self.roots, fs)
+    /// The usage split, in fill order [system, apps, other, VMs, projects, caches] (bytes), and the
+    /// recent big files: no disk access, so cheap enough for every data tick. While the scanner
+    /// holds the lock, the last answer again (only the very first is waited for).
+    pub fn glance(&mut self, fs: sys::Fs) -> Glance {
+        let g = if self.glanced.is_none() { self.sh.lock().ok() } else { self.sh.try_lock().ok() };
+        if let Some(g) = g {
+            let recent = g.recent.iter().map(|r| (r.path.clone(), r.size, r.mtime)).collect();
+            self.glanced = Some((categories_of(&g, &self.home, &self.roots, fs), recent));
+        }
+        self.glanced.clone().unwrap_or_default()
     }
 }
 
@@ -1619,6 +1632,19 @@ pub fn draw_view(buf: &mut Buffer, area: Rect, app: &mut App, fade: f32) {
 
 #[cfg(test)]
 mod tests {
+    /// A data tick goes on while the scanner holds the lock, with what it last saw.
+    #[test]
+    fn a_held_lock_holds_no_tick_up() {
+        let mut d = super::Disk::demo();
+        let fs = crate::sys::Fs { total: 500_000_000_000, free: 200_000_000_000 };
+        let seen = d.glance(fs);
+        assert!(seen.0.iter().sum::<u64>() > 0);
+        let sh = d.sh.clone();
+        let _held = sh.lock().unwrap();
+        d.poll(fs); // (a lock waited for here would never come)
+        assert_eq!(d.glance(fs), seen);
+    }
+
     /// `PANEL_OUT=dir cargo test --release panel_states -- --ignored`: the Disk view's tree
     /// panel in each state (calm day and night, busy, sweaty, on fire, memory desert) at the
     /// panel sizes of 80×24, 120×40, 80×60 and 250×55, in half blocks and kitty pixels.

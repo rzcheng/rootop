@@ -133,6 +133,21 @@ pub struct ProjectRuns {
     had_live: bool,
 }
 
+impl ProjectRuns {
+    /// What the screen needs of it: all but the files to read.
+    pub fn shown(&self) -> ProjectRuns {
+        ProjectRuns {
+            root: self.root.clone(),
+            sources: vec![],
+            projfile_mtime: self.projfile_mtime,
+            runs: self.runs.clone(),
+            error: self.error.clone(),
+            batch: self.batch.clone(),
+            ..*self
+        }
+    }
+}
+
 pub struct Tracker {
     pub projects: HashMap<String, ProjectRuns>,
     global: Vec<ProgressSpec>,

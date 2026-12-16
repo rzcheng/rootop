@@ -613,7 +613,7 @@ fn tick_cost() {
         for k in 0..25 {
             std::thread::sleep(std::time::Duration::from_secs_f64(gap));
             let c0 = thread_cpu();
-            app.m.col.want_threads = false;
+            app.m.want_threads = false;
             app.m.tick();
             let c1 = thread_cpu();
             app.refresh_tokens();

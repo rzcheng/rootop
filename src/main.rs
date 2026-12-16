@@ -10,6 +10,7 @@ mod model;
 mod postcard;
 mod progress;
 mod render;
+mod sampler;
 mod sys;
 mod tokens;
 mod ui;
