@@ -348,7 +348,7 @@ const KEYS: [(&str, [(&str, &str); 8]); 3] = [
             ("n", "the next who needs you"),
             ("1-9", "by ticket"),
             ("←↑↓→", "from worker to worker"),
-            ("/", "find a task, project, branch"),
+            ("/", "find a task or a project"),
             ("⏎", "its own page"),
             ("y", "copy its resume command"),
             ("s", "put off who waits: 15m, 1h"),
@@ -358,10 +358,10 @@ const KEYS: [(&str, [(&str, &str); 8]); 3] = [
     (
         "the picture",
         [
-            ("w", "light only those who need you"),
+            ("w", "light only who needs you"),
             ("f", "light one project at a time"),
             ("o", "the whole list"),
-            ("i", "an island each, or the garden"),
+            ("i", "islands, or the garden"),
             ("h", "hide the words, and back"),
             (", .", "turn the sky by an hour"),
             ("c C", "save a picture · a film"),

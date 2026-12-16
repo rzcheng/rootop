@@ -8,7 +8,7 @@ const T0: f64 = demo::EPOCH;
 const SIZES: [(u16, u16); 6] = [(120, 38), (128, 72), (160, 60), (200, 53), (240, 66), (276, 75)];
 
 /// One frame `t` seconds into the demo: `n` agents over `projects` projects, `wait` of them waiting.
-fn frame(v: &mut View, (w, h): (u16, u16), hd: bool, t: f64, (n, projects, wait): (usize, usize, usize), calm: bool) {
+fn frame(v: &mut View, (w, h): (u16, u16), hd: bool, t: f64, (n, projects, wait): (usize, usize, usize), calm: bool) -> Buffer {
     let now = T0 + t;
     let mut c = demo::crowd(now);
     demo::set_agents(&mut c, n);
@@ -37,6 +37,7 @@ fn frame(v: &mut View, (w, h): (u16, u16), hd: bool, t: f64, (n, projects, wait)
     };
     let mut p = Pen { buf: &mut buf, area, pal: &pal, fade: 1.0 };
     draw_works(&mut p, &inp, v);
+    buf
 }
 
 fn view(kind: Kind) -> View {
@@ -123,6 +124,21 @@ macro_rules! sky_tests {
     )*};
 }
 sky_tests!(islands Islands);
+
+/// Short of room an island's sign gives up the count, not the name.
+#[test]
+fn a_sign_keeps_its_name() {
+    for hd in [false, true] {
+        let mut v = view(Kind::Islands);
+        let buf = frame(&mut v, (132, 56), hd, 30.0, (14, 4, 0), false);
+        assert_eq!(v.sky_out.2.signs.len(), 4);
+        for (r, _) in &v.sky_out.2.signs {
+            // (under the top line)
+            let words: String = (r.x..r.x + r.width).map(|x| buf[(x, r.y + 1)].symbol()).collect();
+            assert!(v.projects.iter().any(|p| words.contains(p.as_str())), "hd {hd}: {words:?}");
+        }
+    }
+}
 
 /// With one project in focus (`f`) the others' islands and signs step back, and come back after it.
 #[test]

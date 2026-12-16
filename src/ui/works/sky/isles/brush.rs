@@ -21,6 +21,24 @@ impl Layer {
     pub fn new(w: i32, h: i32) -> Layer {
         Layer { w, h, px: vec![[0.0; 4]; (w.max(0) * h.max(0)) as usize], span: vec![] }
     }
+    /// Each px the mean of `n` x `n` of it, the outline kept crisp.
+    pub fn small(&self, n: i32) -> Layer {
+        let (w, h) = (self.w / n, self.h / n);
+        let mut out = Layer::new(w, h);
+        for (i, d) in (0..w * h).zip(&mut out.px) {
+            let mut sum = [0.0f32; 4];
+            for j in 0..n * n {
+                let p = self.px[((i / w * n + j / n) * self.w + i % w * n + j % n) as usize];
+                (0..3).for_each(|c| sum[c] += p[c] * p[3]);
+                sum[3] += p[3];
+            }
+            if sum[3] > 0.0 {
+                let a = sum[3] / (n * n) as f32;
+                *d = [sum[0] / sum[3], sum[1] / sum[3], sum[2] / sum[3], ((a - 0.25) / 0.35).clamp(0.0, 1.0)];
+            }
+        }
+        out
+    }
     /// Once painted: note where each row has anything.
     pub fn seal(mut self) -> Layer {
         self.span = (0..self.h)

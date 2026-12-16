@@ -281,6 +281,10 @@ impl Play {
     pub(super) fn ago(&mut self, secs: f64) {
         self.skew = secs;
     }
+    /// ... so long that what makes way for it has.
+    pub(super) fn skewed(&self) -> bool {
+        self.skew > 0.3
+    }
     /// How brightly `id` is lit, 0..1.
     pub(super) fn level(&self, id: &str) -> f32 {
         self.levels.get(id).map_or(1.0, |g| g.at(self.t))
@@ -1096,6 +1100,12 @@ pub(super) fn hang(v: &mut View, b: &Board, inp: &Inputs, size: (u16, u16), over
 pub(super) fn boards(p: &mut Pen, px: &mut Px, play: &Play, b: &Board, inp: &Inputs, (sky, card): (u16, Option<Rect>)) -> Vec<Rect> {
     let (t, w, h) = (inp.t, p.area.width, p.area.height);
     let mut cover = vec![];
+    // (what is written there already makes way: an island's sign shows through no picture)
+    for r in play.hung() {
+        (r.y..r.y + r.height).for_each(|y| {
+            p.over(r.x, y, &" ".repeat(r.width as usize), super::draw::TXT, false);
+        });
+    }
     if let Some(u) = &play.up {
         cover.push(plaques::plaque(p, px, &u.says, u.at, u.spot, plaques::plaque_at(t, u.t0, inp.calm)));
     }
@@ -1129,7 +1139,7 @@ pub(super) fn shade(v: &View, b: &Board, (w, y0, h): (i32, i32, i32), t: f64) ->
     }
     let n = v.play.levels.values().filter(|g| g.to > 0.5).count();
     let r = if n <= 4 { 24.0 } else { 18.0 };
-    let pools: Vec<(f32, f32, f32, f32)> = b
+    let mut pools: Vec<(f32, f32, f32, f32)> = b
         .agents
         .iter()
         .filter_map(|a| {
@@ -1138,6 +1148,11 @@ pub(super) fn shade(v: &View, b: &Board, (w, y0, h): (i32, i32, i32), t: f64) ->
             Some((x, y - tall * 0.6, r, l))
         })
         .collect();
+    // (the porch's sign is lit with those who wait under it)
+    let wait = b.agents.iter().filter(|a| a.waiting().is_some()).map(|a| v.play.level(&a.id)).fold(0.0, f32::max);
+    if let Some(s) = v.live.keep.iter().find(|s| s[3] - s[1] >= 8).filter(|_| wait > 0.01) {
+        pools.extend((s[0] + 4..s[2]).step_by(8).map(|x| (x as f32, (s[1] + s[3]) as f32 / 2.0, 14.0, wait)));
+    }
     Some(rw::Shade::new((w, y0, h), &pools, dark))
 }
 

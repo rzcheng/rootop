@@ -274,14 +274,18 @@ impl<T: Ink> Brush<'_, T> {
         let y = -hop;
         // a round body, a soft rim so it stands out from the grass
         let (rim, lit, low) = (self.dim(0x4a6a3c, 0.5), self.l.tone(hx(skin), 0.8, None), self.l.tone(hx(0xa8c474), 0.5, None));
-        self.disc(0.0, y - 3.2 + breath * 0.5, 4.0, 0.96 - breath * 0.08, rim, 1.0);
+        // (too small for a face: just a body, else there is more rim and eye than anything)
+        let tiny = self.s < 0.75;
+        if !tiny {
+            self.disc(0.0, y - 3.2 + breath * 0.5, 4.0, 0.96 - breath * 0.08, rim, 1.0);
+        }
         self.disc(0.0, y - 3.2 + breath * 0.5, 3.3, 0.96 - breath * 0.08, low, 1.0);
         self.disc(-0.5, y - 3.8 + breath * 0.5, 2.8, 0.92, lit, 1.0);
         // its scarf: the project's
         self.bc(-2.8, y - 2.2, 2.8, y - 1.2, self.hue.0, 1.0);
         self.bc(-2.6 * d - 0.6, y - 1.6, -2.6 * d + 0.7, y + 0.2, self.hue.0, 0.8);
         let blink = (t * 0.23).fract() < 0.03;
-        if !blink {
+        if !blink && !tiny {
             for q in [-1.5, 1.1] {
                 self.raw(q + d * 0.6 - 0.35, y - 4.3, q + d * 0.6 + 0.35, y - 3.2, dark, 1.0);
             }
