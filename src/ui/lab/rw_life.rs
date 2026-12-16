@@ -745,7 +745,7 @@ mod life_tests {
     /// The small life alone at `t` (no agents): who was seen where.
     fn alone(l: &mut Live, s: &mut Sc, garden: &Canvas, t: f64) -> Vec<(&'static str, f32, f32, f32)> {
         let m = mach_of(&LiveMach::default());
-        let cx = Cx { t0: t, rw: l.rw.as_ref().unwrap(), sim: l.sim.as_ref().unwrap(), ags: &[], ats: &[], m: &m, t, ask: 0, turn: 0, oldest: 0.0, subs: 0, chalk: (0, 0, 0.0), duos: &[] };
+        let cx = Cx { t0: t, rw: l.rw.as_ref().unwrap(), sim: l.sim.as_ref().unwrap(), ags: &[], ats: &[], m: &m, t, ask: 0, turn: 0, oldest: 0.0, subs: 0, chalk: (0, 0, 0.0), duos: &[], mood: &[] };
         s.t = t; s.rw_life(&cx, &l.ground.lmap, &mut l.life); s.life_mole(&cx, garden, &mut l.life);
         l.life.seen.clone()
     }
