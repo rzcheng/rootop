@@ -647,6 +647,9 @@ fn plaque(cv: &mut Canvas, k: i32, r: Rect, rim: Rgb, a: f32) {
     }
 }
 
+/// The steps a sign's rim breathes in, either way of its middle: at most 8 of 255 levels each.
+const RIM_STEPS: f32 = 5.0;
+
 /// A project's sign under its island, on two ropes (in a low sky: on the rock). A click on it
 /// picks who waits there longest, else its first agent.
 fn sign(p: &mut Pen, cv: &mut Canvas, f: &Frame, s: &mut Isle, pi: usize, out: &mut Out) {
@@ -686,9 +689,10 @@ fn sign(p: &mut Pen, cv: &mut Canvas, f: &Frame, s: &mut Isle, pi: usize, out: &
     };
     let y = y.min(f.floor / 4 - rows).max(0);
     let x = ((cx / 2.0 - wc as f32 / 2.0).round() as i32).clamp(1, (f.w - wc - 1).max(1));
-    // (who waits: the rim breathes amber)
+    // (who waits: the rim breathes amber, in steps too small to see: it runs round every sign, and
+    // each change of it is sent to the terminal)
     let w = s.need.get(t).min(1.0);
-    let beat = if f.calm { 1.0 } else { 0.72 + 0.28 * (t * 2.6).sin() as f32 };
+    let beat = if f.calm { 1.0 } else { 0.72 + 0.28 * ((t * 2.6).sin() as f32 * RIM_STEPS).round() / RIM_STEPS };
     // (another project is in focus: its words and its rim let down)
     let back = 0.6 * s.back.get(t);
     let rim = mix(mix(mix(hx(0x3a2a1e), tint, 0.5), AMBER, w * beat), hx(0x171310), back);

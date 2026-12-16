@@ -5,8 +5,11 @@ Runs rootop in a private pseudo-terminal, answers its startup probe (kitty graph
 PTY_CELL device px, default 14x34) and takes each shared-memory image as a terminal would. After
 PTY_WARM seconds (default 6) it counts, over SECONDS:
   cpu       rootop's user+system CPU, % of one core
+  work      its instructions, per frame: what else the machine does hardly changes it, so
+            compare builds by this
+  cycles    the same in CPU cycles: with the time it waits for memory, at any clock speed
   fps       pictures completed per second (synchronized-output ends), and the gaps between them
-  tty, img  bytes a second: escape codes and text, and image pixels handed over in shared memory
+  tty, img  bytes: escape codes and text a second, image pixels handed over in shared memory a frame
   term      the terminal's likely CPU per frame for that, ms (a model measured in Ghostty at 16x34
             px a cell: 1.9 + 0.03 per image on screen + 0.05 per image sent + 1.5 us per cell of it)
   key       ms from a key press to the end of the first frame begun after it (PTY_KEY, default
@@ -28,11 +31,10 @@ fcntl.ioctl(fd, termios.TIOCSWINSZ, struct.pack("HHHH", rows, cols, 0, 0))
 
 
 def cpu():
-    """rootop's own CPU seconds so far (proc_pid_rusage)."""
+    """rootop's own CPU seconds, instructions and cycles so far (proc_pid_rusage, version 4)."""
     buf = (ctypes.c_uint64 * 64)()
-    ctypes.CDLL(None).proc_pid_rusage(pid, 2, ctypes.byref(buf))
-    return (buf[2] + buf[3]) * TICK
-
+    ctypes.CDLL(None).proc_pid_rusage(pid, 4, ctypes.byref(buf))
+    return (buf[2] + buf[3]) * TICK, buf[31], buf[32]
 
 
 class TB(ctypes.Structure):
@@ -97,13 +99,14 @@ while True:
             except (OSError, ValueError):
                 pass
     tail = buf[max(last, len(buf) - 300) :]
-used, span = cpu() - c0, time.time() - m0
+c1, span = cpu(), time.time() - m0
+used, work, cycles = (b - a for a, b in zip(c0, c1))
 os.kill(pid, signal.SIGTERM)
 time.sleep(0.1)
 q = lambda v, p: sorted(v)[min(len(v) - 1, int(len(v) * p))] if v else float("nan")
 gaps = [(b - a) * 1e3 for a, b in zip(ends, ends[1:])]
 print(
-    f"cpu={used / span * 100:.1f}% fps={len(ends) / span:.1f} gap_ms p50={q(gaps, .5):.0f} p95={q(gaps, .95):.0f} max={max(gaps, default=0):.0f} "
-    f"tty={tty / span / 1e3:.0f}kB/s img={px / span / 1e6:.1f}MB/s images={imgs / len(ends):.0f}/frame up={ups / len(ends):.0f} "
+    f"cpu={used / span * 100:.1f}% work={work / 1e6 / len(ends):.1f}M/frame cycles={cycles / 1e6 / len(ends):.1f}M/frame fps={len(ends) / span:.1f} gap_ms p50={q(gaps, .5):.0f} p95={q(gaps, .95):.0f} max={max(gaps, default=0):.0f} "
+    f"tty={tty / span / 1e3:.0f}kB/s img={px / 1e6 / len(ends):.2f}MB/frame images={imgs / len(ends):.0f}/frame up={ups / len(ends):.0f} "
     f"term={1.9 + (0.03 * ups + 0.05 * imgs + 0.0015 * cells) / len(ends):.1f}ms key_ms p50={q(lat, .5):.0f} p95={q(lat, .95):.0f} n={len(lat)}"
 )

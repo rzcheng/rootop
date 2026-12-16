@@ -157,6 +157,8 @@ struct Sc {
     strip: i32,
     low: bool,
     walk: Vec<(f32, f32)>,
+    /** pictures of what moves in steps, kept from one step to the next (see `Sc::on_step`) */
+    steps: Vec<Step>,
 }
 
 /// small deterministic hash 0..1
@@ -197,6 +199,7 @@ impl Sc {
             strip: 9,
             low: false,
             walk: vec![],
+            steps: vec![],
         }
     }
     fn w(&self) -> i32 {
@@ -265,7 +268,8 @@ impl Sc {
         let [x0, y0, x1, y1] = self.clip;
         for y in y0.max((cy - r) as i32)..y1.min((cy + r) as i32 + 1) {
             for x in x0.max((cx - r) as i32)..x1.min((cx + r) as i32 + 1) {
-                let d = (x as f32 + 0.5 - cx).hypot(y as f32 + 0.5 - cy) / r;
+                let (dx, dy) = (x as f32 + 0.5 - cx, y as f32 + 0.5 - cy);
+                let d = (dx * dx + dy * dy).sqrt() / r;
                 // stepped, like the lab's lamps
                 let s = if d < 0.35 {
                     1.0

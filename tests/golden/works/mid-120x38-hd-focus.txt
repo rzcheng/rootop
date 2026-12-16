@@ -36,4 +36,4 @@
   │30df71d32d437145
   │30df71d32d437145
  swap 1.7/4G   cpu 54% · load 9.8 · 645 procs  8P 4E               gpu 43%   17.5M tokens today 187k/min          $104  │8ce9dccf1cbdeea5
-art 480x296 at 0,1 120x37 cells: 544de058e5939d3b
+art 480x296 at 0,1 120x37 cells: 9e8fa79870784190

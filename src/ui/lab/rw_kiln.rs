@@ -157,7 +157,8 @@ impl Sc {
         self.rw_cistern(cx);
         self.tp(cistern(rw).0 - 1, y1 - 4, &format!("swap {:.1}/{:.0}G", m.swap, m.swap_tot), if m.swapping > 0.0 { ALERT } else { SEC }, 0.0);
         let ks = kilns(rw, m.cores.iter().map(|c| c.0));
-        for (ci, (kn, &(_, load))) in ks.iter().zip(&m.cores).enumerate() { self.rw_kiln(kn, load.clamp(0.0, 1.0), ci, rw.boil.1); }
+        for (ci, (kn, &(_, load))) in ks.iter().zip(&m.cores).enumerate() { let load = load.clamp(0.0, 1.0); self.on_step(SLOT_KILNS + ci, 12.0, (kn.x - 2, rw.boil.1, kn.x + kn.w + 2, kn.foot + 1), |s| s.rw_kiln(kn, load, ci, rw.boil.1)); }
+        if !self.calm { for (ci, (kn, &(_, load))) in ks.iter().zip(&m.cores).enumerate() { self.rw_kiln_smoke(kn, load.clamp(0.0, 1.0), ci, rw.boil.1); } }
         let (fx0, end) = (kiln_line(rw).0 / 2 * 2, gem_at(rw).0);
         let s = format!("cpu {:.0}% · load {:.1} · {} procs", m.cpu * 100.0, m.load, m.procs); let c = if m.cpu > 0.75 { ALERT } else { SEC }; self.tp(fx0, y1 - 4, &s, c, 0.0);
         let np = m.cores.iter().filter(|c| c.0).count(); let pe = if np == m.cores.len() { format!("{np} cores") } else { format!("{np}P {}E", m.cores.len() - np) };
@@ -197,12 +198,15 @@ impl Sc {
         });
         // its light on the flags before it
         self.each((kn.x - 1, kn.foot, kn.x + kn.w + 1, kn.foot + 1), |p, x, _, _, _| { let d = 1.0 - ((x - cx) / (kn.w as f32 * 0.6)).powi(2); *p = mix(*p, body, (0.2 + 0.6 * load) * d.max(0.0)); });
-        let lip = kn.top as f32; let k = self.k as f32;
-        // out of the chimney: smoke by the load, a flame when it is flat out, and sparks
+        // out of the chimney: a flame when it is flat out (the smoke: `rw_kiln_smoke`)
+        let lip = kn.top as f32;
         let hot = ((load - 0.78) / 0.2).clamp(0.0, 1.0);
         if hot > 0.0 { let nw = (kn.w as f32 * 0.17).max(1.0) + 0.5; let h = hot * (lip - y0 as f32 + 0.5) * (0.85 + 0.15 * (t * 8.0 + c0).sin());
             self.each(((cx - nw) as i32 - 1, y0, (cx + nw) as i32 + 2, kn.top), |p, x, y, _, _| { let u = (lip - y) / h.max(0.01); if u > 1.0 { return; } let d = (x - cx - u * 0.8 * (t * 6.0 + c0).sin()).abs() / (nw * (1.0 - 0.75 * u)); if d < 0.5 && u < 0.6 { *p = heart; } else if d < 1.0 { *p = mix(*p, body, 0.9); } }); }
-        if self.calm { return; }
+    }
+    /// What goes up out of a kiln's chimney: smoke by the load, and sparks.
+    fn rw_kiln_smoke(&mut self, kn: &Kiln, load: f32, ci: usize, y0: i32) {
+        let (cx, lip, k, c0) = (kn.cx(), kn.top as f32, self.k as f32, ci as f32 * 1.7); let heart = fire_c(load)[2]; let hot = ((load - 0.78) / 0.2).clamp(0.0, 1.0);
         if load > 0.12 { for j in 0..2 { let u = (self.t * 0.45 + j as f64 * 0.5 + ci as f64 * 0.37).fract() as f32; let (sx, sy) = (cx + (u * 5.0 + c0).sin() * (0.4 + u), lip - 0.5 - u * (lip - y0 as f32)); let a = (load * 0.55).min(0.4) * (1.0 - u) * (u * 6.0).min(1.0) * (1.0 - hot); let r = 0.6 + 0.8 * u;
             for yy in ((sy - r) * k) as i32..=((sy + r) * k) as i32 { for xx in ((sx - r) * k) as i32..=((sx + r) * k) as i32 { if ((xx as f32 + 0.5) / k - sx).hypot((yy as f32 + 0.5) / k - sy) <= r && yy >= (y0 * self.k) { self.cv.blend(xx, yy, hx(0xa8a0c8), a); } } } } }
         if load > 0.45 { let n = if load > 0.8 { 3 } else { 1 }; for j in 0..n { let u = (self.t * 0.8 + j as f64 * 0.37 + ci as f64 * 0.21).fract() as f32; let (sx, sy) = (cx + (u * 6.0 + c0 + j as f32 * 2.0).sin() * (0.5 + 1.6 * u), lip - u * (lip - y0 as f32)); self.cv.blend((sx * k) as i32, (sy * k) as i32, heart, (1.0 - u) * ((load - 0.45) * 4.0).min(1.0)); } }
@@ -233,9 +237,9 @@ impl Sc {
     }
     fn rw_gems(&mut self, cx: &Cx) {
         let (rw, v) = (cx.rw, cx.m.gpu.clamp(0.0, 1.0)); let (x0, x1) = gem_at(rw); let foot = hearth(rw); let mid = (x0 + x1) as f32 / 2.0; let t = ((self.t * 10.0).floor() / 10.0) as f32;
-        self.rw_gem(rw, v.max(0.03), t);
         let r = (x1 - x0) as f32 * 0.8; let h = v * (foot - gem_top(rw)) as f32; let a = 0.05 + 0.2 * v;
-        self.each((x0 - 4, gem_top(rw) - 2, x1 + 4, foot + 1), |p, x, y, _, _| { let d = ((x - mid) / r).hypot((foot as f32 - h * 0.5 - y) / (h * 0.6 + 4.0)); if d < 1.0 { *p = mix(*p, hx(0x8070f0), a * (1.0 - d)); } });
+        self.on_step(SLOT_GEMS, 10.0, (x0 - 4, gem_top(rw) - 2, x1 + 4, foot + 1), |s| { s.rw_gem(rw, v.max(0.03), t);
+        s.each((x0 - 4, gem_top(rw) - 2, x1 + 4, foot + 1), |p, x, y, _, _| { let d = ((x - mid) / r).hypot((foot as f32 - h * 0.5 - y) / (h * 0.6 + 4.0)); if d < 1.0 { *p = mix(*p, hx(0x8070f0), a * (1.0 - d)); } }); });
         let s = format!("gpu {:.0}%", v * 100.0); let n = 2 * s.chars().count() as i32; self.tp((mid as i32 - n / 2).min(rw.gx - n) / 2 * 2, rw.boil.3 - 4, &s, hx(0xa89cf0), 0.0);
     }
 
@@ -258,13 +262,13 @@ impl Sc {
         // (its ripples step 8 times a second, like the workers)
         let t = ((self.t * 8.0).floor() / 8.0) as f32; let lv = cb as f32 - tall * (m.swap / m.swap_tot.max(0.1)).clamp(0.0, 0.96);
         let col = [hx(0x8ee0ec), hx(0x3fa0c4), hx(0x2a6f9c), hx(0x1f4a78), hx(0x183258)];
-        self.each((cx0, ct, cx1, cb), |p, x, y, gx, gy| {
+        self.on_step(SLOT_CISTERN, 8.0, (cx0, ct, cx1, cb), |s| s.each((cx0, ct, cx1, cb), |p, x, y, gx, gy| {
             let s = lv + ((x * 0.55 + t * 1.6).sin() * 0.6 + (x * 0.23 - t * 1.1).sin() * 0.5) * one * (1.0 + busy); if y < s { return; }
             let d = y - s; let u = d / tall;
             let mut c = if d < one * 1.1 { col[0] } else if d < one * 1.1 + 1.0 { mix(col[1], col[0], 0.25) } else { let l = (u * 4.2 + (hsh(gx / 3, gy / 2) - 0.5) * 0.35).clamp(0.0, 2.99); mix(col[1 + l as usize], col[2 + l as usize], 0.35) };
             // the light through the surface: a slow net of pale threads, fading down
             let v = (x * 0.62 + t * 0.9 + (y * 0.8 + t * 0.6).sin() * 1.3).sin() + (x * 0.37 - t * 0.7 + y * 0.45).sin(); if v > 1.2 && d > 1.0 { c = mix(c, hx(0xa8f0f0), 0.45 * (1.0 - u)); }
-            if x < cx0 as f32 + one { c = mix(c, GLASS_LIT, 0.4); } *p = mix(*p, c, 0.94); });
+            if x < cx0 as f32 + one { c = mix(c, GLASS_LIT, 0.4); } *p = mix(*p, c, 0.94); }));
         for j in 1..4 { let y = cb - (cb - ct) * j / 4; if y as f32 > lv { self.ra(cx1 - if j == 2 { 3 } else { 2 }, y, cx1, y + 1, GLASS_LIT, 0.7); } }
         // a leaf afloat, and a shine down the glass
         let lx = cx0 as f32 + (cx1 - cx0) as f32 * 0.35 + if self.calm { 0.0 } else { (self.t * 0.21).sin() as f32 * 3.0 }; if lv < cb as f32 - 2.0 { let k = self.k as f32; for j in 0..(3.0 * k) as i32 { self.cv.set((lx * k) as i32 + j, (lv * k).round() as i32 - 1, if j == 0 { MOSS[2] } else { hx(0x86c45e) }); } }

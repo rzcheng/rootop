@@ -292,6 +292,34 @@ fn calm_mode_is_still_and_waiting_alone_moves_fast() {
     assert!(v.moves);
 }
 
+/// What moves in steps (the kilns, the water, the vein) is kept between them: the same picture, to
+/// the px, as with each drawn again in every frame.
+#[test]
+fn things_kept_between_steps_look_as_drawn_again() {
+    let area = Rect { x: 0, y: 0, width: 200, height: 53 };
+    let pal = Palette { truecolor: true, light: false };
+    let c = crowd(T0 + 30.0);
+    for hd in [false, true] {
+        let (mut kept, mut fresh) = (View::default(), View::default());
+        for f in 0..72 {
+            let at = |v: &mut View| {
+                let mut buf = Buffer::empty(area);
+                let mut inp = inputs(&c, T0 + 30.0, (true, hd), 30.0 + f as f64 / 24.0);
+                inp.mach = demo_mach(30.0, 1.0);
+                draw(&mut Pen { buf: &mut buf, area, pal: &pal, fade: 1.0 }, &inp, v);
+            };
+            fresh.live.forget_steps();
+            at(&mut kept);
+            at(&mut fresh);
+            let off = (0..kept.art.px.len())
+                .filter(|&i| kept.art.px[i] != fresh.art.px[i])
+                .map(|i| (i as i32 % kept.art.w, i as i32 / kept.art.w))
+                .collect::<Vec<_>>();
+            assert!(off.is_empty(), "hd {hd}, frame {f}: {} px differ, the first at {:?}", off.len(), off[0]);
+        }
+    }
+}
+
 /// Calm: a new reading is drawn where it is shown and moves nobody, however long it has been.
 /// Those at work change rooms at most every ten seconds, all at once; who starts to wait is on the
 /// porch at once.

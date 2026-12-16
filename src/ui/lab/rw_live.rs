@@ -155,6 +155,8 @@ struct Pace {
 
 /// What the live scene keeps between frames.
 pub(crate) struct Live {
+    /// what moves in steps, as drawn at its last one
+    steps: Vec<Step>,
     z: Option<LiveSize>,
     k: i32,
     rw: Option<Rw>,
@@ -219,7 +221,7 @@ const CALM_AT: f64 = 2.0;
 
 impl Default for Live {
     fn default() -> Live {
-        Live { z: None, k: 0, rw: None, sim: None, ids: vec![], cores: vec![], glide: vec![], glide_t: f64::NAN, drip: 0.0, chalk: (0, 0, 0.0), chalk_t: f64::NAN, duos: Duos::default(), folk: Folk::default(), life: Wild::default(), #[cfg(test)] feet: vec![], ags: vec![], pace: vec![], tidy_t: 0.0, ground: Ground::default(), heat: (0.0, f64::NAN), cool: f64::NEG_INFINITY, wheel: (0.0, f64::NAN), calm_sig: 0, held: (f64::NAN, Default::default()), play: Play::default(), cv: Canvas::new(1, 1), tx: vec![], keep: vec![], glass: None, night: 0.0, moving: false }
+        Live { steps: vec![], z: None, k: 0, rw: None, sim: None, ids: vec![], cores: vec![], glide: vec![], glide_t: f64::NAN, drip: 0.0, chalk: (0, 0, 0.0), chalk_t: f64::NAN, duos: Duos::default(), folk: Folk::default(), life: Wild::default(), #[cfg(test)] feet: vec![], ags: vec![], pace: vec![], tidy_t: 0.0, ground: Ground::default(), heat: (0.0, f64::NAN), cool: f64::NEG_INFINITY, wheel: (0.0, f64::NAN), calm_sig: 0, held: (f64::NAN, Default::default()), play: Play::default(), cv: Canvas::new(1, 1), tx: vec![], keep: vec![], glass: None, night: 0.0, moving: false }
     }
 }
 
@@ -727,6 +729,7 @@ pub(crate) fn live_frame(l: &mut Live, z: LiveSize, k: i32, agents: &[LiveAg], m
     l.wheel.1 = t; s.wheel = l.wheel.0;
     // (the last frame's canvas, drawn over: no new 4 MB a frame)
     let (cw, ch) = (cols * 2 * k, rows * 4 * k);
+    s.steps = std::mem::take(&mut l.steps);
     s.cv = std::mem::replace(&mut l.cv, Canvas::new(1, 1));
     if (s.cv.w, s.cv.h) != (cw, ch) {
         s.cv = Canvas::new(cw, ch);
@@ -895,6 +898,7 @@ pub(crate) fn live_frame(l: &mut Live, z: LiveSize, k: i32, agents: &[LiveAg], m
     l.glass = rw.room(R::Web).map(|q| { let (x, y, r) = eyeglass(q); [x - r, y - r, x + r, y + r].map(|v| v as i32) });
     l.keep = s.keep;
     l.cv = s.cv;
+    l.steps = s.steps;
 }
 
 /// a piecewise-linear ramp through (x, y) points (flat past the ends)
@@ -1049,6 +1053,71 @@ impl Sc {
     }
 }
 
+/// What `Sc::on_step` keeps of one thing: the step it was drawn at, the px under it then, and those
+/// px with it on them.
+#[derive(Default)]
+struct Step {
+    at: Option<(i64, [i32; 4])>,
+    under: Vec<Rgb>,
+    out: Vec<Rgb>,
+}
+
+impl Sc {
+    /// Something hand-drawn, that moves `fps` times a second and not in every frame: `draw` paints
+    /// it inside `x0..x1`, `y0..y1` (std px), and until its next step the same px are put back, as
+    /// long as what lies under it is the same too. What else it goes by (a load, a level) is read
+    /// at each step. `slot`: which one it is (see `SLOT_*`); calm mode draws no frame twice.
+    fn on_step(&mut self, slot: usize, fps: f64, (x0, y0, x1, y1): (i32, i32, i32, i32), draw: impl FnOnce(&mut Sc)) {
+        let (k, w, h) = (self.k, self.cv.w, self.cv.h);
+        let r @ [x0, y0, x1, y1] = [(x0 * k).clamp(0, w), (y0 * k).clamp(0, h), (x1 * k).clamp(0, w), (y1 * k).clamp(0, h)];
+        if self.calm || x1 <= x0 || y1 <= y0 {
+            return draw(self);
+        }
+        if self.steps.len() <= slot {
+            self.steps.resize_with(slot + 1, Step::default);
+        }
+        let n = (x1 - x0) as usize;
+        let rows = move || (y0..y1).map(move |y| (y * w + x0) as usize).map(move |o| o..o + n);
+        let mut st = std::mem::take(&mut self.steps[slot]);
+        let at = Some(((self.t * fps).floor() as i64, r));
+        if st.at == at && rows().zip(st.under.chunks(n)).all(|(o, u)| same_px(&self.cv.px[o], u)) {
+            for (o, v) in rows().zip(st.out.chunks(n)) {
+                self.cv.px[o].copy_from_slice(v);
+            }
+        } else {
+            let grab = |v: &mut Vec<Rgb>, px: &[Rgb]| {
+                v.clear();
+                rows().for_each(|o| v.extend_from_slice(&px[o]));
+            };
+            st.at = at;
+            grab(&mut st.under, &self.cv.px);
+            draw(self);
+            grab(&mut st.out, &self.cv.px);
+        }
+        self.steps[slot] = st;
+    }
+}
+#[cfg(test)]
+impl Live {
+    pub(crate) fn forget_steps(&mut self) {
+        self.steps.clear();
+    }
+}
+const SLOT_VEIN: usize = 0;
+const SLOT_CISTERN: usize = 1;
+const SLOT_GEMS: usize = 2;
+const SLOT_FLASK: usize = 3;
+const SLOT_POOL: usize = 4;
+const SLOT_SHORE: usize = 5;
+/// (and one for each kiln after it)
+const SLOT_KILNS: usize = 6;
+
+/// Whether two rows of px are the same, bit for bit.
+fn same_px(a: &[Rgb], b: &[Rgb]) -> bool {
+    // SAFETY: both are read as the plain floats they are, as many bytes as both have
+    a.len() == b.len() && unsafe { libc::memcmp(a.as_ptr().cast(), b.as_ptr().cast(), std::mem::size_of_val(a)) } == 0
+}
+
 /// The still picture under the agents: the soil, each room's walls and still things, the shafts,
 /// painted once per layout; each room's light, kept as a multiplier per device px and computed
 /// again only when what it comes from changes (see `room_light`).
@@ -1064,8 +1133,9 @@ struct Ground {
     rims: Vec<Vec<(u32, f32)>>,
     /// flat × lmap + haze, and what gives light itself
     lit: Vec<Rgb>,
-    /// each room's light key
+    /// each room's light key, and when it was last lit
     keys: Vec<u64>,
+    lit_at: Vec<f64>,
     /// the rooms as they were before the things in front of the agents (a frame's scratch)
     snap: Vec<Rgb>,
     /// which blocks of the rooms the last layer drew in (see `drawn`)
@@ -1197,18 +1267,20 @@ impl Ground {
         let (cols, rows) = z.cells();
         let vein = (Stamp::of(cols, rows, k, |s| s.rw_artery_still(rw, false)), Stamp::of(cols, rows, k, |s| s.rw_artery_still(rw, true)));
         let boards = name_boards(rw).into_iter().map(|b| (b, Stamp::of(cols, rows, k, |s| s.rw_board_still(&b, rw)))).collect();
-        Ground { vein, boards, halo: Halo::default(), rims, haze: vec![[0.0; 3]; n], lit: s.cv.px.clone(), flat: s.cv.px, lmap: vec![[1.0; 3]; n], keys: vec![u64::MAX; rw.rooms.len()], snap: vec![], drew: vec![], turf, shade, rim, cracks, w: s.cv.w, k }
+        Ground { vein, boards, halo: Halo::default(), rims, haze: vec![[0.0; 3]; n], lit: s.cv.px.clone(), flat: s.cv.px, lmap: vec![[1.0; 3]; n], keys: vec![u64::MAX; rw.rooms.len()], lit_at: vec![0.0; rw.rooms.len()], snap: vec![], drew: vec![], turf, shade, rim, cracks, w: s.cv.w, k }
     }
-    /// Each room's light, again where it changed.
+    /// Each room's light, again where it changed (on twos, as the fires are: a lamp that comes up
+    /// as someone walks by takes a dozen steps, and each lights and sends the whole room anew).
     fn relight(&mut self, s: &Sc, cx: &Cx) {
         let (w, k) = (self.w, self.k);
         for (ri, q) in cx.rw.rooms.iter().enumerate() {
             let (r, amb, ls) = s.room_light(q, cx);
             let key = light_key(r, amb, &ls);
-            if key == self.keys[ri] {
+            let soon = !s.calm && self.keys[ri] != u64::MAX && (0.0..0.06).contains(&(s.t - self.lit_at[ri]));
+            if key == self.keys[ri] || soon {
                 continue;
             }
-            self.keys[ri] = key;
+            (self.keys[ri], self.lit_at[ri]) = (key, s.t);
             light_map(&mut self.lmap, &mut self.haze, w, k, r, amb, &ls);
             for y in r.1 * k..r.3 * k {
                 let o = (y * w) as usize;
@@ -1247,7 +1319,11 @@ impl Ground {
                     if !self.drew[y / DREW_H * per + b] {
                         continue;
                     }
-                    for i in y * w + (b * DREW_W).max(x0)..y * w + ((b + 1) * DREW_W).min(x1) {
+                    let run = y * w + (b * DREW_W).max(x0)..y * w + ((b + 1) * DREW_W).min(x1);
+                    if same_px(&cv.px[run.clone()], &under[run.start - off..run.end - off]) {
+                        continue;
+                    }
+                    for i in run {
                         let p = cv.px[i];
                         if p != under[i - off] {
                             let c = lit_px(p, self.lmap[i], self.haze[i]);
@@ -1310,13 +1386,10 @@ fn drawn(mask: &mut Vec<bool>, cv: &Canvas, (under, off): (&[Rgb], usize), (y0, 
     let per = w.div_ceil(DREW_W);
     mask.clear();
     mask.resize(per * (cv.h as usize).div_ceil(DREW_H), false);
-    // (as bytes: one memcmp a block row)
-    let bytes = |p: &[Rgb]| unsafe { std::slice::from_raw_parts(p.as_ptr().cast::<u8>(), std::mem::size_of_val(p)) }.as_ptr();
     for y in y0.max(0) as usize..y1.min(cv.h) as usize {
         let (a, b) = (&cv.px[y * w..(y + 1) * w], &under[y * w - off..(y + 1) * w - off]);
         for ((m, a), b) in mask[y / DREW_H * per..].iter_mut().zip(a.chunks(DREW_W)).zip(b.chunks(DREW_W)) {
-            // SAFETY: both are `size_of_val(a)` bytes of plain floats
-            *m = *m || unsafe { libc::memcmp(bytes(a).cast(), bytes(b).cast(), std::mem::size_of_val(a)) } != 0;
+            *m = *m || !same_px(a, b);
         }
     }
 }

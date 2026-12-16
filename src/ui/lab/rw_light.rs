@@ -260,13 +260,15 @@ fn light_map(lm: &mut [Rgb], hz: &mut [Rgb], w: i32, k: i32, (x0, y0, x1, y1): (
         if s.s <= 0.0 { continue; }
         let (ya, yb, half) = if s.cone > 0.0 { (s.y - 5.0, s.y + s.r * 1.25, 8.0f32.max(3.0 + s.cone * s.r * 1.5)) } else { (s.y - s.r, s.y + s.r, s.r) };
         for y in ((ya * kf).floor() as i32).max(py0)..((yb * kf).ceil() as i32).min(py1) { let dy = (y as f32 + 0.5) / kf - s.y;
+            // (as far as it reaches on this row: past that it gives nothing)
+            let half = if s.cone > 0.0 { half.min(if dy < 0.0 { 5.0 } else { (1.5 * (2.5 + s.cone * dy)).max(5.0) }) } else { (s.r * s.r - dy * dy * 1.5625).max(0.0).sqrt() + 0.5 };
             for x in (((s.x - half) * kf).floor() as i32).max(px0)..(((s.x + half) * kf).ceil() as i32).min(px1) { let dx = (x as f32 + 0.5) / kf - s.x;
                 let (b, air) = if s.cone > 0.0 {
                     // a cone with a soft edge, a hot spot at its lamp, a wide soft spill round it
-                    let hot = sstep(1.0 - dx.hypot(dy) / 5.0) * 0.45;
+                    let hot = sstep(1.0 - (dx * dx + dy * dy).sqrt() / 5.0) * 0.45;
                     if dy < 0.0 { (hot, hot) } else { let hw = 2.5 + s.cone * dy; let e = dx.abs() / hw; let fall = (1.0 - dy / (s.r * 1.25)).max(0.0); let fall = 0.35 * fall + 0.65 * fall.sqrt();
                         let core = sstep((1.12 - e) / 0.45); (fall * (0.78 * core + 0.30 * sstep(1.0 - e / 1.5)) + hot, core * fall * (1.0 - 0.6 * e.min(1.0)) + hot) }
-                } else { let d = dx.hypot(dy * 1.25) / s.r; if d >= 1.0 { continue; } let u = sstep(1.0 - d); (u, u * 0.6) };
+                } else { let d = (dx * dx + dy * dy * 1.5625).sqrt() / s.r; if d >= 1.0 { continue; } let u = sstep(1.0 - d); (u, u * 0.6) };
                 if b <= 0.0 { continue; }
                 // (in steps, as a pixel artist lays light: 12 to a lamp)
                 let b = (b * 12.0).round() / 12.0 * s.s; let air = (air * 12.0).round() / 12.0 * s.s * 15.0;

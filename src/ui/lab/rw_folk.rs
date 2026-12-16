@@ -72,7 +72,7 @@ impl Doll {
         }
     }
 }
-type Dolls = std::collections::HashMap<(u8, Pz, Look, i32), std::rc::Rc<Doll>>;
+type Dolls = std::collections::HashMap<(u8, Pz, Look, i32), std::rc::Rc<Doll>, std::hash::BuildHasherDefault<crate::ui::hd::px::FxH>>;
 thread_local! { static DOLLS: std::cell::RefCell<(Dolls, Dolls)> = Default::default(); }
 /// how many poses are kept, and their px
 #[cfg(test)]

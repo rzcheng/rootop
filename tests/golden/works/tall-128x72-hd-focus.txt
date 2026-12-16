@@ -70,4 +70,4 @@
   │5bbd4ba891b3e125
                                                                                0        6         13      18  │8a8d7262f3e60de3
  swap 1.7/4G   cpu 54% · load 9.8 · 645 procs  8P 4E                 gpu 43%   tokens by the hour 187k/min          $104 today  │67ee49901e343a11
-art 512x568 at 0,1 128x71 cells: a613412872e48aae
+art 512x568 at 0,1 128x71 cells: 49d76641bf20569e
