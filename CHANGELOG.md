@@ -4,6 +4,7 @@
 
 - **View 8, the Works:** which agent needs you, and what each one is doing. In graphics terminals of 120x38 or more it is a cutaway under the garden, with every agent in the room of what it does and those waiting on you in line on the porch. Other terminals get a board. `1`–`9`, the arrows or a click pick an agent, `o` lists them all, `⏎` opens its details. See [docs/works.md](docs/works.md).
 - **In its rooms:** agents toddle between rooms, sleepers have a berth each, and idle neighbours chat, share a drink or splash each other until there is work. A clay kiln per CPU core glows as high as that core's load.
+- **The Works answers you:** `/` finds an agent, `s` puts a waiting one off for a while, `w` lights only those who need you, `t` is a tour for a second screen, `h` hides the words, and `c` saves the scene as a picture (`C` as a short film). Point at a kiln, a vial, the memory vein or a room's name and it says what is behind it. There is also a bell to ring. `?` lists every key.
 - **One colour per project** in the Works, and a name for every session: one without a title is called by its project and agent, such as "web-app Codex 2".
 - **Less to draw:** the Works sends the terminal only the parts of its picture that changed.
 - **Finished turns** are counted per project and day, for Claude Code and Codex.

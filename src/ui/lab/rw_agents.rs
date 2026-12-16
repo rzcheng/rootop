@@ -100,7 +100,7 @@ impl Sc {
                 let fresh_wait = a.act == Act::Wait && a.since < 0.6;
                 if fresh_wait { pz.tip = 0; pz.up = true; pz.mo = 1; }
                 // just answered at the porch: a green check over its head for a moment
-                let answered = a.act != Act::Wait && a.since < 0.8 && cx.prev_act(i) == Act::Wait;
+                let answered = !self.put_off(i) && a.act != Act::Wait && a.since < 0.8 && cx.prev_act(i) == Act::Wait;
                 if pass == 0 { actor_s(kind, pz, k).blit(&mut self.cv, x, y, alpha); }
                 if pass == 2 { let (hx2, hy) = (a.x, a.y - 15.0);
                     if fresh_wait { for j in 0..3 { self.p1(hx2 as i32, hy as i32 - 3 + j, WHITE); } self.p1(hx2 as i32, hy as i32 + 1, WHITE); }
@@ -123,6 +123,7 @@ impl Sc {
     /// blit a pose at the agent's feet moved by (dx, dy) std px (pass 0 only); returns the pose
     /// and where its right and left hands are (std px)
     fn put(&mut self, g: &Sg, pz: Pz, dx: f32, dy: f32) -> (std::rc::Rc<Act2>, (f32, f32), (f32, f32)) {
+        let (pz, dx, dy) = self.played(g, pz, dx, dy);
         let kf = self.k as f32; let (x, y) = (((g.x + dx) * kf).round() as i32, ((g.y + dy) * kf).round() as i32);
         let d = actor_s(g.kind, pz, self.k);
         if g.pass == 0 { d.blit(&mut self.cv, x, y, g.alpha); #[cfg(test)] FACES.with(|f| f.borrow_mut().push((x + d.eye.0, y + d.eye.1))); }
