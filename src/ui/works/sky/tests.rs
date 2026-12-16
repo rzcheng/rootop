@@ -124,6 +124,33 @@ macro_rules! sky_tests {
 }
 sky_tests!(islands Islands);
 
+/// With one project in focus (`f`) the others' islands and signs step back, and come back after it.
+#[test]
+fn the_others_step_back_for_the_one_in_focus() {
+    let mut v = view(Kind::Islands);
+    let bright = |v: &View, r: Rect| {
+        let (x0, x1) = (r.x as usize * 4, (r.x + r.width) as usize * 4);
+        // (a sign's upper rim)
+        let row = &v.art.px[(r.y as usize * 8 - 1) * v.art.w as usize..][x0 + 4..x1 - 4];
+        row.iter().map(|c| c[0] + c[1] + c[2]).sum::<f32>() / row.len() as f32
+    };
+    let mut at = |v: &mut View, t: f64| {
+        frame(v, (160, 60), true, t, (14, 4, 0), false);
+        v.sky_out.2.signs.iter().map(|s| bright(v, s.0)).collect::<Vec<_>>()
+    };
+    let all = at(&mut v, 30.0);
+    v.focus = Some(v.projects[0].clone());
+    at(&mut v, 30.1);
+    let one = at(&mut v, 31.0);
+    assert_eq!((all.len(), one.len()), (4, 4));
+    let dim = one.iter().zip(&all).filter(|(a, b)| **a < **b * 0.75).count();
+    assert_eq!(dim, 3, "{all:?} to {one:?}");
+    v.focus = None;
+    at(&mut v, 31.1);
+    let back = at(&mut v, 32.0);
+    assert!(back.iter().zip(&all).all(|(a, b)| (a - b).abs() < 6.0), "{all:?} to {back:?}");
+}
+
 #[test]
 fn the_choice_goes_round() {
     let mut s = Sky::default();
