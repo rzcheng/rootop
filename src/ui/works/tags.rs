@@ -500,7 +500,7 @@ pub fn draw(p: &mut Pen, px: &mut Px, f: &Frame, live: &rw::Live, tags: &mut Tag
     let key = key.finish() | 1;
     let dt = tags.t.map_or(f64::INFINITY, |t| f.t - t);
     // (the first frame, or a long time since the last: no fading)
-    let fresh = f.calm || !(0.0..2.0).contains(&dt);
+    let fresh = f.calm || f.play.skewed() || !(0.0..2.0).contains(&dt);
     tags.t = Some(f.t);
     if key != tags.key {
         tags.key = key;

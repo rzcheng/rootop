@@ -47,7 +47,7 @@ Each project floats over the rooms as an island: every one with an agent here or
 
 - **It grows with the day's work.** The first finished turns bring flowers, a tree and a tent, then a house, a garden and a landmark of the project's own, such as a windmill. From 35 there is a second: a lighthouse, a clock tower or a tree house. Midnight clears it.
 - **A finished turn comes home** as a parcel under a balloon that rises from the meadow, with the task's name under it. The parcels on the grass go into the next thing that is built.
-- **Its sign** has the name, ≈$ today, who is at work there and the turns finished. If someone there waits on you it says so instead, in amber.
+- **Its sign** has the name, ≈$ today, who is at work there and the turns finished. If someone there waits on you it says so instead, in amber. Short of room, it keeps the name and who waits.
 - **Amber lanterns** at its rim are agents waiting on you, one each, three at most. A small raincloud is a crash. The small figures on the grass are its agents at work.
 - **A click** on an island or its sign picks whoever has waited longest there, or else its first agent. `f` lets the other islands step back, as it does with their workers.
 

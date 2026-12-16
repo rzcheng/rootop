@@ -280,14 +280,19 @@ impl Isle {
         let (form, s) = (self.form(t), self.slot.g * f.k as f32 / 2.0);
         let (hw, up, down) = Self::reach(&form);
         let (ax, ay) = ((hw * s).round(), (up * s).round());
-        let mut ink = Layer::new(ax as i32 * 2, ay as i32 + (down * s) as i32);
+        // (the standard look: painted bigger, then each px the mean; a detail is a px at least, and at
+        // its own size they are all specks)
+        let n = if f.k > 1 || s >= 0.7 { 1 } else { 2 + (s < 0.35) as i32 };
+        let m = n as f32;
+        let mut ink = Layer::new(ax as i32 * 2 * n, (ay as i32 + (down * s) as i32) * n);
         // (the light as it falls at its place)
         let mut l = *f.l;
-        (l.sx, l.sy) = (l.sx - (self.slot.x * f.k as f32 - ax), l.sy - (self.slot.y * f.k as f32 - ay));
+        (l.sx, l.sy) = ((l.sx - (self.slot.x * f.k as f32 - ax)) * m, (l.sy - (self.slot.y * f.k as f32 - ay)) * m);
         let grown = self.grown.map(|e| e.pop(t).max(0.0));
         let lit = self.lit(f.l);
-        Brush { cv: &mut ink, l: &l, s, ox: ax, oy: ay, t, hue: hue(self.hue), far: self.slot.far, a: 1.0, lit: if lit { 1.0 } else { 0.1 } }
+        Brush { cv: &mut ink, l: &l, s: s * m, ox: ax * m, oy: ay * m, t, hue: hue(self.hue), far: self.slot.far, a: 1.0, lit: if lit { 1.0 } else { 0.1 } }
             .isle(&form, &grown);
+        let ink = if n > 1 { ink.small(n) } else { ink };
         Picture { ink: ink.seal(), ax, ay, form, s, far: self.slot.far, light, grown, lit }
     }
 }
@@ -655,8 +660,15 @@ fn sign(p: &mut Pen, cv: &mut Canvas, f: &Frame, s: &mut Isle, pi: usize, out: &
     let (wc, rows, right) = match say {
         Say::Full => (26.max(own + len(&cost) + 5).min(s.slot.cols.max(23)), 2, String::new()),
         Say::Slim | Say::Rock => {
-            let pad = if say == Say::Rock { 3 } else { 5 };
-            let r = if need > 0 { waits(s.slot.cols - pad - own.min(12)) } else { format!("\u{2713}{}", g.done) };
+            // (short of room: closer to the rim, then without the count; the name comes first)
+            let mut pad = if say == Say::Rock { 3 } else { 5 };
+            let mut r = if need > 0 { waits(s.slot.cols - pad - own.min(12)) } else { format!("\u{2713}{}", g.done) };
+            if own + len(&r) + pad > s.slot.cols {
+                pad = 3;
+            }
+            if need == 0 && own + len(&r) + pad > s.slot.cols {
+                (pad, r) = (2, String::new());
+            }
             let w = own + len(&r) + pad;
             (if say == Say::Rock { s.slot.cols } else { w.min(s.slot.cols) }, 1, r)
         }
@@ -724,7 +736,8 @@ fn sign(p: &mut Pen, cv: &mut Canvas, f: &Frame, s: &mut Isle, pi: usize, out: &
         return;
     }
     let ink = |c: Rgb| mix(hx(0x171310), c, ((a - 0.35) / 0.65).clamp(0.0, 1.0) * (1.0 - back));
-    let side = if say == Say::Rock || (say == Say::Full && wc < 26) { 1 } else { 2 };
+    let gap = !right.is_empty() as i32;
+    let side = if say == Say::Rock || (say == Say::Full && wc < 26) || (say == Say::Slim && wc < own + len(&right) + 4 + gap) { 1 } else { 2 };
     let (c0, end) = ((x + side) as u16, x + wc - side);
     let name = |room: i32| crate::tokens::peek::one_line(&g.name, room.max(1) as usize);
     let title = ink(mix(tint, WHITE, 0.35));
@@ -745,7 +758,7 @@ fn sign(p: &mut Pen, cv: &mut Canvas, f: &Frame, s: &mut Isle, pi: usize, out: &
         }
         p.over((end - len(&s)) as u16, r.y + 1, &s, ink(c), need > 0);
     } else {
-        p.over(c0, r.y, &name(wc - side * 2 - len(&right) - 1), title, true);
+        p.over(c0, r.y, &name(wc - side * 2 - len(&right) - gap), title, true);
         p.over((end - len(&right)) as u16, r.y, &right, ink(if need == 0 { draw::SEC } else { AMBER }), need > 0);
     }
 }

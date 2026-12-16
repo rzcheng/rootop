@@ -418,6 +418,20 @@ fn calm_shows_each_act_as_one_still_picture() {
     assert!(v.art.px == rest, "and gone");
 }
 
+/// The picture just taken, held up over the scene, has no words on it: not those of an island's sign
+/// behind it either.
+#[test]
+fn nothing_is_written_on_the_picture() {
+    const LOOK: Look = (128, 72, true);
+    let mut v = View::default();
+    at(&mut v, LOOK, 30.0, false);
+    v.play.card = Some(Card { t0: 30.0, ..small(&v.art, 64) });
+    let buf = at(&mut v, LOOK, 32.0, false);
+    let (r, pic) = (v.play.hung()[0], v.art_at.unwrap());
+    let on: String = (r.y..r.y + r.height).flat_map(|y| (r.x..r.x + r.width).map(move |x| (pic.x + x, pic.y + y))).map(|c| buf[c].symbol()).collect();
+    assert!(on.trim().is_empty(), "{r:?}: {on}");
+}
+
 #[test]
 fn a_picture_is_the_scene_without_its_words() {
     let dir = std::env::temp_dir().join(format!("rootop-play-{}", std::process::id()));
@@ -441,7 +455,7 @@ fn the_board_of_keys_fits_and_closes() {
         press(&mut v, '?');
         at(&mut v, look, 30.1, false);
         let page = words(&at(&mut v, look, 31.0, false));
-        for s in ["who and what", "put off who waits", "an island each", "pat the one you picked", "any key closes"] {
+        for s in ["who and what", "put off who waits", "islands, or the garden", "pat the one you picked", "any key closes"] {
             assert!(page.contains(s), "{look:?}: {s}: {page}");
         }
         press(&mut v, '?');
