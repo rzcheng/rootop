@@ -60,7 +60,9 @@ Every room keeps its height. Extra rows go to the garden and extra columns go to
 
 Each room is staged in small groups, at two heights or more, with people facing each other across their work. Each seat has one action of its own, and its loop's period varies a little, so no two agents move in step. Props never cover a face.
 
-Everyone breathes, blinks and glances about. Stalled agents doze at their station, with a cobweb after ten minutes. A rate-limited one waits by a pale blue hourglass.
+A worker's crown says which tool it is: a marigold for Claude, a flytrap for Codex, a mushroom for Gemini, a sundew for ChatGPT. Its scarf has its project's colour. What it wears (glasses, a pencil, headphones, freckles) comes from its session's id, so it looks the same every time; its size never varies (`look_by` in `rw_folk.rs`).
+
+Everyone breathes, blinks and glances about, and works as hard as its tokens per minute: a fast one hammers the keys, a slow one stops to think. One that finishes its turn throws up a handful of paper stars. Stalled agents doze at their station, with a cobweb after ten minutes. A rate-limited one turns over an empty cup. One that compacts its context squeezes a pile of papers into a book. With little context left, the crown wilts.
 
 ### The porch
 
@@ -69,6 +71,7 @@ The porch is a line you can count.
 - Waiters stand in ticket order, number 1 on the left: those asking first, then finished turns, the oldest first within each.
 - The front row and the bench behind it take turns. The bench's faces sit in the gaps between the front row's heads.
 - An agent that asks rings a hand bell. An agent that is done holds up a letter.
+- A long wait shows: a cup beside the agent for every three minutes (four at most), a lean after five, a seat after ten.
 - Those past the numbered places wait by the hatch, and "+N" says how many.
 - The beam above says "N need you · oldest 4m". It counts everyone waiting, drawn or not.
 - Once answered, an agent leaves with a green check over its head.
@@ -83,7 +86,7 @@ A session with no title is called by its project and agent, such as "web-app Cod
 
 ### Walking
 
-An agent whose work changes room walks there, along the floors and up the ladders. It leaves at once when the change is clear. Otherwise it moves at most every 12 seconds, toward the room it used most in the last 30. New agents climb down the hatch and finished ones climb out.
+An agent whose work changes room walks there, along the floors and up the ladders. It leaves at once when the change is clear. Otherwise it moves at most every 12 seconds, toward the room it used most in the last 30. New agents climb down the hatch with a bundle on a stick and wave; finished ones wave and climb out.
 
 ### Idle neighbours
 

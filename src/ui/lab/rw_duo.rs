@@ -88,7 +88,7 @@ impl Sc {
         let w = (self.t - d.t0).max(0.0) as f32; let one = 1.0 / self.k as f32; let fast = (w * 8.0) as i32 % 2 == 0; let slow = (w * 4.0) as i32 % 2 == 0;
         // the arm toward the other (0 straight at it, -90 up, 90 down) and the other arm
         let (mut near, mut far, mut pz, mut lean, mut up) = (50.0f32, 120.0f32, STAND, 0.0f32, 0.0f32);
-        let laugh = |pz: &mut Pz, up: &mut f32| { pz.shut = true; pz.mo = 1; pz.sq = if fast { 1 } else { 0 }; *up = if fast { one } else { 0.0 }; };
+        let laugh = |pz: &mut Pz, up: &mut f32| { pz.lid = 3; pz.mo = 3; pz.sq = if fast { 1 } else { 0 }; *up = if fast { one } else { 0.0 }; };
         match d.k {
             Duet::Chat => { let (who, u, n) = turn_of(w, &TALK);
                 if who == 2 { laugh(&mut pz, &mut up); near = 20.0; }
@@ -96,9 +96,9 @@ impl Sc {
                 else { near = 70.0; pz.sq = if (u * 4.0).fract() < 0.3 { 2 } else { 0 }; pz.up = n % 2 == 0; } }
             Duet::Drink => { let sip = (2.0..3.4).contains(&w) || (5.6..7.0).contains(&w); let clink = (0.9..1.7).contains(&w) || (4.5..5.3).contains(&w);
                 near = -75.0; if clink { near = -70.0; lean = (((w - if w < 3.0 { 0.9 } else { 4.5 }) / 0.8) * std::f32::consts::PI).sin().max(0.0) * 0.8; up = one; }
-                if sip { pz.shut = true; pz.up = true; pz.sq = 1; near = -90.0; } else if (3.4..4.2).contains(&w) || w > 7.0 { pz.mo = 1; pz.shut = true; pz.tip = if slow { 1 } else { -1 }; } }
+                if sip { pz.lid = 3; pz.up = true; pz.sq = 1; near = -90.0; } else if (3.4..4.2).contains(&w) || w > 7.0 { pz.mo = 3; pz.lid = 3; pz.tip = if slow { 1 } else { -1 }; } }
             Duet::Toss => { let n = (w / TOSS) as usize; let u = (w / TOSS).fract(); near = -60.0;
-                if n >= 8 { laugh(&mut pz, &mut up); if me == 0 { near = 10.0; pz.shut = false; } else { pz.shut = false; pz.up = true; near = -20.0; far = 200.0; } }
+                if n >= 8 { laugh(&mut pz, &mut up); if me == 0 { near = 10.0; pz.lid = 0; } else { pz.lid = 0; pz.up = true; near = -20.0; far = 200.0; } }
                 else if n % 2 == me { if u < 0.2 { pz.sq = 2; } else if u < 0.45 { near = -95.0; up = one; pz.mo = 1; } else { pz.up = true; } } else { pz.up = u < 0.8; pz.mo = 1; if u > 0.85 { up = one; } } }
             Duet::Splash => { let (who, u, _) = turn_of(w, &SPLASH);
                 if w > SPLASH[5] + 0.9 { laugh(&mut pz, &mut up); near = 10.0; far = 170.0; }
@@ -108,7 +108,7 @@ impl Sc {
             Duet::Show => { let out = (2.2..6.8).contains(&w);
                 if me == 0 { near = if w < 0.5 { 30.0 } else { -85.0 }; pz.mo = if out { 1 } else { 0 }; pz.up = w > 0.5; if w > 7.4 { laugh(&mut pz, &mut up); } }
                 else { lean = sstep(((w - 0.6) / 0.6).clamp(0.0, 1.0)) * 1.2 * (1.0 - sstep(((w - 2.0) / 0.5).clamp(0.0, 1.0))); pz.mo = 1; pz.up = w > 0.7; near = 40.0;
-                    if out { near = if w < 3.2 { -40.0 } else { 30.0 }; } if w > 7.2 { near = if fast { 5.0 } else { 45.0 }; pz.shut = true; up = if fast { one } else { 0.0 }; } }
+                    if out { near = if w < 3.2 { -40.0 } else { 30.0 }; } if w > 7.2 { near = if fast { 5.0 } else { 45.0 }; pz.lid = 3; pz.mo = 3; up = if fast { one } else { 0.0 }; } }
                 if out { let (bx, _) = self.firefly(d); let dx = bx - d.at[me].0; pz.gaze = if dx < -2.0 { -1 } else if dx > 2.0 { 1 } else { 0 }; } }
         }
         let s = if me == 0 { 1.0 } else { -1.0 }; let (near, far) = (near.round() as i16, far.round() as i16);
@@ -124,7 +124,7 @@ impl Sc {
     }
     /// where the near hand of `me` is (std px)
     fn duo_hand(&self, d: &Duo, me: usize, lv: f32) -> (f32, f32) {
-        let (pz, dx, dy) = self.duo_pose(d, me); let a = actor_s(d.kinds[me], pz, self.k); let h = if me == 0 { a.hand } else { a.lhand }; let k = self.k as f32;
+        let (pz, dx, dy) = self.duo_pose(d, me); let a = doll(d.kinds[me], pz, Look::default(), self.k); let h = if me == 0 { a.hand } else { a.lhand }; let k = self.k as f32;
         (d.at[me].0 + dx * lv + h.0 as f32 / k, d.at[me].1 + dy * lv + h.1 as f32 / k + if d.seats[me] == Seat::Water { SOAK } else { 0.0 })
     }
     /// The firefly: out of the jar, twice round over both their heads, and back in.
@@ -159,7 +159,7 @@ impl Sc {
             (Duet::Drink, true) => { for c in [1.3f32, 4.9] { let u = (w - c) / 0.35; if (0.0..1.0).contains(&u) { let (a, b) = (self.duo_hand(d, 0, lv), self.duo_hand(d, 1, lv)); let (x, y) = ((a.0 + b.0) / 2.0, (a.1 + b.1) / 2.0 - 2.5); for j in 0..6 { let (s, c) = (j as f32 * 1.047 + 0.5).sin_cos(); self.fpa(x + c * (1.0 + 3.0 * u), y + s * (1.0 + 2.5 * u), WHITE, lv * (1.0 - u)); } } } }
             // the berry: in the hand, over in an arc, at last onto the other's head
             (Duet::Toss, false) => {
-                let n = ((w / TOSS) as usize).min(8); let u = if n == 8 { 1.0 } else { (w / TOSS).fract() }; let hand = |s: &Sc, j: usize, near: f32| { let mut pz = Pz { sit: matches!(d.seats[j], Seat::Water | Seat::Rock), ..STAND }; if j == 0 { pz.ra = near as i16; pz.turn = 1; } else { pz.la = 180 - near as i16; pz.turn = -1; } let a = actor_s(d.kinds[j], pz, s.k); let h = if j == 0 { a.hand } else { a.lhand }; (d.at[j].0 + h.0 as f32 * one, d.at[j].1 + h.1 as f32 * one - 1.5 + if d.seats[j] == Seat::Water { SOAK } else { 0.0 }) };
+                let n = ((w / TOSS) as usize).min(8); let u = if n == 8 { 1.0 } else { (w / TOSS).fract() }; let hand = |s: &Sc, j: usize, near: f32| { let mut pz = Pz { sit: matches!(d.seats[j], Seat::Water | Seat::Rock), ..STAND }; if j == 0 { pz.ra = near as i16; pz.turn = 1; } else { pz.la = 180 - near as i16; pz.turn = -1; } let a = doll(d.kinds[j], pz, Look::default(), s.k); let h = if j == 0 { a.hand } else { a.lhand }; (d.at[j].0 + h.0 as f32 * one, d.at[j].1 + h.1 as f32 * one - 1.5 + if d.seats[j] == Seat::Water { SOAK } else { 0.0 }) };
                 let (from, to) = (n.min(7) % 2, 1 - n.min(7) % 2); let (a, mut b) = (hand(self, from, -60.0), hand(self, to, -60.0)); if n >= 7 { b = (d.at[to].0, top(to) - 1.5); }
                 let v = ((u - 0.2) / 0.75).clamp(0.0, 1.0); let rise = if n == 7 { 11.0 } else { 8.0 + (n % 3) as f32 }; let mut p = (a.0 + (b.0 - a.0) * v, a.1 + (b.1 - a.1) * v - rise * 4.0 * v * (1.0 - v));
                 if n == 8 { p.1 -= (((w - 8.0) * 9.0).sin().abs() * (1.0 - (w - 8.0) / 0.7).max(0.0)) * 1.5; }
