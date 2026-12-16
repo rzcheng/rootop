@@ -1227,6 +1227,8 @@ impl Ground {
             (e.nf, e.dusk) = (s.nf, s.dusk);
             (e.cv.w, e.cv.h) = (w, self.lit.len() as i32 / w);
             e.cv.px = std::mem::take(&mut self.lit);
+            // (past the room's own rect nothing is painted anew, so a glow there would add up)
+            e.clip = [r.0 * k, r.1 * k, r.2 * k, r.3 * k];
             e.rw_room_glows(q, cx);
             self.lit = e.cv.px;
         }
@@ -1488,6 +1490,27 @@ pub(crate) fn prof_dump() {
 #[cfg(test)]
 mod env_tests {
     use super::*;
+    /// A room's light stays in the room: after a long dusk with the strain going up and down, the
+    /// walls between the rooms are as they were painted.
+    #[test]
+    fn light_adds_up_nowhere() {
+        let garden = Canvas::new(1, 1);
+        let z = LiveSize::fit(132, 56, |h| h - 8).unwrap();
+        for k in [1, 2] {
+            let mut l = Live::default();
+            for f in 0..40 {
+                let (m, t) = (LiveMach { heat: (f % 4) as f32, ..LiveMach::default() }, f as f64 * 2.0);
+                live_frame(&mut l, z, k, &[], &m, &garden, 100.0 + t, 18.0 + t / 20.0, false);
+            }
+            let (g, rw) = (&l.ground, l.rw.as_ref().unwrap());
+            assert!(g.lit != g.flat);
+            for (i, (lit, flat)) in g.lit.iter().zip(&g.flat).enumerate() {
+                let (x, y) = (i as i32 % g.w / k, i as i32 / g.w / k);
+                let inside = rw.rooms.iter().any(|q| x >= q.x0 + 3 && x < q.x1 - 3 && y >= q.ceil + 2 && y < q.fy + LIP);
+                assert!(inside || lit == flat, "k{k}, {x},{y}: {flat:?} -> {lit:?}");
+            }
+        }
+    }
     /// Night comes down over dusk (and lifts over dawn) in small steps that only go one way: the
     /// rooms' lamps and ambient and the soil's tint follow the garden's sky with no jump.
     #[test]

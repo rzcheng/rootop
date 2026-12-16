@@ -1,39 +1,39 @@
- 30 agents  ● 6 need you  oldest 1m  5 asking  · 1 quiet  · 1 crashed  · 1 limited              ≈$104 today · ≈$66.78/h  │075f3940b194abe4
-                                                             1 ? Split the user service         1m  │3f28e94aac2ba240
-                                                             2 ? Fix the login redirect        43s  │4da77cab72ad9aa4
-                                                             3 ? Add a search index            41s  │f606c8ee872fd608
-                                                             4 ? Fix the N+1 in reports        35s  │4da77cab72ad9aa4
-                                                                 +26 more · 2 waiting    o: list  │93ade71ac0835653
+ ● 6 need you · oldest 1m · 5 ask    19 working · 1 quiet · 1 crashed · 1 limited · 2 idle               ≈$104 · ≈$25/h  │33ee694c2bfcb21a
+                                                              1 Split user ser…  fetch doc…  1m  │7edee85cd817d138
+                                                              2 Fix login redi…  $ python … 43s  │0d0d07f485cb9a5b
+        api-se… ●2   demo-l… ●2   web-app ●1   docs-s… ●1     3 Add search ind…  write mig… 41s  │4e2bb1109d9da675
+                                                              4 Fix N+1 in rep…  $ cargo t… 35s  │0d0d07f485cb9a5b
+                                                                +26 more  2 waiting        o all  │3898bb99edad4054
   │30df71d32d437145
   │30df71d32d437145
   │30df71d32d437145
   │30df71d32d437145
   │30df71d32d437145
   │30df71d32d437145
-                                net ↑0.0 ↓0.0MB/s                                                    mem 24.6/36G  │221cd3074d5dcc5f
+          mem 24.6/36G             ↑1.8 ↓4.7 MB/s            wired 4.1G                            app 14G  │dfe39c2b99aebb71
   │30df71d32d437145
-  │30df71d32d437145
-          6 need you · 1m      periscope 2                 hot spring 3              study 4  │2edf94ed764d167f
-  │30df71d32d437145
-                               Rate-limit upload API  │cc6b5f318adbc1b3
-                                          Dark mode  │a7c91c3cae3d58f7
-  │30df71d32d437145
-             4      5  │6bc7a09867feb485
-  │30df71d32d437145
-  │30df71d32d437145
-  +1      1      2      3  │95a7356b9c990d86
-   Profile training step  │ffa223654d076ba3
-   engine 3                                    workshop 4                            press 4  │c66a460365dadb7a
+          6 need you · 1m  │c52a4b6ae156f4ac
+                                   periscope                hot spring 3                     study 4  │69047df95039fee8
   │30df71d32d437145
   │30df71d32d437145
   │30df71d32d437145
+             4      5  │e9ed592146cd2713
   │30df71d32d437145
+  │30df71d32d437145
+                                                           Fix date formatting       Retry failed webhooks  │e78b1bb727ed2852
+  +1      1      2      3            Dark mode                                                     Add health endpoint  │2925764ac621ba68
+    engine 3                                    workshop 4                            press 4  │49fbe55666d590ef
+                                                                                                 Flaky seed test  │406d2a5180cba993
+                                               Eval script  │d194bff9dd70c89b
   │30df71d32d437145
   │30df71d32d437145
   │30df71d32d437145
   │30df71d32d437145
-                                                                              17.5M tokens $104 today  │2430a8db29fe7695
+                                                                                     Ablation table  │67ab1415352c2ba5
+   Profile training step  Add billing page     Write onboarding tour                   Sweep learning-rate grid  │ee173d1c74c24642
   │30df71d32d437145
   │30df71d32d437145
- swap 1.7/4G     cpu 54% · load 9.8 · 645 procs  8P 4E  │cfd06979fd62d2f5
-art 240x148 at 0,1 120x37 cells: b1c14d1fa183fcea
+  │30df71d32d437145
+  │30df71d32d437145
+ swap 1.7/4G   cpu 54% · load 9.8 · 645 procs  8P 4E               gpu 43%   17.5M tokens today 187k/min          $104  │8ce9dccf1cbdeea5
+art 240x148 at 0,1 120x37 cells: 2e28ac0eccc16336

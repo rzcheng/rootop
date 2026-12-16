@@ -1,39 +1,39 @@
- 30 agents  ● 6 need you  oldest 1m  5 asking  · 1 quiet  · 1 crashed  · 1 limited              ≈$104 today · ≈$66.78/h  │075f3940b194abe4
-                                                             1 ? Split the user service         1m  │9e9d0ec142123ec6
-   Cache the tokenizer  demo-lab  claude opus-5.5            2 ? Fix the login redirect        43s  │7a564407ff7fdddb
-   branch fix/cache-the-tokenizer   ctx 38%                  3 ? Add a search index            41s  │0cb0f45d67d4626e
-   asks   run python train.py --lr 3e-4                      5 ? Cache the tokenizer            6s  │28fe6e6064de3a21
-   last   "I need your go-ahead for the next step."              +26 more · 2 waiting    o: list  │46d017859cbccb3f
-   spend  ≈$1.98 · 30m running  │d908e1c4464f6dbf
-   ⏎ details   esc close  │288f8452371e8663
-  │fb5168e88fa1dd3b
+ ● 6 need you · oldest 1m · 5 ask    19 working · 1 quiet · 1 crashed · 1 limited · 2 idle               ≈$104 · ≈$25/h  │33ee694c2bfcb21a
+    Cache the tokenizer                   asks you · 6s       1 Split user ser…  fetch doc…  1m  │b11cafc1ff51dfbc
+    demo-lab  on fix/cache-the-tokenizer       opus-5.5       2 Fix login redi…  $ python … 43s  │06e1fcaa037fea71
+    wants   run python train.py --lr 3e-4                     3 Add search ind…  write mig… 41s  │cd4ddcf0dd7ceea7
+    last    “I need your go-ahead for the next step.”         5 Cache tokenizer  $ python …  6s  │a3187d7743d5ab70
+    so far  41 reads · 26 runs · 25 edits · 1 web look          +26 more  2 waiting        o all  │4c628693818fa48e
+  │830a00787f28de9b
+            38% context   ≈$1.98   30m old  │0e8ac4690f2f3513
+    ⏎ its page   y copy resume   esc close  │7dd0205cabc45323
   │30df71d32d437145
   │30df71d32d437145
   │30df71d32d437145
-                                net ↑0.0 ↓0.0MB/s                                                    mem 24.6/36G  │221cd3074d5dcc5f
+          mem 24.6/36G             ↑1.8 ↓4.7 MB/s            wired 4.1G                            app 14G  │dfe39c2b99aebb71
   │30df71d32d437145
-  │30df71d32d437145
-          6 need you · 1m      periscope 2                 hot spring 3              study 4  │2edf94ed764d167f
-  │30df71d32d437145
-                               Rate-limit upload API  │cc6b5f318adbc1b3
-                                          Dark mode  │a7c91c3cae3d58f7
-  │30df71d32d437145
-             4      5  │6bc7a09867feb485
-  │30df71d32d437145
-  │30df71d32d437145
-  +1      1      2      3  │95a7356b9c990d86
-   Profile training step  │ffa223654d076ba3
-   engine 3                                    workshop 4                            press 4  │c66a460365dadb7a
+          6 need you · 1m  │c52a4b6ae156f4ac
+                                   periscope                hot spring 3                     study 4  │69047df95039fee8
   │30df71d32d437145
   │30df71d32d437145
   │30df71d32d437145
+             4      5  │e9ed592146cd2713
+  │30df71d32d437145
+  │30df71d32d437145
+                                                           Fix date formatting       Retry failed webhooks  │e78b1bb727ed2852
+  +1      1      2      3            Dark mode                                                     Add health endpoint  │2925764ac621ba68
+    engine 3  Cache tokenizer                   workshop 4                            press 4  │f6b28f51d46b1672
+                                                                                                 Flaky seed test  │406d2a5180cba993
+                                               Eval script  │d194bff9dd70c89b
   │30df71d32d437145
   │30df71d32d437145
   │30df71d32d437145
   │30df71d32d437145
+                                                                                     Ablation table  │67ab1415352c2ba5
+   Profile training step  Add billing page     Write onboarding tour                   Sweep learning-rate grid  │ee173d1c74c24642
   │30df71d32d437145
-                                                                              17.5M tokens $104 today  │2430a8db29fe7695
   │30df71d32d437145
   │30df71d32d437145
- swap 1.7/4G     cpu 54% · load 9.8 · 645 procs  8P 4E  │cfd06979fd62d2f5
-art 480x296 at 0,1 120x37 cells: 1c330d33aee72aa3
+  │30df71d32d437145
+ swap 1.7/4G   cpu 54% · load 9.8 · 645 procs  8P 4E               gpu 43%   17.5M tokens today 187k/min          $104  │8ce9dccf1cbdeea5
+art 480x296 at 0,1 120x37 cells: 544de058e5939d3b

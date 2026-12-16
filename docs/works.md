@@ -153,7 +153,7 @@ In the rooms and the soil above:
 | network pipes in the periscope room | bytes per second in and out: the physical interfaces on macOS, everything but loopback on Linux |
 | flywheel in the engine room | turns faster with the CPU; its hub shows the GPU |
 
-The strain level (see [garden.md](garden.md#the-weather-is-the-cpu)) reaches the rooms too: a red underglow from below as it rises, then cracks and embers through the soil when the garden is on fire.
+The strain level (see [garden.md](garden.md#the-weather-is-the-cpu)) reaches the rooms too: a red underglow from below as it rises, then cracks and embers through the soil when the garden is on fire. The islands turn ember red with the sky, never amber: that stays with those who wait.
 
 ## Light
 

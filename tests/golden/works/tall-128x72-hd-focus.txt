@@ -1,20 +1,19 @@
- 30 agents  ● 6 need you  oldest 1m  5 asking  · 1 quiet  · 1 crashed  · 1 limited                      ≈$104 today · ≈$66.78/h  │318d7ffe42a07bbc
-                                                                                 1 ? Split the user service                 1m  │a96d8707e7cddd00
-                                                                                 2 ? Fix the login redirect                43s  │fa762ce8ca5bc99c
-                    Cache the tokenizer  demo-lab  claude opus-5.5               3 ? Add a search index                    41s  │335642b4ee2370ff
-                    branch fix/cache-the-tokenizer   ctx 38%                     4 ? Fix the N+1 in reports                35s  │a24d059bc919df10
-                    asks   run python train.py --lr 3e-4                         5 ? Cache the tokenizer                    6s  │32e2acf268867389
-                    last   "I need your go-ahead for the next step."             6 ✉ demo-lab Gemini                        1m  │d8bb04eb224729b3
-                    spend  ≈$1.98 · 30m running                                    ● Paginate the orders query             75%  │0ae2263a57a8c133
-                    ⏎ details   esc close                                          ● Add a health endpoint                 59%  │41ae4b93222f719b
-                                                                                   ● Add request tracing                   74%  │f2612ed69883a493
-                                                                                   ● Retry failed webhooks                 19%  │d53df987198c974b
-                                                                                   ● Rate-limit the upload API             93%  │70f152c6539e80ac
-                                                                                   ● Write the ablation table              6m…  │9389ac012ece8564
-                                                                                   ● Sweep the learning-rate grid          67%  │f8d7ff705a42cbfb
-                                                                                   ● Profile the training step             34%  │6a9f1a7a48daad8b
-                                                                                   ● Fix the flaky seed test               47%  │8f10dd41a563c05b
-                                                                                     +15 more                        o: list  │69b045a592f4165b
+ ● 6 need you · oldest 1m · 5 ask    19 working · 1 quiet · 1 crashed · 1 limited · 2 idle                       ≈$104 · ≈$25/h  │b24dbe4985e4fe72
+                                                                                  1 Split user service  fetch docs.exa…  1m  │ffcec33811b5c2be
+                     Cache the tokenizer                      asks you · 6s       2 Fix login redirect  $ python train… 43s  │36e43152594d4fbd
+                     demo-lab  on fix/cache-the-tokenizer          opus-5.5       3 Add a search index  write migratio… 41s  │86f9354c583b8d4d
+                     wants   run python train.py --lr 3e-4                        4 Fix N+1 in reports  $ cargo test -… 35s  │19cc54f554f3d18b
+                     last    “I need your go-ahead for the next step.”            5 Cache tokenizer     $ python train…  6s  │dc8dfd01813b9aa9
+                     so far  41 reads · 26 runs · 25 edits · 1 web look           6 demo-lab Gemini     your turn        1m  │8b336703aae8479e
+                                                                                  • Write the ablation table      quiet  6m  │b7c629b978e6a41e
+                             38% context   ≈$1.98   30m old                       • Fix date formatt…  limited till 4pm 16m  │a600aa74875f34b6
+                     ⏎ its page   y copy resume   esc close                       • Add API reference pages     crashed  2m  │61377402c3419d8d
+                                                                                  • Paginate the orders query  thinking  2m  │469ea438be7dd949
+                                                                                  • Add a health endpoint      thinking 37s  │3db2cd4f85299efd
+          api-server      $27.81              demo-lab        $30.24              • Add request tracing         working 59s  │b9a4471acc5a85e4
+          5 at work   2 need you              7 at work   2 need you              • Retry failed webhooks      thinking  2m  │b9f6e8a2fb23ccad
+                                                                                  • Rate-limit upload API    on the web  2m  │c000b94bb24d829b
+                                                                                    +16 more                           o all  │d771bb035cbfae8b
   │5bbd4ba891b3e125
   │5bbd4ba891b3e125
   │5bbd4ba891b3e125
@@ -23,6 +22,8 @@
   │5bbd4ba891b3e125
   │5bbd4ba891b3e125
   │5bbd4ba891b3e125
+             web-app         $31.70                docs-site       $13.98  │403db058ad4e950e
+             6 at work  1 needs you                2 at work  1 needs you  │64f26751eac165f5
   │5bbd4ba891b3e125
   │5bbd4ba891b3e125
   │5bbd4ba891b3e125
@@ -31,43 +32,42 @@
   │5bbd4ba891b3e125
   │5bbd4ba891b3e125
   │5bbd4ba891b3e125
+          mem 24.6/36G  wired 4.1G  11G free                 ↑1.8 ↓4.7 MB/s                                 app 14G  │43e6ef869323c6f9
+  │5bbd4ba891b3e125
+           6 need you · oldest 1m                                                               Paginate orders query  │1d0c07f7035e360c
+                                                        periscope                            study 5  │1e951972350ea7d0
+                                                                                                              Plot loss curves  │5cb27026d843bba5
+  │5bbd4ba891b3e125
+  │5bbd4ba891b3e125
+             6  │9e9c3ef7ddcc9b76
+  │5bbd4ba891b3e125
+  │5bbd4ba891b3e125
+                                                    Rate-limit upload API            Retry failed webhooks  │af0eaf80bdacf077
+          1      2      3      4      5                                                                  Add health endpoint  │6b7494828bd45d75
+    workshop 6              Dark modetokenizer      hive 1                                press 5  │a65ab257a06f04b8
+                Search box                                                                          Flaky seed test  │ee7c34ea43dc3ff1
+   Eval script                                     Write onboarding tour  │5b78d980b78e734a
   │5bbd4ba891b3e125
   │5bbd4ba891b3e125
   │5bbd4ba891b3e125
   │5bbd4ba891b3e125
-                                                          net ↑0.0 ↓0.0MB/s                                  mem 24.6/36G  │6f509a7223108c07
+           New router                                                                Ablation table  │e0998b7207858ab3
+                    Add request tracing                                                Learning-rate grid    Checkpoint resume  │4fcf93c88cdd4a48
+    engine 2                                        hot spring 1                             dorm 2  │9832e0c21e70ed3a
   │5bbd4ba891b3e125
   │5bbd4ba891b3e125
-          6 need you · 1m                           periscope 1                      study 5  │8cf3a7506421ce59
-  │5bbd4ba891b3e125
-                               Cache tokenizer      Rate-limit upload API  │29172a5ea6664ee0
   │5bbd4ba891b3e125
   │5bbd4ba891b3e125
-             6  │a3d0bf0b4d1f3e2f
+                 Write changelog                                                                       Proofread guides  │e2ff8ede209914d1
   │5bbd4ba891b3e125
-  │5bbd4ba891b3e125
-          1      2      3      4      5  │b17b104827367d4a
-   workshop 6                                      hive 1                            press 5  │2e4d4c9cdd294cf0
-  │5bbd4ba891b3e125
-  │5bbd4ba891b3e125
-                                                   Write onboarding tour  │2bf6ccf2c31477e3
+                                                   Fix date formatting                      Tidy data loader  │b23dc7132e0e62ad
+   Profile training step  │d242bebf547c0b73
   │5bbd4ba891b3e125
   │5bbd4ba891b3e125
   │5bbd4ba891b3e125
   │5bbd4ba891b3e125
   │5bbd4ba891b3e125
-   Profile training step  │38704e9ba3318823
-   engine 2                                        hot spring 1                             dorm 2  Proofread guides  │2211a6efbb47b7f3
-                                                   Fix date formatting  │a92c3624e2c5e20b
   │5bbd4ba891b3e125
-  │5bbd4ba891b3e125
-  │5bbd4ba891b3e125
-  │5bbd4ba891b3e125
-                                                                                            Tidy data loader  │f79189147e927c25
-  │5bbd4ba891b3e125
-  │5bbd4ba891b3e125
-                                                                                17.5M tokens $104 today  │dd5397b81969f405
-  │5bbd4ba891b3e125
-  │5bbd4ba891b3e125
- swap 1.7/4G     cpu 54% · load 9.8 · 645 procs  8P 4E  │00e9be4792dac355
-art 512x568 at 0,1 128x71 cells: 4d9f5ecc5aac591a
+                                                                               0        6         13      18  │8a8d7262f3e60de3
+ swap 1.7/4G   cpu 54% · load 9.8 · 645 procs  8P 4E                 gpu 43%   tokens by the hour 187k/min          $104 today  │67ee49901e343a11
+art 512x568 at 0,1 128x71 cells: a613412872e48aae

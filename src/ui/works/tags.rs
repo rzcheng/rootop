@@ -549,8 +549,8 @@ pub fn draw(p: &mut Pen, px: &mut Px, f: &Frame, live: &rw::Live, tags: &mut Tag
                 map.mark(r, NEVER);
                 map.mark([r[0], r[1] - 4, r[2], r[3] + 4], CLOSE);
                 let stays = old(&q.id).filter(|g| g.at == at);
-                // (the picked one's is there at once: it answers a key)
-                let since = stays.map_or(if fresh || q.worth >= PICKED { f64::NEG_INFINITY } else { f.t + FADE }, |g| g.since);
+                // (the picked one's is there at once, also if it was still coming: it answers a key)
+                let since = if fresh || q.worth >= PICKED { f64::NEG_INFINITY } else { stays.map_or(f.t + FADE, |g| g.since) };
                 tags.on.push(Tag { id: q.id.clone(), at, to: (q.x, q.top), since, gone: None, way: stays.map_or(1.0, |g| g.way) });
             }
         }

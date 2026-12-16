@@ -147,6 +147,8 @@ struct Sc {
     tx: Vec<Tx>,
     /** the Rootworks: what no word may cover (signs and plates: std px, x0 y0 x1 y1) */
     keep: Vec<[i32; 4]>,
+    /** no glow goes out of this (scene px, x0 y0 x1 y1) */
+    clip: [i32; 4],
     cols: i32,
     rows: i32,
     top: i32,
@@ -186,6 +188,7 @@ impl Sc {
             cache: LabCache::default(),
             tx: vec![],
             keep: vec![],
+            clip: [0, 0, i32::MAX, i32::MAX],
             cols,
             rows: sr,
             top: 1,
@@ -259,8 +262,9 @@ impl Sc {
     fn glow(&mut self, cx: f32, cy: f32, r: f32, c: Rgb, a: f32) {
         let k = self.k as f32;
         let (cx, cy, r) = (cx * k, cy * k, r * k);
-        for y in (cy - r) as i32..=(cy + r) as i32 {
-            for x in (cx - r) as i32..=(cx + r) as i32 {
+        let [x0, y0, x1, y1] = self.clip;
+        for y in y0.max((cy - r) as i32)..y1.min((cy + r) as i32 + 1) {
+            for x in x0.max((cx - r) as i32)..x1.min((cx + r) as i32 + 1) {
                 let d = (x as f32 + 0.5 - cx).hypot(y as f32 + 0.5 - cy) / r;
                 // stepped, like the lab's lamps
                 let s = if d < 0.35 {

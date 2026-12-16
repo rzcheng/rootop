@@ -8,7 +8,11 @@ const T0: f64 = demo::EPOCH;
 const SIZES: [(u16, u16); 6] = [(120, 38), (128, 72), (160, 60), (200, 53), (240, 66), (276, 75)];
 
 /// One frame `t` seconds into the demo: `n` agents over `projects` projects, `wait` of them waiting.
-fn frame(v: &mut View, (w, h): (u16, u16), hd: bool, t: f64, (n, projects, wait): (usize, usize, usize), calm: bool) -> Buffer {
+fn frame(v: &mut View, size: (u16, u16), hd: bool, t: f64, crowd: (usize, usize, usize), calm: bool) -> Buffer {
+    strained(v, size, hd, t, crowd, calm, 1.0)
+}
+/// The same with the machine under this much strain (0 to 3).
+fn strained(v: &mut View, (w, h): (u16, u16), hd: bool, t: f64, (n, projects, wait): (usize, usize, usize), calm: bool, heat: f32) -> Buffer {
     let now = T0 + t;
     let mut c = demo::crowd(now);
     demo::set_agents(&mut c, n);
@@ -29,7 +33,7 @@ fn frame(v: &mut View, (w, h): (u16, u16), hd: bool, t: f64, (n, projects, wait)
         hd,
         show_cost: true,
         machine: String::new(),
-        mach: crate::ui::works::demo_mach(t, 1.0),
+        mach: crate::ui::works::demo_mach(t, heat),
         garden: Some(&garden),
         hour: 13.6,
         ground: Some((hd, 1)),
@@ -125,6 +129,17 @@ macro_rules! sky_tests {
 }
 sky_tests!(islands Islands);
 
+/// While the sky's light goes on changing each island has its turn at it, one a frame.
+#[test]
+fn no_island_is_left_in_an_old_light() {
+    let mut v = view(Kind::Islands);
+    for i in 0..40 {
+        let t = 30.0 + i as f64 / 16.0;
+        strained(&mut v, (200, 53), false, t, (14, 5, 2), false, 1.0 + i as f32 / 20.0);
+        assert!(v.sky.isles.behind(t) < 5.5 / 16.0, "frame {i}: one was painted {:.2} s ago", v.sky.isles.behind(t));
+    }
+}
+
 /// Short of room an island's sign gives up the count, not the name.
 #[test]
 fn a_sign_keeps_its_name() {
@@ -150,7 +165,7 @@ fn the_others_step_back_for_the_one_in_focus() {
         let row = &v.art.px[(r.y as usize * 8 - 1) * v.art.w as usize..][x0 + 4..x1 - 4];
         row.iter().map(|c| c[0] + c[1] + c[2]).sum::<f32>() / row.len() as f32
     };
-    let mut at = |v: &mut View, t: f64| {
+    let at = |v: &mut View, t: f64| {
         frame(v, (160, 60), true, t, (14, 4, 0), false);
         v.sky_out.2.signs.iter().map(|s| bright(v, s.0)).collect::<Vec<_>>()
     };

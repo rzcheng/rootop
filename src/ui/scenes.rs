@@ -390,7 +390,7 @@ pub(super) fn matrix() -> Vec<Sc> {
     }
     // every view, both gardens and the text outputs, at 120×40
     for out in [Out::Kitty, Out::Hd, Out::Blocks, Out::Ansi256] {
-        for view in 1..=6 {
+        for view in 1..=7 {
             v.push(Sc { level: Some(1), ..Sc::new(120, 40, out, view) });
         }
     }

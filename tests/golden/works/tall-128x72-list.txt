@@ -1,4 +1,4 @@
- 30 agents  ● 6 need you  oldest 1m  5 asking  · 1 quiet  · 1 crashed  · 1 limited                      ≈$104 today · ≈$66.78/h  │318d7ffe42a07bbc
+ ● 6 need you · oldest 1m · 5 ask    19 working · 1 quiet · 1 crashed · 1 limited · 2 idle                       ≈$104 · ≈$25/h  │b24dbe4985e4fe72
   │5bbd4ba891b3e125
   │5bbd4ba891b3e125
   │5bbd4ba891b3e125
@@ -10,6 +10,8 @@
   │5bbd4ba891b3e125
   │5bbd4ba891b3e125
   │5bbd4ba891b3e125
+          api-server      $27.81              demo-lab        $30.24  │406063b2de982007
+          5 at work   2 need you              7 at work   2 need you  │30e30fc757cbea51
   │5bbd4ba891b3e125
   │5bbd4ba891b3e125
   │5bbd4ba891b3e125
@@ -20,6 +22,8 @@
   │5bbd4ba891b3e125
   │5bbd4ba891b3e125
   │5bbd4ba891b3e125
+             web-app         $31.70                docs-site       $13.98  │403db058ad4e950e
+             6 at work  1 needs you                2 at work  1 needs you  │64f26751eac165f5
   │5bbd4ba891b3e125
   │5bbd4ba891b3e125
   │5bbd4ba891b3e125
@@ -28,6 +32,35 @@
   │5bbd4ba891b3e125
   │5bbd4ba891b3e125
   │5bbd4ba891b3e125
+          mem 24.6/36G  wired 4.1G  11G free                 ↑1.8 ↓4.7 MB/s                                 app 14G  │43e6ef869323c6f9
+  │5bbd4ba891b3e125
+           6 need you · oldest 1m  │fcbc3cb19b92c297
+                                                        periscope                            study 5  │1e951972350ea7d0
+  │5bbd4ba891b3e125
+  │5bbd4ba891b3e125
+  │5bbd4ba891b3e125
+             6  │9e9c3ef7ddcc9b76
+  │5bbd4ba891b3e125
+  │5bbd4ba891b3e125
+  │5bbd4ba891b3e125
+          1      2      3      4      5  │538a3929108ac1ae
+    workshop 6                                      hive 1                                press 5  │64d24943547c861a
+        30 sessions                                                                                        o or esc: close  │9d8cf4dcb709918a
+      1 api-server  Split user service  fetch docs.exam…  1m       • demo-lab    Profile the training step    running  1m  │9d68b7004f894dc0
+      2 web-app     Fix login redirect  $ python train.… 43s       • demo-lab    Fix the flaky seed test      writing  3m  │7d8f4b488f12056b
+      3 docs-site   Add a search index  write migration… 41s       • demo-lab    Add checkpoint resume        writing 19s  │527246baeca55a96
+      4 api-server  Fix N+1 in reports  $ cargo test --… 35s       • demo-lab    Port the eval script         working 22s  │606db204c1f85f83
+      5 demo-lab    Cache tokenizer     $ python train.…  6s       • demo-lab    Plot the loss curves        thinking  2m  │b23f6fe0c4e201a6
+      6 demo-lab    demo-lab Gemini     your turn         1m       • web-app     Write onboarding tour   with helpers  4m  │a19cf5dd591a3e8c
+      • demo-lab    Write the ablation table       quiet  6m       • web-app     Shrink the bundle            reading 48s  │43680d9169608d81
+      • web-app     Fix date formatti…  limited till 4pm 16m       • web-app     Migrate to the new router    working 23s  │28fb741d4cdb582b
+      • docs-site   Add API reference pages      crashed  2m       • web-app     Add a billing page           writing  2m  │f97d46bf0164e4d7
+      • api-server  Paginate the orders query   thinking  2m       • web-app     Dark mode for settings       reading  2m  │c63700582aeb28b8
+      • api-server  Add a health endpoint       thinking 37s       • web-app     Speed up the search box     thinking  1m  │92d3de0022911b69
+      • api-server  Add request tracing          working 59s       • docs-site   docs-site Gemini             working 26s  │3bef381165ee033c
+      • api-server  Retry failed webhooks       thinking  2m       • docs-site   Write the changelog          reading  2m  │a7dc7d3d40339a77
+      • api-server  Rate-limit upload API     on the web  2m       • demo-lab    Tidy the data loader          asleep 35m  │2725ec14d8c7861a
+      • demo-lab    Sweep learning-rate grid     writing  2m       • docs-site   Proofread the guides          asleep 38m  │ad540400cf0f727a
   │5bbd4ba891b3e125
   │5bbd4ba891b3e125
   │5bbd4ba891b3e125
@@ -35,39 +68,6 @@
   │5bbd4ba891b3e125
   │5bbd4ba891b3e125
   │5bbd4ba891b3e125
-                                                          net ↑0.0 ↓0.0MB/s                                  mem 24.6/36G  │6f509a7223108c07
-  │5bbd4ba891b3e125
-  │5bbd4ba891b3e125
-          6 need you · 1m                           periscope 1                      study 5  │8cf3a7506421ce59
-  │5bbd4ba891b3e125
-  │5bbd4ba891b3e125
-  │5bbd4ba891b3e125
-  │5bbd4ba891b3e125
-             6  │a3d0bf0b4d1f3e2f
-  │5bbd4ba891b3e125
-  │5bbd4ba891b3e125
-       30 sessions                                                                                        o or esc: close  │c5e0af1ccd8e11d6
-   wo  1 ? Split the user service                           1m     ● Add checkpoint resume                           37%  │ad13c369dbc1bcf4
-       2 ? Fix the login redirect                          43s     ● Tidy the data loader                            28%  │9ecada661fb2831d
-       3 ? Add a search index                              41s     ● Port the eval script                            42%  │f2fdbe09a693e5fe
-       4 ? Fix the N+1 in reports                          35s     ● Plot the loss curves                            78%  │495b7c65ba627602
-       5 ? Cache the tokenizer                              6s     ● Write the onboarding tour                       30%  │9c6285de92a9256c
-       6 ✉ demo-lab Gemini                                  1m     ● Shrink the bundle                               61%  │13967995232d61bb
-         ● Paginate the orders query                       75%     ● Migrate to the new router                       56%  │ffc338f681444bd5
-         ● Add a health endpoint                           59%     ● Add a billing page                              76%  │ec41215e484f2b01
-         ● Add request tracing                             74%     ● Dark mode for settings                          93%  │ba3da82697c82bd6
-         ● Retry failed webhooks                           19%     ● Speed up the search box                         19%  │76ac68dd01ce1071
-   en    ● Rate-limit the upload API                       93%     ● Fix date formatting                           limit  │4866195dc9e660bf
-         ● Write the ablation table                        6m…     ● Proofread the guides                            40%  │15825119b33328d5
-         ● Sweep the learning-rate grid                    67%     ● docs-site Gemini                                63%  │241a3eaa2db6fa21
-         ● Profile the training step                       34%     ● Add API reference pages                           ✗  │ca822aba47c70e7d
-         ● Fix the flaky seed test                         47%     ● Write the changelog                             52%  │7a2a007a302bf341
-  │32e812d054620585
-  │5bbd4ba891b3e125
-  │5bbd4ba891b3e125
-  │5bbd4ba891b3e125
-                                                                                17.5M tokens $104 today  │dd5397b81969f405
-  │5bbd4ba891b3e125
-  │5bbd4ba891b3e125
- swap 1.7/4G     cpu 54% · load 9.8 · 645 procs  8P 4E  │00e9be4792dac355
-art 256x284 at 0,1 128x71 cells: cdd63d4f49a3e8ba
+                                                                               0        6         13      18  │8a8d7262f3e60de3
+ swap 1.7/4G   cpu 54% · load 9.8 · 645 procs  8P 4E                 gpu 43%   tokens by the hour 187k/min          $104 today  │67ee49901e343a11
+art 256x284 at 0,1 128x71 cells: b5b512adb110869b

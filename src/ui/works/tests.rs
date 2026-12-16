@@ -731,7 +731,19 @@ fn porch_is_in_ticket_order() {
                     assert!(x < xs[0] && x >= 4.0, "{size:?} {n} waiting: {id} in the hall at {x}, number 1 at {}", xs[0]);
                 }
             }
-            let text: String = (0..buf.area.height).map(|y| (0..buf.area.width).map(|x| buf[(x, y)].symbol().to_string()).collect::<String>() + "\n").collect();
+            // (the islands' signs count their own project's: together the whole line)
+            let signs = &v.sky_out.2.signs;
+            let on_sign = |r: &Rect, x: u16, y: u16| (r.x..r.x + r.width).contains(&x) && (r.y + 1..=r.y + r.height).contains(&y);
+            let own = |r: &Rect| {
+                let s: String = (r.y + 1..=r.y + r.height).flat_map(|y| (r.x..r.x + r.width).map(move |x| (x, y))).map(|at| buf[at].symbol()).collect();
+                let w: Vec<&str> = s.split_whitespace().collect();
+                let long = w.iter().position(|x| x.starts_with("need")).map(|i| w[i - 1]);
+                long.or(w.iter().find_map(|x| x.strip_prefix('●'))).map_or(0, |x| x.parse::<usize>().unwrap_or(99))
+            };
+            let each: Vec<usize> = signs.iter().map(|s| own(&s.0)).collect();
+            assert!(v.sky_out.2.more > 0 || each.iter().sum::<usize>() == n, "{size:?} {n} waiting: the signs say {each:?}");
+            let cell = |x: u16, y: u16| if signs.iter().any(|s| on_sign(&s.0, x, y)) { " " } else { buf[(x, y)].symbol() };
+            let text: String = (0..buf.area.height).map(|y| (0..buf.area.width).map(|x| cell(x, y)).collect::<String>() + "\n").collect();
             let text = text.replace("needs you", "need you");
             let counts: Vec<&str> = text.match_indices("need you").map(|(i, _)| text[..i].trim_end().rsplit([' ', '●']).next().unwrap_or("")).collect();
             assert!(!counts.is_empty() && counts.iter().all(|c| *c == n.to_string()), "{size:?} {n} waiting: the counts say {counts:?}");

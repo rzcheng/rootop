@@ -22,7 +22,7 @@ use crate::ui::views::Pen;
 use crate::ui::works::board::{Plot, money};
 use crate::ui::works::draw::{self, AMBER};
 use crate::ui::works::hues::pair as hue;
-use brush::{Brush, Layer, h2};
+use brush::{Brush, Layer, ember, h2, sunlit};
 use build::{Form, N, THINGS, level, parcels};
 use life::{JOBS, Job, Now};
 use place::{Room, Say, Slot, below};
@@ -101,6 +101,8 @@ struct Picture {
     grown: [f32; N],
     /// its windows lit (someone is at work)
     lit: bool,
+    /// when it was painted
+    at: f64,
 }
 
 /// Someone on an island: at work there, or waiting for you.
@@ -164,6 +166,14 @@ pub struct State {
     /// when it was last drawn, and how big
     last: Option<f64>,
     size: (i32, i32, i32),
+}
+
+#[cfg(test)]
+impl State {
+    /// How long ago the island in the oldest light was painted.
+    pub fn behind(&self, t: f64) -> f64 {
+        self.isles.iter().filter_map(|s| s.pic.as_ref()).map(|q| t - q.at).fold(0.0, f64::max)
+    }
 }
 
 /// What an island's light is, as a number.
@@ -292,8 +302,10 @@ impl Isle {
         let lit = self.lit(f.l);
         Brush { cv: &mut ink, l: &l, s: s * m, ox: ax * m, oy: ay * m, t, hue: hue(self.hue), far: self.slot.far, a: 1.0, lit: if lit { 1.0 } else { 0.1 } }
             .isle(&form, &grown);
-        let ink = if n > 1 { ink.small(n) } else { ink };
-        Picture { ink: ink.seal(), ax, ay, form, s, far: self.slot.far, light, grown, lit }
+        let mut ink = if n > 1 { ink.small(n) } else { ink };
+        // (a bush, or the mean of two colours, may still be amber)
+        ink.px.iter_mut().for_each(|p| [p[0], p[1], p[2]] = ember([p[0], p[1], p[2]], l.m.heat));
+        Picture { ink: ink.seal(), ax, ay, form, s, far: self.slot.far, light, grown, lit, at: t }
     }
 }
 
@@ -314,10 +326,12 @@ pub fn draw(p: &mut Pen, cv: &mut Canvas, f: &Frame, st: &mut State, out: &mut O
     };
     settle(f, st, &room, snap, out);
     update(f, st, snap, dt);
-    // ---------- the pictures: all that are missing, and of those in an old light one a frame
+    // ---------- the pictures: all that are missing, and of those in an old light one a frame (the
+    // one painted longest ago, so each has its turn while the sky goes on changing)
     let light = light_key(f.l);
-    let mut old = 1;
-    for s in &mut st.isles {
+    let old = |s: &Isle| s.pic.as_ref().filter(|q| q.light != light).map(|q| q.at);
+    let turn = (0..st.isles.len()).filter(|&i| old(&st.isles[i]).is_some()).min_by(|&a, &b| old(&st.isles[a]).partial_cmp(&old(&st.isles[b])).unwrap());
+    for (i, s) in st.isles.iter_mut().enumerate() {
         let form = s.form(t);
         let sc = s.slot.g * f.k as f32 / 2.0;
         let grown = s.grown.map(|e| e.pop(t).max(0.0));
@@ -329,15 +343,7 @@ pub fn draw(p: &mut Pen, cv: &mut Canvas, f: &Frame, st: &mut State, out: &mut O
                 }
                 true
             }
-            Some(q) => {
-                q.form != form
-                    || q.grown != grown
-                    || (q.light != light
-                        && (snap || {
-                            old -= 1;
-                            old >= 0
-                        }))
-            }
+            Some(q) => q.form != form || q.grown != grown || (q.light != light && (snap || turn == Some(i))),
         };
         if stale {
             s.pic = Some(s.paint(f, t, light));
@@ -698,7 +704,7 @@ fn sign(p: &mut Pen, cv: &mut Canvas, f: &Frame, s: &mut Isle, pi: usize, out: &
     if say != Say::Rock {
         // (from the rock, not past it)
         let hw = form.w * gs / 2.0;
-        let rope = f.l.sh(hx(0x6a5644), 0.7);
+        let rope = sunlit(f.l, hx(0x6a5644), 0.7);
         for q in [x + 3, x + wc - 4] {
             let to = ((q * 2) as f32 + 0.5).clamp(cx - hw, cx + hw);
             let from = to.clamp(cx - hw * 0.72, cx + hw * 0.72);
