@@ -843,6 +843,7 @@ impl App {
     }
 
     fn key(&mut self, code: KeyCode, mods: KeyModifiers) -> bool {
+        self.works.touch(crate::tokens::util::now());
         if self.filtering {
             match code {
                 KeyCode::Esc => {
@@ -866,13 +867,19 @@ impl App {
         if self.shows_tokens() && tokens_view::key(&mut self.tokv, code) {
             return false;
         }
-        // 8 · the Rootworks: 1-9 tickets, ↑↓ pick, ⏎ details, Esc close
+        // 8 · the Rootworks: 1-9 tickets, n next, arrows pick, ⏎ details, y copy, f project, Esc
         if self.view == WORKS {
             match works::key(&mut self.works, code) {
                 works::Key::Pass => {}
                 works::Key::Done => return false,
                 works::Key::Flash(m) => {
                     self.flash(&m);
+                    return false;
+                }
+                works::Key::Copy(s, say) => {
+                    // (the terminal's own clipboard escape, written after the next frame)
+                    self.attn_out.extend(works::resume::osc52(&s));
+                    self.flash(&say);
                     return false;
                 }
                 works::Key::Details(id) => {
@@ -1724,6 +1731,10 @@ fn main_loop<W: Write>(term: &mut Terminal<CrosstermBackend<CountingWriter<W>>>,
                     }
                     // the Rootworks: a click picks a drawer or a ticket
                     Event::Mouse(m) if app.view == WORKS => {
+                        if let event::MouseEventKind::Down(_) = m.kind {
+                            app.works.touch(crate::tokens::util::now());
+                            dirty = true;
+                        }
                         if let event::MouseEventKind::Down(event::MouseButton::Left) = m.kind
                             && works::click(&mut app.works, m.column, m.row)
                         {

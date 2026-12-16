@@ -26,7 +26,6 @@ const FACE: Rgb = hex(0x261b12);
 const SPARE: Rgb = hex(0x1d150e);
 const HEAD: Rgb = hex(0x2a2014);
 const TICKET: Rgb = hex(0x18130d);
-const CARD: Rgb = hex(0x0e120e);
 pub const TOPBAND: Rgb = hex(0x15110c);
 const INK: Rgb = hex(0x0b0907);
 const BRASS: [Rgb; 4] = [hex(0x4a4030), hex(0x7a6c48), hex(0xa89a6a), hex(0xd8d0a8)];
@@ -71,6 +70,12 @@ pub const AMBER: Rgb = hex(0xF5A83A);
 pub fn age_c(secs: f64) -> Rgb {
     let u = (secs / 600.0).clamp(0.0, 1.0) as f32;
     if u < 0.5 { mix(AMBER, hex(0xF47A2E), u * 2.0) } else { mix(hex(0xF47A2E), hex(0xF2503A), (u - 0.5) * 2.0) }
+}
+
+/// Colour `c` on `bg` as strongly as `near` says (1 whole): what steps back loses its own colour
+/// first, so a faint amber isn't a muddy green.
+pub fn back(bg: Rgb, c: Rgb, near: f32) -> Rgb {
+    if near >= 1.0 { c } else { mix(bg, mix(c, DIM, 0.7 * (1.0 - near)), near) }
 }
 
 /// A lamp's steady colour for what the agent does.
@@ -208,6 +213,9 @@ pub struct Frame<'a> {
     /// each agent's lamp colour this frame (the fade between states done)
     pub lamps: &'a [Rgb],
     pub show_cost: bool,
+    /// the project in focus
+    pub focus: Option<&'a str>,
+    pub copied: bool,
 }
 
 /// The board in `p`'s area; `px`: its picture (graphics terminals). Returns the hit boxes
@@ -222,7 +230,6 @@ pub fn board(p: &mut Pen, mut px: Option<&mut Px>, f: &Frame) -> Vec<(Rect, usiz
     for y in 0..h {
         p.put_bg(0, y, &" ".repeat(w as usize), TXT, PAGE, false);
     }
-    top_line(p, &f.b.top, f.show_cost, 0, w);
     rail(p, px.as_deref_mut(), f, &mut hits);
     cabinet(p, px.as_deref_mut(), f, &mut hits);
     if let Some(i) = f.sel {
@@ -231,58 +238,161 @@ pub fn board(p: &mut Pen, mut px: Option<&mut Px>, f: &Frame) -> Vec<(Rect, usiz
     hits
 }
 
-/// The top line: who needs you, the oldest wait, how many ask, the quiet problems; spend on the right.
-pub fn top_line(p: &mut Pen, tp: &board::Top, show_cost: bool, y: u16, w: u16) {
-    let bg = TOPBAND;
-    let mut left: Vec<(String, Rgb, bool)> = vec![(format!("{} agents", tp.agents), SEC, false)];
+/// The top line in four groups: who needs you; how the rest are; today, at the right; and between
+/// them, where they all fit, the projects by colour (a click on one brings it into focus, as `f`
+/// does). Returns the projects' places (absolute cells).
+pub fn top_line(p: &mut Pen, b: &Board, show_cost: bool, focus: Option<&str>, y: u16, w: u16) -> Vec<(Rect, String)> {
+    let (bg, tp) = (TOPBAND, &b.top);
+    let mut need: Vec<(String, Rgb, bool)> = vec![];
     if tp.need > 0 {
-        left.push((format!("● {} need you", tp.need), AMBER, true));
-        left.push((format!("oldest {}", board::age(tp.oldest)), age_c(tp.oldest), false));
+        need.push((format!("● {} need you", tp.need), AMBER, true));
+        need.push((format!("longest {}", board::age(tp.oldest)), age_c(tp.oldest), false));
         if tp.asking > 0 {
-            left.push((format!("{} asking", tp.asking), SEC, false));
+            need.push((format!("{} ask", tp.asking), SEC, false));
         }
     } else {
-        left.push(("● no one waits".into(), CLEAR_T, false));
+        need.push(("● no one waits".into(), CLEAR_T, false));
     }
-    for (n, what, c) in [(tp.quiet, "quiet", PROB_T), (tp.crashed, "crashed", CRASH_T), (tp.limited, "limited", LIMIT_T)] {
+    let mut rest: Vec<(String, Rgb, bool)> = vec![];
+    for (n, what, c) in [
+        (tp.working, "working", WORK_T),
+        (tp.quiet, "quiet", PROB_T),
+        (tp.crashed, "crashed", CRASH_T),
+        (tp.limited, "limited", LIMIT_T),
+        (tp.idle, "idle", IDLE_T),
+    ] {
         if n > 0 {
-            left.push((format!("· {n} {what}"), c, false));
+            rest.push((format!("{n} {what}"), c, false));
         }
     }
-    let mut right: Vec<(String, Rgb)> = vec![];
+    let mut right: Vec<(String, Rgb, bool)> = vec![];
+    if tp.done > 0 {
+        right.push((format!("✓ {} done", tp.done), CLEAR_T, false));
+    }
     if show_cost && let Some(c) = tp.cost_today {
-        right.push((format!("≈{} today", board::money(c)), SEC));
+        right.push((format!("≈{}", board::money(c)), SEC, false));
         if let Some(ph) = tp.per_hour {
-            right.push((format!("≈{}/h", board::money(ph)), DIM));
+            right.push((if ph >= 10.0 { format!("≈${ph:.0}/h") } else { format!("≈{}/h", board::money(ph)) }, DIM, false));
         }
     }
-    let lw = |l: &[(String, Rgb, bool)]| l.iter().map(|s| s.0.chars().count() as u16 + 2).sum::<u16>();
-    let rw = |r: &[(String, Rgb)]| r.iter().map(|s| s.0.chars().count() as u16 + 3).sum::<u16>();
-    // narrow: the per-hour rate goes, then the spend, then the quiet problems, then the count
-    while lw(&left) + rw(&right) + 2 > w && !right.is_empty() {
-        right.pop();
-    }
-    while lw(&left) + 2 > w && left.len() > 2 {
-        if left.len() > 3 && left.last().is_some_and(|s| s.0.starts_with('·')) {
-            left.pop();
+    let wide = |l: &[(String, Rgb, bool)]| l.iter().map(|s| s.0.chars().count() as u16 + 3).sum::<u16>().saturating_sub(3);
+    // narrow: the rate goes first, then the idle and so on, then today, then the asking and the wait
+    while wide(&need) + wide(&rest) + wide(&right) + 8 > w {
+        if right.len() > 1 && right.last().is_some_and(|s| s.0.ends_with("/h")) {
+            right.pop();
+        } else if rest.len() > 1 || (right.is_empty() && !rest.is_empty()) {
+            rest.pop();
+        } else if !right.is_empty() {
+            right.pop();
+        } else if need.len() > 1 {
+            need.pop();
         } else {
-            left.remove(0);
+            break;
         }
     }
-    let mut x = 1;
-    for (s, c, bold) in &left {
-        x = p.put_bg(x, y, s, *c, bg, *bold) + 2;
+    let group = |p: &mut Pen, mut x: u16, l: &[(String, Rgb, bool)]| {
+        for (k, (s, c, bold)) in l.iter().enumerate() {
+            if k > 0 {
+                x = p.put_bg(x, y, " · ", FAINT, bg, false);
+            }
+            x = p.put_bg(x, y, s, *c, bg, *bold);
+        }
+        x
+    };
+    let mut x = group(p, 1, &need);
+    if !rest.is_empty() {
+        x = group(p, x + 4, &rest);
     }
-    let mut xr = w.saturating_sub(1);
-    for (k, (s, c)) in right.iter().enumerate().rev() {
-        let n = s.chars().count() as u16;
-        xr = xr.saturating_sub(n);
-        p.put_bg(xr, y, s, *c, bg, false);
+    let mut xr = w.saturating_sub(wide(&right) + 1);
+    group(p, xr, &right);
+    if !right.is_empty() && w >= 140 {
+        xr -= 7;
+        p.put_bg(xr, y, "today", DIM, bg, false);
+    }
+    // the projects: all of them, by their first words where the names are too long, or only the one
+    // in focus, or none
+    let room = xr.saturating_sub(x + 8) as usize;
+    let on = |g: &board::Group| focus == Some(g.name.as_str());
+    let word = |g: &board::Group, short: bool| {
+        let name = if short && !on(g) { g.name.split(['-', '_', ' ', '.']).next().unwrap_or("") } else { &g.name };
+        (format!("{name} {}", g.n), if g.waiting > 0 { format!(" ●{}", g.waiting) } else { String::new() })
+    };
+    let len = |v: &[(&board::Group, bool)]| {
+        v.iter().map(|&(g, s)| word(g, s)).map(|(a, b)| a.chars().count() + b.chars().count() + 4).sum::<usize>().saturating_sub(3)
+    };
+    let with = |short: bool| b.groups.iter().map(|g| (g, short)).collect::<Vec<_>>();
+    let firsts: std::collections::HashSet<&str> = b.groups.iter().map(|g| g.name.split(['-', '_', ' ', '.']).next().unwrap_or("")).collect();
+    let picks = [with(false), if firsts.len() == b.groups.len() { with(true) } else { vec![] }, with(false).into_iter().filter(|q| on(q.0)).collect()];
+    let show = picks.into_iter().find(|v| !v.is_empty() && len(v) <= room).unwrap_or_default();
+    let mut x = x + 4 + ((room - len(&show).min(room)) / 2) as u16;
+    let mut chips = vec![];
+    for (g, short) in show {
+        let near = if focus.is_some() && !on(g) { 0.4 } else { 1.0 };
+        let ink = |c: Rgb| back(bg, c, near);
+        let x0 = x;
+        let (name, wait) = word(g, short);
+        x = p.put_bg(x, y, "▌", ink(super::hues::pair(g.hue).1), bg, false);
+        x = p.put_bg(x, y, &name, ink(if on(g) { TXT } else { SEC }), bg, on(g));
+        x = p.put_bg(x, y, &wait, ink(AMBER), bg, false);
+        chips.push((Rect { x: p.area.x + x0, y: p.area.y + y, width: x - x0, height: 1 }, g.name.clone()));
+        x += 3;
+    }
+    chips
+}
+
+/// The top line on a row of its own colour (the text board fills its page first).
+pub fn top_line_on(p: &mut Pen, b: &Board, show_cost: bool, focus: Option<&str>, w: u16) -> Vec<(Rect, String)> {
+    p.put_bg(0, 0, &" ".repeat(w as usize), TXT, TOPBAND, false);
+    top_line(p, b, show_cost, focus, 0, w)
+}
+
+/// What changed while you were away, piece by piece.
+pub fn note_parts(n: &super::away::Note, show_cost: bool) -> Vec<(String, Rgb)> {
+    let mut v = vec![];
+    for (k, what, c) in [
+        (n.asks, if n.asks == 1 { "asks you" } else { "ask you" }, AMBER),
+        (n.finished as usize, "finished", CLEAR_T),
+        (n.crashed, "crashed", CRASH_T),
+        (n.started, "started", SEC),
+    ] {
         if k > 0 {
-            xr = xr.saturating_sub(3);
-            p.put_bg(xr, y, " · ", FAINT, bg, false);
+            v.push((format!("{k} {what}"), c));
         }
     }
+    if show_cost && n.spend >= 0.005 {
+        v.push((format!("≈{}", board::money(n.spend)), DIM));
+    }
+    v
+}
+
+/// The names that fit in `room`, whole, then how many more.
+pub fn names_in(who: &[String], room: usize) -> String {
+    let mut s = String::new();
+    for (k, n) in who.iter().enumerate() {
+        let n = gist(n);
+        let next = if k == 0 { pad(&n, n.chars().count().min(room)) } else { format!("{s}, {n}") };
+        let more = who.len() - k - 1;
+        let tail = if more > 0 { format!(" +{more}").chars().count() } else { 0 };
+        if k > 0 && next.chars().count() + tail > room {
+            return format!("{s} +{}", who.len() - k);
+        }
+        s = next;
+    }
+    s
+}
+
+/// The note as one line of cells at row `y` (no picture).
+pub fn note_line(p: &mut Pen, n: &super::away::Note, show_cost: bool, y: u16, w: u16) {
+    let bg = mix(PAGE, LINE, 0.10);
+    p.put_bg(0, y, &" ".repeat(w as usize), TXT, bg, false);
+    let mut x = p.put_bg(1, y, &format!("away {}", crate::fmt::dur(n.secs)), TXT, bg, true) + 2;
+    for (s, c) in note_parts(n, show_cost) {
+        if x + s.chars().count() as u16 + 10 > w {
+            break;
+        }
+        x = p.put_bg(x, y, &s, c, bg, false) + 2;
+    }
+    p.put_bg(w.saturating_sub(10), y, "esc close", DIM, bg, false);
 }
 
 fn rail(p: &mut Pen, mut px: Option<&mut Px>, f: &Frame, hits: &mut Vec<(Rect, usize)>) {
@@ -410,6 +520,7 @@ fn cabinet(p: &mut Pen, mut px: Option<&mut Px>, f: &Frame, hits: &mut Vec<(Rect
             px.r(sx, sy + 3, sx + dw as i32 * 2, sy + 4, BRASS[1]);
         }
         p.put_bg(x, y, &" ".repeat(dw as usize), TXT, HEAD, false);
+        p.put_bg(x, y, "▌", super::hues::pair(grp.hue).1, HEAD, false);
         // the name gives way (shortened with "…") so the count and the waiting dot always show
         let n = format!(" {}", grp.n);
         let wt = if grp.waiting > 0 { format!(" ●{}", grp.waiting) } else { String::new() };
@@ -476,6 +587,17 @@ pub fn status(a: &Agent, now: f64) -> ((String, Rgb), (String, Rgb)) {
     }
 }
 
+/// The context's sap, by how full it is.
+pub fn sap_c(f: f32) -> Rgb {
+    if f >= 0.9 {
+        CTX_FULL
+    } else if f >= 0.75 {
+        CTX_HI
+    } else {
+        SAP[1]
+    }
+}
+
 pub fn ctx_c(f: f32) -> Rgb {
     if f >= 0.9 {
         CTX_FULL
@@ -526,6 +648,9 @@ fn drawer(p: &mut Pen, px: Option<&mut Px>, f: &Frame, i: usize, a: &Agent, (x, 
         SEC
     };
     let ((s2, c2), (tag, tc)) = status(a, f.now);
+    // (back from the project in focus)
+    let near = if !picked && f.focus.is_some_and(|p| p != a.project) { 0.4 } else { 1.0 };
+    let [nc, c2, tc] = [nc, c2, tc].map(|c| back(face, c, near));
     if g.mode == Mode::Full {
         p.put_bg(tx, y, &pad(&name, tw), nc, face, wait);
         p.put_bg(tx, y + 1, &pad(&s2, tw), c2, face, false);
@@ -700,110 +825,200 @@ pub fn card_rect(g: &Geo, at: Option<(u16, u16)>) -> Rect {
     }
 }
 
-/// The focus card: name, project, provider and model; branch and context; the ask or what it
-/// does; its last message; spend and running time; the keys.
+/// The focus card over the cabinet.
 fn card(p: &mut Pen, px: Option<&mut Px>, f: &Frame, i: usize) {
     let r = card_rect(f.g, f.pl.drawers.get(i).copied().flatten());
-    card_in(p, px, &Card { a: &f.b.agents[i], now: f.now, show_cost: f.show_cost }, r);
+    let c = Card { b: f.b, a: &f.b.agents[i], now: f.now, show_cost: f.show_cost, copied: f.copied };
+    match px {
+        Some(px) => super::rooms::card(p, px, &c, r),
+        None => card_words(p, None, &c, r),
+    }
 }
 
 /// Whose card, and when.
 pub struct Card<'a> {
+    pub b: &'a Board,
     pub a: &'a Agent,
     pub now: f64,
     pub show_cost: bool,
+    /// its resume command was copied a moment ago
+    pub copied: bool,
 }
 
-/// The focus card in `r` (cells of `p`'s area; `px` the picture under them).
-pub fn card_in(p: &mut Pen, px: Option<&mut Px>, f: &Card, r: Rect) {
+/// `s` in lines of at most `n` characters, broken at spaces where it can be, `most` lines: the last
+/// ends with "…" when there is more.
+pub fn wrap(s: &str, n: usize, most: usize) -> Vec<String> {
+    let mut out: Vec<String> = vec![];
+    let mut rest: Vec<char> = s.trim().chars().collect();
+    while !rest.is_empty() && n > 0 {
+        if rest.len() <= n || out.len() + 1 == most {
+            out.push(pad(&rest.iter().collect::<String>(), rest.len().min(n)));
+            break;
+        }
+        // (a word longer than half a line is cut where the line ends)
+        let at = rest[..=n].iter().rposition(|&c| c == ' ').filter(|&i| i * 2 >= n).unwrap_or(n);
+        out.push(rest[..at].iter().collect::<String>().trim_end().to_string());
+        rest = rest[at..].iter().copied().skip_while(|&c| c == ' ').collect();
+    }
+    out
+}
+
+/// The card's labels, in cells.
+const LABEL: u16 = 8;
+
+fn quote(m: &str) -> String {
+    format!("\u{201c}{m}\u{201d}")
+}
+
+/// What matters most about someone now: a label, the words, their colour.
+fn matters(a: &Agent, now: f64) -> (&'static str, String, Rgb) {
+    let age = board::now_for(a, now);
+    match (a.waiting(), &a.prob) {
+        (Some(Wait::Ask), _) => ("wants", a.ask.clone().unwrap_or_else(|| format!("{} (it doesn't say what)", board::now_at(a))), mix(AMBER, TXT, 0.45)),
+        (_, Prob::Crashed(_)) => ("error", "its last turn ended in an API error".into(), CRASH_T),
+        (_, Prob::Limited(r)) => ("limit", if r.is_empty() { "rate limited".into() } else { format!("rate limited till {r}") }, LIMIT_T),
+        (Some(Wait::Done), _) => ("says", a.last_msg.as_deref().map_or("finished its turn".into(), quote), TXT),
+        (None, Prob::Stalled(s)) => ("now", format!("working, but nothing came for {}", board::age(*s)), PROB_T),
+        (None, _) => match a.doing {
+            Doing::Work(_) if a.act_since > a.since => {
+                ("now", format!("{} for {}, {} into this turn", board::now_at(a), board::age(now - a.act_since), board::age(age)), SEC)
+            }
+            _ => ("now", format!("{} for {}", board::now_at(a), board::age(age)), SEC),
+        },
+    }
+}
+
+/// How many lines the card gives that in a card `w` cells wide.
+pub fn matter_rows(a: &Agent, now: f64, w: u16) -> u16 {
+    wrap(&matters(a, now).1, (w - 6 - LABEL) as usize, 2).len() as u16
+}
+
+/// What the focus card says, in `r`: who it is, its project, branch and model; what it asks of you
+/// in full, what it answered, or what it is at; its last message and what it has done so far; its
+/// context, spend, time, and what its project finished today; the keys. Over the planks in `px`, or
+/// on cells of its own.
+pub fn card_words(p: &mut Pen, mut px: Option<&mut Px>, f: &Card, r: Rect) {
     let a = f.a;
-    if r.width < 20 || r.height < 6 {
+    if r.width < 40 || r.height < 8 {
         return;
     }
-    let bg = CARD;
+    // (cells: the planks are two tones)
+    let wood = super::wood::WOOD;
     let cells = px.is_none();
-    if let Some(px) = px {
-        let (x0, y0, x1, y1) = (r.x as i32 * 2, r.y as i32 * 4, (r.x + r.width) as i32 * 2, (r.y + r.height) as i32 * 4);
-        px.r(x0, y0, x1, y1, bg);
-        frame_px(px, (x0, y0, x1, y1), mix(LINE, INK, 0.3));
-        frame_px(px, (x0 + 1, y0 + 1, x1 - 1, y1 - 1), mix(bg, LINE, 0.08));
-    }
-    for yy in r.y..r.y + r.height {
-        p.put_bg(r.x, yy, &" ".repeat(r.width as usize), TXT, bg, false);
-    }
+    let bg = |row: u16| mix(wood, LINE, if (row / 2).is_multiple_of(2) { 0.10 } else { 0.05 });
     if cells {
-        // cells: a box
-        let edge = mix(LINE, bg, 0.35);
-        p.put_bg(r.x, r.y, &format!("┌{}┐", "─".repeat(r.width as usize - 2)), edge, bg, false);
-        for yy in r.y + 1..r.y + r.height - 1 {
-            p.put_bg(r.x, yy, "│", edge, bg, false);
-            p.put_bg(r.x + r.width - 1, yy, "│", edge, bg, false);
+        for row in 0..r.height {
+            p.put_bg(r.x, r.y + row, &" ".repeat(r.width as usize), TXT, bg(row), false);
         }
-        p.put_bg(r.x, r.y + r.height - 1, &format!("└{}┘", "─".repeat(r.width as usize - 2)), edge, bg, false);
     }
-    let (x0, w) = (r.x + 2, r.width.saturating_sub(4) as usize);
-    let lab = 7u16;
-    let need = |s: &str| (s.to_string(), FAINT);
-    let mut y = r.y + 1;
-    // name · project · provider model
-    let mut x = p.put_bg(x0, y, &pad(&a.name, a.name.chars().count().min(w)), TXT, bg, true) + 2;
-    if (x - x0) as usize + a.project.chars().count() < w {
-        x = p.put_bg(x, y, &a.project, SEC, bg, false) + 2;
-    }
-    let pm = format!("{} {}", a.provider, a.model);
-    if ((x - x0) as usize) < w {
-        x = p.put_bg(x, y, &pad(&pm, (w - (x - x0) as usize).min(pm.chars().count())), DIM, bg, false) + 2;
+    let put = |p: &mut Pen, x: u16, row: u16, s: &str, c: Rgb, bold: bool| {
+        if cells { p.put_bg(x, r.y + row, s, c, bg(row), bold) } else { p.over(x, r.y + row, s, c, bold) }
+    };
+    let (x0, end) = (r.x + 3, r.x + r.width - 3);
+    let w = (end - x0) as usize;
+    let len = |s: &str| s.chars().count() as u16;
+    let right = |p: &mut Pen, row: u16, s: &str, c: Rgb| put(p, end - len(s), row, s, c, false);
+    let wait = a.waiting();
+    let age = board::now_for(a, f.now);
+
+    // who, and since when it is at what it is at
+    let state = match wait {
+        Some(Wait::Ask) => format!("asks you · {}", board::age(age)),
+        Some(Wait::Done) => format!("your turn · {}", board::age(age)),
+        None => format!("{} · {}", board::now_at(a), board::age(age)),
+    };
+    let sc = if wait.is_some() { age_c(age) } else { status(a, f.now).0.1 };
+    let room = w.saturating_sub(len(&state) as usize + 2);
+    put(p, x0, 0, pad(&a.name, room).trim_end(), TXT, true);
+    right(p, 0, &state, sc);
+    let hue = super::hues::pair(a.hue);
+    match px.as_deref_mut() {
+        Some(px) => super::wood::mark(px, (r.x + 1, r.y, 2), hue, i32::MAX, 1.0),
+        None => {
+            put(p, r.x + 1, 0, "▌", hue.1, false);
+            put(p, r.x + 1, 1, "▌", hue.1, false);
+        }
     }
     // (with no title of its own, its id tells which it is)
-    let id = board::short_id(&a.id);
-    if !a.titled && (x - x0) as usize + id.chars().count() <= w {
-        p.put_bg(x, y, &id, FAINT, bg, false);
+    let who = if a.model.is_empty() { &a.provider } else { &a.model };
+    let who = if a.titled { who.clone() } else { format!("{who} {}", board::short_id(&a.id)) };
+    right(p, 1, &who, DIM);
+    let x = put(p, x0, 1, &pad(&a.project, (len(&a.project) as usize).min(24)), hue.1, false) + 2;
+    let room = (end as usize).saturating_sub((x + len(&who) + 2) as usize);
+    if let Some(b) = a.branch.as_ref().filter(|_| room > 6) {
+        put(p, x, 1, pad(&format!("on {b}"), room).trim_end(), SEC, false);
     }
-    y += 1;
-    // branch · ctx
-    p.put_bg(x0, y, "branch", FAINT, bg, false);
-    let (br, bc) = a.branch.clone().map(|b| (b, SEC)).unwrap_or_else(|| need("needs data"));
-    let x = p.put_bg(x0 + lab, y, &pad(&br, br.chars().count().min(w.saturating_sub(18))), bc, bg, false) + 3;
-    if let Some(c) = a.ctx {
-        let x = p.put_bg(x, y, "ctx", FAINT, bg, false) + 1;
-        p.put_bg(x, y, &format!("{:.0}%", c * 100.0), if c >= 0.75 { ctx_c(c) } else { SEC }, bg, false);
+
+    // what matters now, on two lines at most
+    let lab = LABEL;
+    let tw = w - lab as usize;
+    let (label, text, c) = matters(a, f.now);
+    put(p, x0, 2, label, DIM, false);
+    let lines = wrap(&text, tw, 2);
+    for (k, l) in lines.iter().enumerate() {
+        put(p, x0 + lab, 2 + k as u16, l, c, wait == Some(Wait::Ask));
     }
-    y += 1;
-    // the ask, or what it is doing
-    let wait = a.waiting();
-    let (label, line, lc) = match wait {
-        Some(Wait::Ask) => {
-            let line = match &a.ask {
-                Some(s) => s.clone(),
-                None => format!("{} · the ask needs data", board::ask_line(a).trim_start_matches("asks you").trim_start_matches(" · ").trim()),
-            };
-            ("asks", line.trim_start_matches(" · ").to_string(), age_c(a.wait_age(f.now)))
+
+    // what it said, what it has done
+    let mut row = 2 + lines.len() as u16;
+    if label != "says"
+        && let Some(m) = &a.last_msg
+    {
+        put(p, x0, row, "last", FAINT, false);
+        put(p, x0 + lab, row, pad(&quote(m), tw).trim_end(), SEC, false);
+        row += 1;
+    }
+    if let Some(s) = board::so_far(a) {
+        put(p, x0, row, "so far", FAINT, false);
+        put(p, x0 + lab, row, pad(&s, tw).trim_end(), DIM, false);
+        row += 1;
+    }
+    let fin = f.b.plots.iter().flat_map(|q| &q.fins).find(|q| q.who.is_some_and(|i| f.b.agents[i].id == a.id));
+    if row < 6
+        && let Some(q) = fin.filter(|_| wait == Some(Wait::Done))
+    {
+        put(p, x0, row, "took", FAINT, false);
+        put(p, x0 + lab, row, &crate::fmt::dur(q.secs), DIM, false);
+    }
+
+    // what it has used
+    let mut x = x0;
+    if let Some(q) = a.ctx {
+        let vw = 7u16;
+        match px {
+            Some(px) => super::wood::lying_vial(px, (x0, r.y + 6, vw), q, sap_c(q)),
+            None => {
+                let n = (q * vw as f32 * 2.0).round() as usize;
+                let bar = format!("{}{}", "█".repeat(n / 2), if n % 2 == 1 { "▌" } else { "" });
+                p.put_bg(x0, r.y + 6, &pad(&bar, vw as usize), sap_c(q), GLASS_IN, false);
+            }
         }
-        Some(Wait::Done) => ("done", format!("your turn · {}", board::age(a.wait_age(f.now))), age_c(a.wait_age(f.now))),
-        None => {
-            let ((s, c), _) = status(a, f.now);
-            ("now", s, c)
+        x = put(p, x0 + lab, 6, &format!("{:.0}%", q * 100.0), if q >= 0.75 { ctx_c(q) } else { SEC }, false);
+        x = put(p, x + 1, 6, if q >= 0.75 { "context, nearly full" } else { "context" }, DIM, false) + 3;
+    }
+    let mut more: Vec<(String, Rgb)> = vec![];
+    if let Some(c) = a.cost.filter(|_| f.show_cost) {
+        more.push((format!("≈{}", board::money(c)), SEC));
+    }
+    more.push((format!("{} old", crate::fmt::dur(f.now - a.first)), DIM));
+    for (s, c) in more {
+        if x + len(&s) <= end {
+            x = put(p, x, 6, &s, c, false) + 3;
         }
-    };
-    p.put_bg(x0, y, label, FAINT, bg, false);
-    p.put_bg(x0 + lab, y, &pad(&line, line.chars().count().min(w - lab as usize)), lc, bg, false);
-    y += 1;
-    p.put_bg(x0, y, "last", FAINT, bg, false);
-    let (lm, lmc) = a.last_msg.clone().map(|m| (format!("\"{m}\""), DIM)).unwrap_or_else(|| need("needs data"));
-    p.put_bg(x0 + lab, y, &pad(&lm, lm.chars().count().min(w - lab as usize)), lmc, bg, false);
-    y += 1;
-    p.put_bg(x0, y, "spend", FAINT, bg, false);
-    let run = crate::fmt::dur(f.now - a.first);
-    let sp = match a.cost {
-        Some(c) if f.show_cost => format!("≈{} · {run} running", board::money(c)),
-        _ => format!("{run} running"),
-    };
-    p.put_bg(x0 + lab, y, &pad(&sp, sp.chars().count().min(w - lab as usize)), SEC, bg, false);
-    y += 1;
-    if y < r.y + r.height - 1 {
-        let x = p.put_bg(x0, y, "⏎", SEC, bg, false) + 1;
-        let x = p.put_bg(x, y, "details", FAINT, bg, false) + 3;
-        let x = p.put_bg(x, y, "esc", SEC, bg, false) + 1;
-        p.put_bg(x, y, "close", FAINT, bg, false);
+    }
+    let done = f.b.done(&a.project);
+    let s = format!("✓ {done} today");
+    if done > 0 && x + len(&s) <= end {
+        right(p, 6, &s, CLEAR_T);
+    }
+    // the keys
+    let mut x = x0;
+    let copy = super::resume::command(&a.provider, &a.id).is_some();
+    for (k, what, on) in [("⏎", "details", true), ("y", if f.copied { "copied" } else { "copy resume" }, copy), ("esc", "close", true)] {
+        if on {
+            let lit = k == "y" && f.copied;
+            x = put(p, x, 7, k, if lit { CLEAR_T } else { SEC }, false) + 1;
+            x = put(p, x, 7, what, if lit { CLEAR_T } else { FAINT }, false) + 3;
+        }
     }
 }
