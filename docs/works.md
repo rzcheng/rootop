@@ -1,0 +1,146 @@
+# The Works (view 8)
+
+The Works, or Rootworks, answers one question: which agent needs me, and what is each one doing?
+
+It shows every agent session that is live or was seen in the last hour. In a graphics terminal of 120x38 or more it is a picture: a cutaway under the garden, with each agent in the room of what it does. Any other terminal gets [the board](#the-board), which says the same in text.
+
+The code is `src/ui/works/` (who is here, the list, the board, keys) and `src/ui/lab/rw_*.rs` (the picture). What it reads from the agents' logs is in [tokens.md](tokens.md#privacy-and-cost).
+
+## Design rules
+
+- **Waiting on you is the only loud thing.** In the rooms, warm colour and blinking are kept for agents that wait. Lamps, brass, bees and kilns use cooler tones, so one amber bell is seen from across the room. The agents keep their own colours.
+- **Rooms first, always in the same places.** The layout depends on the window alone, never on who is here. You learn once where the press is.
+- **Nothing you look at is re-sorted.** Newcomers join the end; nobody changes place because someone else did.
+- **Fresh data wins over any animation.** A playful scene ends in the frame its agent has work to do.
+- **No guessing.** A field an agent's log doesn't report says "needs data".
+
+## What the states mean
+
+| State | When |
+|---|---|
+| asking | a tool call waits for your approval, or the agent asked a question |
+| done | it finished its turn; the next move is yours |
+| working | a turn is running |
+| idle | no turn running |
+| napping | idle, and quiet for 20 minutes (`NAP_S`) |
+| stalled | working, but no output for 5 minutes (`STALL_S`) |
+| crashed, rate-limited | its last turn ended that way |
+
+A session leaves an hour after it was last seen (`PRESENT_S`), unless it is working or waiting.
+
+The last two rows are problems, drawn grey and still so that they don't compete with the porch. An agent whose sub-agent is running never counts as stalled.
+
+## The top line
+
+On the left: how many agents, how many need you, the oldest wait, how many ask, and the counts of quiet (stalled), crashed and limited ones. On the right: ≈$ today, and ≈$ per hour (the last 60 minutes, at today's price per token).
+
+## The rooms
+
+| Room | Who is there |
+|---|---|
+| bell porch | agents waiting on you |
+| periscope | web searches and fetches |
+| study | reading and thinking |
+| press | writing and editing files |
+| engine | running commands |
+| hive | running sub-agents |
+| workshop | other work |
+| hot spring | idle |
+| dorm | napping |
+
+How many rooms fit:
+
+| Window | Layout |
+|---|---|
+| 200 columns or more | two floors, all nine rooms (five over four) |
+| narrower, and tall enough to leave 12 rows of sky (about 50 rows) | three floors, all nine rooms |
+| otherwise | two floors, seven rooms: no hive, no dorm, their agents share a room |
+
+Every room keeps its height. Extra rows go to the garden and extra columns go to the rooms. A resize that keeps the same rooms moves nobody to another seat.
+
+Each room is staged in small groups, at two heights or more, with people facing each other across their work. Each seat has one action of its own, and its loop's period varies a little, so no two agents move in step. Props never cover a face.
+
+Everyone breathes, blinks and glances about. Stalled agents doze at their station, with a cobweb after ten minutes. A rate-limited one waits by a pale blue hourglass.
+
+### The porch
+
+The porch is a line you can count.
+
+- Waiters stand in ticket order, number 1 on the left: those asking first, then finished turns, the oldest first within each.
+- The front row and the bench behind it take turns. The bench's faces sit in the gaps between the front row's heads.
+- An agent that asks rings a hand bell. An agent that is done holds up a letter.
+- Those past the numbered places wait by the hatch, and "+N" says how many.
+- The beam above says "N need you · oldest 4m". It counts everyone waiting, drawn or not.
+- Once answered, an agent leaves with a green check over its head.
+
+### The list, the labels and the card
+
+- **The slim list** hangs in the sky, one line per session, those waiting first. It is as tall as it needs to be, up to two fifths of the sky (18 rows at most). Its last line, "+N more", opens all of it over the rooms.
+- **A label** over a worker's head says what it is on, in two or three words cut from the session's title. There is none on the porch, for sessions with no title, or in a room of four or more (unless the worker is picked).
+- **The card** for the picked agent opens in the sky, so it hides no room. It has the branch, context, ask, last message, spend and running time.
+
+A session with no title is called by its project and agent, such as "web-app Codex 2".
+
+### Walking
+
+An agent whose work changes room walks there, along the floors and up the ladders. It leaves at once when the change is clear. Otherwise it moves at most every 12 seconds, toward the room it used most in the last 30. New agents climb down the hatch and finished ones climb out.
+
+### Idle neighbours
+
+Two idle agents seated side by side sometimes do something together: a chat, a drink, a tossed berry, a splashing match, a firefly in a jar (`rw_duo.rs`). Each scene takes 8 to 9 seconds. There is one per room and two in the whole view at a time, with 4 to 12 seconds of rest after each.
+
+Only agents with nothing to do take part. When either one is called away, the scene ends in that frame and the props fade within 0.35 seconds. [motion.md](motion.md#scenes-that-can-be-cut-short) has the rules.
+
+## The machine in the picture
+
+| Part | Shows |
+|---|---|
+| kilns under the rooms | one per CPU core. The clay glows as high as that core's load, and the fire grows with it. Performance cores have tall domes of red clay, efficiency cores small grey pots |
+| memory pipe in the soil | memory in use, by kind |
+| network pipe | bytes per second in and out: the physical interfaces on macOS, everything but loopback on Linux |
+| cistern | swap |
+| engine room flywheel | turns faster with the CPU; its hub shows the GPU |
+| flask at the right end | today's tokens |
+
+The strain level (see [garden.md](garden.md#the-weather-is-the-cpu)) reaches the rooms too: a red underglow from below as it rises, then cracks and embers through the soil when the garden is on fire. At night the rooms go dark and the lamps over occupied seats carry the light.
+
+## The ground
+
+The soil is layered: turf that carries on from the garden's grass, dark humus with hair roots, loam, then stony subsoil. The turf takes the colour of the grass above it, so dawn, dusk, night and fire come down with it. The garden's ground line sets where the soil starts, so the two pictures meet at any window height.
+
+In HD, the rooms and soil are still drawn on the standard grid. They then get a finish at the finer one: lit edges, contact shadows and a faint grain, so they match the HD garden above.
+
+## The board
+
+Terminals without graphics, or smaller than 120x38, get the board:
+
+- **The ticket rail:** everyone waiting on you, in the porch's order. Each ticket has a number, a glyph (`?` asks, `✉` done, `✗` crashed), the name, the project, the ask and its age. The age goes from amber to orange at 5 minutes and red at 10.
+- **The cabinet:** a drawer per agent, grouped by project, in the order they first came. Each has a lamp for its state and a vial of context (yellow from 75%, red from 90%).
+
+Drawers take one line from about 120x40 and two from about 180x52. Smaller windows get the same answers as plain text (`src/ui/works/text.rs`).
+
+## Keys
+
+| Key | Does |
+|---|---|
+| `1`–`9` | pick a ticket |
+| arrows | in the picture, go to whoever stands there; the first press picks whoever has waited longest. On the board, `↑` `↓` step through the drawers |
+| `Tab`, `Shift-Tab` | in the picture, down and up the list while someone is picked; otherwise the next or previous view |
+| click | pick a worker, its name, its line or its drawer |
+| `o` | open or close the whole list |
+| `⏎` | the picked session's details on the Tokens page |
+| `Esc` | let go |
+
+The digits pick tickets here, so use `Tab` to leave the view.
+
+## How it stays affordable
+
+This is the most expensive view: see [what it costs](how-it-works.md#what-it-costs).
+
+- What never moves (soil, walls, furniture) is painted once per layout and kept.
+- Each room's light is kept too, and worked out again only when something it comes from changes.
+- A frame restores only what the last frame drew over, then draws what moves.
+- Only the cells that changed go to the terminal, as a few small images over the first (`Kitty::patched` in `src/ui/kitty.rs`). A change too faint to see waits for a full pass, at most 48 frames away.
+- Calm mode seats everyone and redraws only when what it shows changes.
+
+`tools/worksrun.py` measures a running rootop from the terminal's side: CPU, frames, bytes and key response. It runs on macOS only. The `works_bench` test times a frame. [CONTRIBUTING.md](../CONTRIBUTING.md#see-a-frame-without-a-terminal) has the variables that fix the demo's clock, its crowd and its waiters.
