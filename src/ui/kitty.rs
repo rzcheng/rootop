@@ -39,7 +39,7 @@ impl Caps {
         self.hd && self.graphics && self.cell_w >= 12 && self.cell_h >= 24
     }
     /// Scene density: scene px per today-px. The one place it comes from; fixed at 1 (the layout
-    /// stays at this density; HD (beta) draws its own scene at 2× over it, see `hd_on`).
+    /// stays at this density; HD draws its own scene at 2× over it, see `hd_on`).
     pub fn density(&self) -> i32 {
         1
     }

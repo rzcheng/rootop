@@ -1,4 +1,4 @@
-//! HD (beta) characters and props (round 5), ported from `sprites5.py` (plus `fruit_lit` and
+//! HD characters and props, ported from `sprites5.py` (plus `fruit_lit` and
 //! `dock_lit` from `sprites_hd.py`, `mailbox` and `watering_can` from `hd5.py`).
 //!
 //! Every character is painted into a small sprite buffer (`Spr`), gets ONE crisp 1-px outline round

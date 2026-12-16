@@ -190,7 +190,7 @@ pub struct Inputs<'a> {
     pub portrait: bool,
     /// jars as pictures (a kitty-graphics terminal)
     pub graphics: bool,
-    /// HD (beta): the pictures at 4×8 px a cell, as the alchemy bench (a flask and a vial rack)
+    /// HD: the pictures at 4×8 px a cell, as the alchemy bench (a flask and a vial rack)
     pub hd: bool,
     /// numbers glide between publishes (None: draw the targets)
     pub vals: Option<&'a RefCell<Values>>,
@@ -1365,7 +1365,7 @@ fn jar_cells(p: &mut Pen, (x, y, cols, rows): (u16, u16, u16, u16), f: f32, (bri
     }
 }
 
-// ------------------------------------------------------------------ HD (beta): the alchemy bench
+// ------------------------------------------------------------------ HD: the alchemy bench
 
 /// Alchemical gold: shadow, mid, light, highlight.
 use super::lab::GOLD;
@@ -1422,7 +1422,7 @@ fn hd_gold(inside: Rgb, u: f32, amount: f32, surface: bool, floor: bool) -> Rgb 
     mix(inside, g, amount)
 }
 
-/// HD (beta): today's flask in a `cv` of 4×8 px cells, `h` px tall (36 or more: 4 px of air
+/// HD: today's flask in a `cv` of 4×8 px cells, `h` px tall (36 or more: 4 px of air
 /// under the TODAY label, then a cork, a glass lip and neck, and a round bulb), filled with gold
 /// to `f` (0..1 by height: a usual day fills the bulb, bigger days climb the neck). `uq`: your
 /// usual day, a leaf line across the glass with a tick outside it. Drawn as the Sky Garden's
@@ -1562,7 +1562,7 @@ fn hd_vial(sp: &mut Spr, x0: i32, hh: i32, f: f32, uq: f32, bright: bool, record
     hd_cork(sp, x0 + 1, 0, 6, 3, if record { &WAX } else { &CORK });
 }
 
-/// HD (beta): the week as corked vials in a wooden test-tube rack across a `cv` of 4×8 px
+/// HD: the week as corked vials in a wooden test-tube rack across a `cv` of 4×8 px
 /// cells: a front rail at the vials' necks, a base board, posts at the ends. `vials`: (left wall
 /// x, fill, today, best day, fade).
 fn hd_rack(cv: &mut Canvas, vials: &[(i32, f32, bool, bool, f32)], uq: f32, bg: Rgb, fade: f32) {
@@ -1618,7 +1618,7 @@ fn jar(p: &mut Pen, inp: &Inputs, v: &mut View, x0: u16, y: u16, rows: u16) {
     let q = |v: u64| (v as f64 / cap) as f32;
     let record = d.rank == 1 && d.active >= 2;
     if inp.graphics && inp.hd && rows >= 4 {
-        // HD (beta): the flask at 4×8 px a cell, in the same 7 cells
+        // HD: the flask at 4×8 px a cell, in the same 7 cells
         let bg = page_bg(p);
         let cols = 7u16;
         let cv = &mut v.art.jar;
@@ -1720,7 +1720,7 @@ fn shelf(p: &mut Pen, inp: &Inputs, v: &mut View, x: u16, y: u16, w: u16, rows: 
         .collect();
     let mid = if s == 4 { 2 } else { u16::from(inp.graphics) }; // a jar's middle cell
     if inp.graphics && inp.hd {
-        // HD (beta): corked vials in a test-tube rack, at 4×8 px a cell
+        // HD: corked vials in a test-tube rack, at 4×8 px a cell
         let cv = &mut v.art.shelf;
         let sp = s as i32 * 4; // px a slot
         (cv.pxc, cv.pyr, cv.density) = (4, 8, 2);

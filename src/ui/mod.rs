@@ -12,7 +12,7 @@ pub mod color;
 pub mod garden;
 #[cfg(test)]
 mod golden;
-pub mod hd; // HD (beta): the Sky Garden
+pub mod hd; // HD: the Sky Garden
 pub mod kitty;
 pub mod lab; // the agent lab (Tokens page)
 pub mod lantern;
@@ -208,7 +208,7 @@ pub struct App {
     pub live_cpu: VecDeque<(f64, f32)>,
     /// displayed numbers gliding between data ticks (bars, percentages; see `motion::Values`)
     pub vals: std::cell::RefCell<motion::Values>,
-    /// HD (beta): the Sky Garden's scene (its cached layer, the characters' play)
+    /// HD: the Sky Garden's scene (its cached layer, the characters' play)
     pub hd: hd::Hd,
     /// the Tokens page shows ≈$ value (`[tokens] value`; `$` on that page toggles it)
     pub tok_value: bool,
@@ -372,7 +372,7 @@ impl App {
         if self.calm { self.tick_secs.max(1.0) } else { self.tick_secs }
     }
 
-    /// HD (beta): the Sky Garden draws the garden at 4×8 scene px per cell. The layout (beds,
+    /// HD: the Sky Garden draws the garden at 4×8 scene px per cell. The layout (beds,
     /// labels, the HUD) stays in standard kitty px (2×4); the scene maps it at 2×.
     pub fn hd(&self) -> bool {
         self.caps.hd_on()
@@ -1908,7 +1908,7 @@ pub fn record(cfg: Config, view: usize, cols: u16, rows: u16, secs: f64, fps: f6
         app.caps.cell_w = 10;
         app.caps.cell_h = 20;
         if app.caps.hd {
-            // HD (beta): a Retina-sized cell, so the Sky Garden is on (4×8 scene px per cell)
+            // HD: a Retina-sized cell, so the Sky Garden is on (4×8 scene px per cell)
             (app.caps.cell_w, app.caps.cell_h) = (14, 34);
         }
     }

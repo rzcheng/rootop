@@ -1,4 +1,4 @@
-//! HD (beta) drawing core: colour helpers, the light rig, a paint target shared by the frame
+//! HD drawing core: colour helpers, the light rig, a paint target shared by the frame
 //! canvas and the 8-bit cached layers, and the sprite buffer every character is drawn through
 //! (one crisp 1-px outline round its whole silhouette, the face painted after it).
 //!
@@ -423,7 +423,7 @@ impl Light {
         let hi = mix(lt, mix(WHITE, self.m.key, 0.2), 0.65);
         [sh, md, lt, hi]
     }
-    /// Round 4's character shade (fruit): keeps 42% of its own colour by day, 20% at night.
+    /// The character shade (fruit): keeps 42% of its own colour by day, 20% at night.
     pub fn char_shade(&self, base: Rgb, diff: f32) -> Rgb {
         let lit = self.shade(base, 0.3 + 0.7 * diff, 1.0, 1.0);
         mix(lit, base, if self.m.night() { 0.2 } else { 0.42 })

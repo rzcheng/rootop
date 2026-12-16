@@ -1,4 +1,4 @@
-// ================================================================ ROUND 4: the Isle (one scene: machine + agents)
+// ================================================================ the Isle (one scene: machine + agents)
 fn wppm(cv: &Canvas, p: &std::path::Path) { let mut out = format!("P6\n{} {}\n255\n", cv.w, cv.h).into_bytes(); out.extend(cv.px.iter().flat_map(|p| p.map(|v| v.clamp(0.0, 255.0) as u8))); std::fs::write(p, out).unwrap(); }
 #[test]
 #[ignore]

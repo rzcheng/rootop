@@ -406,7 +406,7 @@ pub(crate) fn garden_strip(buf: &mut Buffer, area: Rect, app: &mut App, rows: u1
     if app.layout_rows != app.garden_rows && !app.rw.on {
         app.layout(app.term.0 as i32);
     }
-    // HD (beta): the Sky Garden draws 4×8 px a cell; the layout stays in 2×4 px
+    // HD: the Sky Garden draws 4×8 px a cell; the layout stays in 2×4 px
     let hd = app.hd();
     let (cpx, cpy) = if hd { (pxc * 2, pyr * 2) } else { (pxc, pyr) };
     app.cv.pxc = cpx;

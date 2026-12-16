@@ -519,7 +519,7 @@ pub fn draw_bed(cv: &mut Canvas, tr: &Trails, project: &str, sp: &Spots, t: f64,
     }
 }
 
-/// HD (beta): a working bee described for the Sky Garden (what `draw_bed` paints, as actors).
+/// HD: a working bee described for the Sky Garden (what `draw_bed` paints, as actors).
 #[allow(clippy::too_many_arguments)]
 fn record_bed(cv: &mut Canvas, f: &Flight, sp: &Spots, k: usize, (x, y): (f32, f32), settled: bool, t: f64, tau: f64) {
     use super::canvas::Actor;

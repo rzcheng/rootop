@@ -196,7 +196,7 @@ pub fn draw(cv: &mut Canvas, c: &Call, (x, y, u, travel): (f32, f32, f32, f64), 
     }
 }
 
-/// HD (beta): the call bee described for the Sky Garden (what `draw` paints, as an actor).
+/// HD: the call bee described for the Sky Garden (what `draw` paints, as an actor).
 fn record(cv: &mut Canvas, c: &Call, (x, y, u, travel): (f32, f32, f32, f64), outward: f32, t: f64) {
     use super::canvas::Actor;
     let id = super::motion::key(&[c.sid.as_bytes(), b"bee"]);

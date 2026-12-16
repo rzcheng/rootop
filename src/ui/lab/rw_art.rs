@@ -1,4 +1,4 @@
-// ================================================================ ROUND 4: the Rootworks — the cutaway and its rooms
+// ================================================================ the Rootworks — the cutaway and its rooms
 /// what a frame needs to know
 struct Cx<'a> { t0: f64, rw: &'a Rw, sim: &'a Sim, ags: &'a [Ag], ats: &'a [At], m: &'a Mach, t: f64, ask: usize, turn: usize, oldest: f64, subs: u16, /** whose lines are on the slate (seed, seat) and how far, 0 to 1 */ chalk: (u32, usize, f32), /** scenes between two idle workers */ duos: &'a [Duo], /** how each worker is (the live scene's; none in the mock) */ mood: &'a [Mood] }
 impl<'a> Cx<'a> {
