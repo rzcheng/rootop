@@ -73,6 +73,7 @@ fn short_state(a: &board::Agent, now: f64) -> (String, Rgb) {
         return (format!("{} {age}", if ask { "asks" } else { "done" }), age_c(a.wait_age(now)));
     }
     match &a.prob {
+        _ if a.put_off.is_some() => (board::now_at(a), SOFT),
         Prob::Crashed(_) => (format!("crashed {age}"), CRASH_T),
         Prob::Limited(_) => ("limited".into(), LIMIT_T),
         Prob::Stalled(_) => (format!("quiet {age}"), SOFT),

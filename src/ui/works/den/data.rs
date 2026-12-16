@@ -68,7 +68,7 @@ impl<'a> Facts<'a> {
     /// When it was at work, as far as its log tells: see [`turns`].
     pub fn turns(&self) -> Vec<(f64, f64)> {
         // (one that asks you something stopped when it asked)
-        let till = if self.a.waiting().is_some() { self.a.since } else { self.now };
+        let till = if self.a.waiting().is_some() || self.a.put_off.is_some() { self.a.since } else { self.now };
         self.story.map_or(vec![], |st| turns(st, till))
     }
 
@@ -296,6 +296,9 @@ pub fn turns(st: &Story, till: f64) -> Vec<(f64, f64)> {
 /// What stands at the top: the state, and how long.
 pub fn headline(f: &Facts) -> (String, String) {
     let a = f.a;
+    if let Some(s) = a.put_off {
+        return ("put off by you".into(), format!("{} more", board::age(s)));
+    }
     let age = board::age(board::now_for(a, f.now));
     let s = match (a.waiting(), &a.prob) {
         (Some(Wait::Ask), _) => "asks you",
@@ -326,7 +329,9 @@ pub fn matter(f: &Facts) -> Matter {
     let a = f.a;
     let plain = |verb: &str, what: &str| Matter { verb: verb.into(), what: what.into(), why: None, options: vec![] };
     let ask = f.story.and_then(|s| s.ask.as_ref());
-    match (a.waiting(), &a.prob) {
+    // (put off: it is out of the line, but still asks what it asked)
+    let late = a.put_off.is_some() && (ask.is_some() || a.ask.is_some());
+    match (a.waiting().or(late.then_some(Wait::Ask)), &a.prob) {
         (Some(Wait::Ask), _) => match (ask, &a.ask) {
             (Some(k), _) => Matter {
                 verb: if k.verb == "asks" { String::new() } else { k.verb.clone() },
