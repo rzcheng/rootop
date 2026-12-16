@@ -77,6 +77,8 @@ value = true     # false: the Tokens page starts without ≈$ value
 
 **The Works also shows a few short lines** per session: its title (or first prompt), the tool call it waits on, its git branch, the first line of its last message, and whether its last turn ended in an error. These are read only for sessions written in the last hour, cut to 96 characters, and held in memory while the session is on the board (`src/tokens/peek.rs`).
 
+**An agent's own page** (`⏎` in the Works) also tells the session's last steps: your prompts, its tool calls with their times, the files it changed with line counts, its to-do list and its helpers. They are kept in memory only, for sessions written in the last hour: at most 400 steps, each text cut to 300 characters (`src/tokens/story.rs`).
+
 **The cache** is `~/.cache/rootop/tokens-v3.json`, readable only by you. It holds:
 
 - tokens per local hour for the last 5 weeks, and daily totals beyond that;
@@ -89,7 +91,7 @@ It is safe to delete, and rootop rebuilds it from the logs that still exist.
 
 - The first run reads the existing logs in the background, at no more than about 15% of one core.
 - After that only the bytes added since last time are read: every 2 seconds for logs in use, every 5 minutes for a look at all of them.
-- The Works' lines come from the last 192 KB of a log, again only when it grew.
+- The Works' lines come from the last 192 KB of a log, again only when it grew. An agent's steps come from its last 3 MB the first time, then only from what was added.
 
 **History:** Claude Code deletes transcripts after 30 days by default (`cleanupPeriodDays` in its settings). rootop keeps the daily totals it has read, so its history can reach further back than the logs.
 

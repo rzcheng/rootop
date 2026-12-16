@@ -18,6 +18,7 @@ use serde::Deserialize;
 use serde_json::Value;
 use std::collections::{HashMap, HashSet};
 use std::io::{BufRead, Read, Seek, SeekFrom};
+use std::sync::Arc;
 
 /// Longest kept string, in characters.
 pub const MAX: usize = 96;
@@ -40,6 +41,8 @@ pub struct Peek {
     pub last_msg: Option<String>,
     /// the newest turn ended in an API error
     pub fail: Option<Fail>,
+    /// its steps, files, to-dos: for its own page (see `story.rs`)
+    pub story: Option<Arc<super::story::Story>>,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -195,9 +198,10 @@ fn is_prompt(text: &str) -> bool {
     !t.is_empty() && !["<", "Caveat:", "[Request interrupted", "# AGENTS.md instructions"].iter().any(|p| t.starts_with(p))
 }
 
-/// The opening line of the first typed prompt in a message's content: a string, or blocks (those
-/// that only carry instructions are passed over). Codex lists attached files before the request.
-fn prompt_of(content: &Value) -> Option<String> {
+/// The opening line of the first typed prompt in a message's content (with a `most` above [`MAX`]:
+/// all of it, cut at that): a string, or blocks (those that only carry instructions are passed
+/// over). Codex lists attached files before the request.
+pub(super) fn prompt_of(content: &Value, most: usize) -> Option<String> {
     let texts: Vec<&str> = match content {
         Value::String(s) => vec![s],
         Value::Array(bs) => bs.iter().filter_map(|b| b.get("text")?.as_str()).collect(),
@@ -205,7 +209,7 @@ fn prompt_of(content: &Value) -> Option<String> {
     };
     let t = texts.into_iter().find(|t| is_prompt(t))?;
     let t = t.split_once("\n## My request:\n").map_or(t, |s| s.1);
-    Some(one_line(first_line(t), MAX)).filter(|t| !t.is_empty())
+    Some(one_line(if most > MAX { t } else { first_line(t) }, most)).filter(|t| !t.is_empty())
 }
 
 /// The session's title or first real prompt, if this line of a Claude log is one.
@@ -217,7 +221,7 @@ fn claude_first_prompt(line: &str) -> Option<String> {
         return None;
     }
     let l = serde_json::from_str::<CLine>(line).ok().filter(|l| !l.meta && !l.compact)?;
-    prompt_of(&l.message?.content)
+    prompt_of(&l.message?.content, MAX)
 }
 
 const YOURS: &str = "\"type\":\"custom-title\"";
@@ -367,7 +371,7 @@ fn codex_first_prompt(line: &str) -> Option<String> {
         return None;
     }
     let v = serde_json::from_str::<Value>(line).ok()?;
-    (*v.get("type")? == "response_item").then(|| prompt_of(v.pointer("/payload/content")?))?
+    (*v.get("type")? == "response_item").then(|| prompt_of(v.pointer("/payload/content")?, MAX))?
 }
 
 /// Peek at a Codex rollout: the branch from its `session_meta`, the last agent message, the
@@ -456,7 +460,7 @@ pub fn gemini(path: &str, seen: Seen) -> Peek {
         return p.clone();
     }
     let doc = std::fs::read(path).ok().and_then(|b| serde_json::from_slice::<Doc>(&b).ok());
-    Peek { title: doc.and_then(|d| d.messages.iter().filter(|m| m.ty == "user").find_map(|m| prompt_of(&m.content))), ..Default::default() }
+    Peek { title: doc.and_then(|d| d.messages.iter().filter(|m| m.ty == "user").find_map(|m| prompt_of(&m.content, MAX))), ..Default::default() }
 }
 
 #[cfg(test)]
