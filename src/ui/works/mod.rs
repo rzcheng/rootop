@@ -17,6 +17,9 @@
 //! - **the scene answers** ([`play`]): `/` finds someone, `s` puts a waiting one off, `w` lights only
 //!   those who need you, things say what they are, and some keys are only for fun (`?` lists them).
 //!
+//! - **the sky** ([`sky`]): the Sky Garden, or (`s`) the projects as islands, as a great tree's
+//!   boughs or as a railway.
+//!
 //! Elsewhere, the board ([`draw`]): the ticket rail (everyone waiting, oldest first) over the
 //! cabinet (a drawer per agent, by project: its lamp, its vial of context, its name, what it is
 //! doing). Below 120x38 that becomes text ([`text`]). Motion is on the clock; calm mode draws
@@ -33,6 +36,7 @@ mod plaques;
 pub mod play;
 pub mod resume;
 mod rooms;
+pub mod sky;
 mod tags;
 mod text;
 mod wood;
@@ -54,6 +58,8 @@ const LAMP_FADE: f64 = 0.4;
 const LIST_GROW: f64 = 0.35;
 /// How long the card says "copied", in seconds.
 const COPIED: f64 = 2.5;
+/// The sky shows the projects from this many rows up.
+const SKY_MIN: i32 = 12;
 
 /// The view's own state (kept on the App).
 pub struct View {
@@ -93,6 +99,11 @@ pub struct View {
     /// whose resume command was copied, and when
     copied: Option<(String, f64)>,
     away: away::Away,
+    /// what the sky over the rooms shows
+    pub sky: sky::Sky,
+    /// what it drew: the floor (std px), the list's place, the signs
+    #[cfg(test)]
+    pub sky_out: (i32, Rect, sky::Out),
     /// the Rootworks scene, between frames; whether it was drawn last
     live: rw::Live,
     scene: bool,
@@ -135,6 +146,9 @@ impl Default for View {
             t: 0.0,
             copied: None,
             away: Default::default(),
+            sky: Default::default(),
+            #[cfg(test)]
+            sky_out: Default::default(),
             live: rw::Live::default(),
             scene: false,
             play: Default::default(),
@@ -163,6 +177,11 @@ impl View {
         self.focus = project;
         // (the list is in its new order at once: you asked for it)
         self.rows.clear();
+    }
+
+    /// As the app opens it, with the sky chosen last time (`keep`: not in the demo).
+    pub fn open(keep: bool) -> View {
+        View { sky: sky::Sky::open(keep), ..View::default() }
     }
 }
 
@@ -485,6 +504,37 @@ pub fn draw(p: &mut Pen, inp: &Inputs, v: &mut View) {
                 v.art.px[d..d + n].copy_from_slice(&sc.px[s0..s0 + n]);
             }
         }
+        // the projects in the sky
+        let mut sky_hits = vec![];
+        if v.sky.kind != sky::Kind::Garden && z.garden_rows() >= SKY_MIN {
+            let mut sub = Pen { buf: &mut *p.buf, area: pic, pal: p.pal, fade: p.fade };
+            let rows = z.garden_rows();
+            let l = sky::light(inp.hour, inp.mach.heat, v.art.w, rows * 4 * k);
+            let f = sky::Frame {
+                b: &b,
+                t: if inp.calm { 0.0 } else { inp.t },
+                calm: inp.calm,
+                show_cost: inp.show_cost,
+                focus,
+                show: 1.0 - v.live.play.bare,
+                k,
+                w: w as i32,
+                right: if w >= 170 { w as i32 - 48 } else { w as i32 - 34 },
+                sky: rows,
+                ground: z.crust,
+                floor: z.crust - 26,
+                list: rooms::list_rect(w, rows as u16, b.agents.len()),
+                card: rooms::card_at(w, rows as u16),
+                picked: sel.is_some() && !v.all,
+                l: &l,
+            };
+            let mut out = v.sky.draw(&mut sub, &mut v.art, &f);
+            sky_hits.append(&mut out.hits);
+            #[cfg(test)]
+            {
+                v.sky_out = (f.floor, f.list, out);
+            }
+        }
         // a picture of it, if one is being taken; light only on some of it; its words, unless
         // they are away
         v.play.expose(&v.art, inp.hd);
@@ -565,6 +615,10 @@ pub fn draw(p: &mut Pen, inp: &Inputs, v: &mut View) {
                 let u = v.away.show(inp.t, inp.calm);
                 rooms::note(&mut sub, &mut px, &f, &n, r, inp.show_cost, u);
             }
+        }
+        // (what is drawn over the sky comes first)
+        if !v.all {
+            hits.append(&mut sky_hits);
         }
         if let Some((i, r, _)) = card {
             // (round its body where it is drawn: up in its berth, not at the bunk's foot)
@@ -688,7 +742,9 @@ pub fn draw_view(buf: &mut Buffer, area: Rect, app: &mut App, fade: f32) {
     if let Some(z) = z {
         let (cols, _) = z.cells();
         let rows = z.garden_rows() as u16;
+        sky::set_no_islets(rows as i32 >= SKY_MIN && app.works.sky.kind == sky::Kind::Islands);
         crate::ui::views::garden_strip(buf, Rect { y: area.y + 1, height: rows, width: cols as u16, ..area }, app, rows);
+        sky::set_no_islets(false);
         app.garden_rect = None;
     }
     // --demo: a made-up crowd of 30 (the summary's own two sessions are too few to show the board);
@@ -836,6 +892,11 @@ pub fn key(v: &mut View, code: KeyCode) -> Key {
         KeyCode::Char('n') => next_need(v),
         KeyCode::Char('y') => copy(v),
         KeyCode::Char('f') => next_project(v),
+        // (only where there is a sky over rooms)
+        KeyCode::Char('i') if v.garden_on => {
+            v.sky.turn();
+            Key::Flash(format!("the sky: {}", v.sky.kind.title()))
+        }
         KeyCode::Char(c @ '1'..='9') => {
             let n = c as usize - '0' as usize;
             match v.tickets.get(n - 1) {

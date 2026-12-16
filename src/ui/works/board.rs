@@ -131,7 +131,6 @@ pub struct Group {
 /// A project in the sky: its agents here, and what they finished today. It stays for the day, also
 /// once nobody is left on it.
 #[derive(Clone, Debug, PartialEq)]
-#[allow(dead_code)] // (for the sky over the rooms)
 pub struct Plot {
     pub name: String,
     /// its colour ([`super::hues::pair`])
@@ -151,7 +150,6 @@ pub struct Plot {
 
 /// A finished turn, and whose it was, while that agent is here.
 #[derive(Clone, Debug, PartialEq)]
-#[allow(dead_code)] // (for the sky over the rooms)
 pub struct Fin {
     /// when it ended (unix secs), how long it took
     pub end: f64,
@@ -189,7 +187,6 @@ pub struct Board {
     pub agents: Vec<Agent>,
     pub groups: Vec<Group>,
     /// every project with an agent here or work finished today, in the order they first came
-    #[allow(dead_code)] // (for the sky over the rooms)
     pub plots: Vec<Plot>,
     /// the rail: indices into `agents`
     pub tickets: Vec<usize>,
