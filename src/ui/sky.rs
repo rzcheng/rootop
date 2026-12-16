@@ -253,6 +253,10 @@ pub fn forced_look() -> Option<u8> {
     (i >= 0).then_some(i as u8)
 }
 
+/// Gardens under this many px tall fly the compact form (HD's `wyrm::COMPACT_H`, in standard px:
+/// a standard px is two HD px tall), so the Seedwyrm keeps the same share of the garden in both.
+pub const COMPACT_H: i32 = crate::ui::hd::wyrm::COMPACT_H / 2;
+
 /// How many looks the Seedwyrm takes turns with.
 pub const N_LOOKS: u8 = LOOKS.len() as u8;
 
@@ -310,9 +314,8 @@ struct Body {
     y1: i8,
     x0: i8,
     x1: i8,
-    /// the seed sits `jy` below the lane (the body's middle rides a row above it, or a short
-    /// garden's two rows below the lane, just under the pills)
-    jy: f32,
+    /// the body's middle row, relative to the seed (see `jaw`)
+    mid: f32,
 }
 
 fn bodies() -> &'static [[Body; 2]; LOOKS.len()] {
@@ -328,16 +331,17 @@ fn bodies() -> &'static [[Body; 2]; LOOKS.len()] {
                 let (x0, x1) = (px.iter().map(|p| p.0).min().unwrap_or(0), px.iter().map(|p| p.0).max().unwrap_or(0));
                 let mid = (y0 as f32 + y1 as f32) * 0.5;
                 let at = at.map(|(x, y)| (x - ax as f32, y - ay as f32));
-                Body { px, at, y0, y1, x0, x1, jy: if s == 1 { (2.0 - mid).round() } else { (-1.0 - mid).round() } }
+                Body { px, at, y0, y1, x0, x1, mid }
             })
         })
     })
 }
 
 /// Where the carried seed sits relative to the head point (x left, y down): it lets go when it is
-/// over the bed, so the falling seed starts exactly where it was carried.
-fn jaw(look: u8, small: bool) -> (f32, f32) {
-    (3.0, bodies()[look as usize][small as usize].jy)
+/// over the bed, so the falling seed starts exactly where it was carried. The body's middle rides
+/// a row above the lane, or (a short garden's) two rows below it, just under the pills.
+fn jaw(look: u8, compact: bool, short: bool) -> (f32, f32) {
+    (3.0, ((if short { 2.0 } else { -1.0 }) - bodies()[look as usize][compact as usize].mid).round())
 }
 
 /// What a flight needs to know this frame.
@@ -349,8 +353,11 @@ pub struct WyrmIn<'a> {
     pub md: Mood,
     pub gy: i32,
     pub beds: &'a [f32],
-    /// a short garden: the 6-px form, flying just under the pills and in front of the sprouts
+    /// a short garden: flying just under the pills and in front of the sprouts
     pub small: bool,
+    /// the 6-px form: a short garden's, and any garden under `COMPACT_H` px (where HD flies its
+    /// compact form too, so the Seedwyrm keeps the same share of the garden in both)
+    pub compact: bool,
     /// 1, or falling to 0 when a storm cut its flight short (it fades into the sky)
     pub vis: f32,
 }
@@ -377,11 +384,13 @@ pub fn wyrm(cv: &mut Canvas, w: &WyrmIn, lane: &Lane, f: &Flight, seeds: bool, h
     if GHOST.with(|g| g.get()) {
         return;
     }
-    let (small, look) = (w.small, w.look.min(N_LOOKS - 1));
-    let (jx, jy) = jaw(look, small);
+    let (small, compact, look) = (w.small, w.compact, w.look.min(N_LOOKS - 1));
+    let (jx, jy) = jaw(look, compact, small);
     let el = w.u * w.dur;
     let pos = |u: f32| -> (f32, f32) {
         let x = f.x(u);
+        // (the scene time at `u`: the bob is where it was then, so a seed lets go from it)
+        let lift = if compact { 0.0 } else { bob(look, w.t - (el - u * w.dur) as f64) };
         let mut y = if small {
             lane.pill_bottom.max(1.0) + 1.5 + (x * 0.16 + 1.0).sin() * 0.8
         } else if x < lane.dock_x - 7.0 {
@@ -390,6 +399,7 @@ pub fn wyrm(cv: &mut Canvas, w: &WyrmIn, lane: &Lane, f: &Flight, seeds: bool, h
             // it sets off from up in the leaves and glides down out of the crown
             lane.y(x) - 6.0 * lane.ky * smooth(lane.crown_x0 - 4.0, lane.crown_x0 + 22.0, x)
         };
+        y += lift;
         // a little swoop down over each bed it seeds
         for &bx in w.beds {
             let d = (x - jx - bx) / 9.0;
@@ -397,7 +407,7 @@ pub fn wyrm(cv: &mut Canvas, w: &WyrmIn, lane: &Lane, f: &Flight, seeds: bool, h
         }
         // under the sun (or moon): dip below its disc rather than cross it (a short garden has
         // no sky under it: there the wyrm passes behind the disc)
-        let b = &bodies()[look as usize][small as usize];
+        let b = &bodies()[look as usize][compact as usize];
         let (sx, sy, sr) = lane.sun;
         if sr > 0.0 && !small {
             let top = y + jy + b.y0 as f32;
@@ -438,8 +448,8 @@ pub fn wyrm(cv: &mut Canvas, w: &WyrmIn, lane: &Lane, f: &Flight, seeds: bool, h
 
 /// The wyrm itself this frame: its face, how visible it is, and where.
 fn draw_body(cv: &mut Canvas, w: &WyrmIn, lane: &Lane, look: u8, (hx, hy): (f32, f32), drop_el: &dyn Fn(f32) -> f32, hide: &dyn Fn(i32, i32) -> bool) {
-    let small = w.small;
-    let (jx, jy) = jaw(look, small);
+    let compact = w.compact;
+    let (jx, jy) = jaw(look, compact, w.small);
     let el = w.u * w.dur;
     let carrying = w.beds.iter().any(|&bx| el < drop_el(bx));
     // the face: a glance down at the bed it is about to seed, a happy squint once it has, a
@@ -457,7 +467,7 @@ fn draw_body(cv: &mut Canvas, w: &WyrmIn, lane: &Lane, look: u8, (hx, hy): (f32,
     };
     // it slips out of the crown, fading in as its head clears the crown's edge (so nothing pops
     // where the leaves end)
-    let lead = hx - jx + bodies()[look as usize][small as usize].x0 as f32;
+    let lead = hx - jx + bodies()[look as usize][compact as usize].x0 as f32;
     let vis = w.vis.clamp(0.0, 1.0) * smooth(0.0, 0.7, el) * smooth(lane.crown_x0 + 6.0, lane.crown_x0 - 12.0, lead);
     // behind the tree it is deeper in the haze: parts still behind it are faint, so nothing
     // flickers through the gaps between its limbs and hanging vines
@@ -473,7 +483,7 @@ fn draw_body(cv: &mut Canvas, w: &WyrmIn, lane: &Lane, look: u8, (hx, hy): (f32,
     } else {
         1.0
     };
-    draw_look(cv, look, small, (hx - jx, hy + jy), w.t, w.md, (face, glint), carrying, vis, hide, &depth);
+    draw_look(cv, look, compact, (hx - jx, hy + jy), w.t, w.md, (face, glint), carrying, vis, hide, &depth);
 }
 
 #[derive(Clone, Copy, PartialEq)]
@@ -593,29 +603,38 @@ fn samara(g: &mut Grid, root: (f32, f32), ang: f32, len: f32, wid: f32, ch: [u8;
     }
 }
 
-/// The wing beat: two slow beats, then a glide (a continuous angle; the tip moves under two
-/// pixels a frame).
-fn beat(t: f64, p: f32) -> f32 {
-    let c = 2.0 * p + 0.9;
-    let ph = (t as f32).rem_euclid(c);
-    if ph < 2.0 * p { (TAU * ph / p).sin() } else { 0.0 }
+/// The wing beat: four beats of 0.9 s, then a short glide (a continuous angle; the tip moves
+/// under two pixels a frame at 16 fps). -1 the wings down, 1 up. The compact form's tiny wings
+/// beat twice, slowly (1.3 s), then glide: a faster stroke would jump them a pixel at a time.
+fn beat(t: f64, small: bool) -> f32 {
+    let (n, p, glide) = if small { (2.0, 1.3, 0.9) } else { (4.0, 0.9, 0.6) };
+    let ph = (t as f32).rem_euclid(n * p + glide);
+    if ph < n * p { (TAU * ph / p).sin() } else { 0.0 }
+}
+
+/// How far the body sits below its lane this moment (px): the winged looks lift on each
+/// downstroke; the others ride a slow swell (the kite on the wind, the noodle and the wisp
+/// on their own undulation). The compact form only floats along its lane.
+fn bob(look: u8, t: f64) -> f32 {
+    match LOOKS[look as usize].name {
+        "mochi" | "acorn" => 0.8 * beat(t, false),
+        _ => 0.7 * (TAU * (t as f32 / 1.7).fract()).sin(),
+    }
 }
 
 /// A ribbon body from `at` trailing right, a slow wave running down it (the Noodle).
 fn ribbon(g: &mut Grid, at: (f32, f32), t: f64, small: bool) {
-    let (n, amp, k) = if small { (11, 0.7, 0.45) } else { (30, 1.6, TAU / 18.0) };
+    let (n, amp, k) = if small { (11, 0.7, 0.45) } else { (20, 1.2, TAU / 13.0) };
     let ph = t as f32 * 2.4;
-    let cy = |i: i32| at.1 + amp * (i as f32 / if small { 3.0 } else { 8.0 }).min(1.0) * (i as f32 * k - ph).sin();
+    let cy = |i: i32| at.1 + amp * (i as f32 / if small { 3.0 } else { 6.0 }).min(1.0) * (i as f32 * k - ph).sin();
     let x0 = at.0.round() as i32;
     for i in 0..n {
         let f = i as f32 / n as f32;
         let th = if small {
             if f < 0.6 { 2 } else { 1 }
-        } else if f < 0.3 {
-            4
-        } else if f < 0.7 {
+        } else if f < 0.4 {
             3
-        } else if f < 0.9 {
+        } else if f < 0.85 {
             2
         } else {
             1
@@ -635,17 +654,15 @@ fn ribbon(g: &mut Grid, at: (f32, f32), t: f64, small: bool) {
             g.put(x0 + i, top + r, ch);
         }
         // leaf fins along the back, sweeping back
-        if !small && i % 7 == 3 && (0.1..0.85).contains(&f) {
+        if !small && i % 6 == 3 && (0.1..0.8).contains(&f) {
             g.put(x0 + i, top - 1, b'g');
-            g.put(x0 + i + 1, top - 2, b'g');
-            g.put(x0 + i + 2, top - 2, b'i');
+            g.put(x0 + i + 1, top - 2, b'i');
             g.put(x0 + i + 1, top - 1, b'G');
         }
     }
     // the tail leaf
     let (x, y) = (x0 + n, cy(n).round() as i32 + if small { 1 } else { 0 });
-    let tip: &[(i32, i32, u8)] =
-        if small { &[(0, 0, b'g'), (1, -1, b'g')] } else { &[(0, 0, b'G'), (1, -1, b'g'), (1, 0, b'g'), (2, -1, b'i'), (2, 0, b'g'), (3, -1, b'g')] };
+    let tip: &[(i32, i32, u8)] = if small { &[(0, 0, b'g'), (1, -1, b'g')] } else { &[(0, 0, b'G'), (1, -1, b'g'), (1, 0, b'g'), (2, -1, b'i')] };
     for &(dx, dy, ch) in tip {
         g.put(x + dx, y + dy, ch);
     }
@@ -655,13 +672,13 @@ fn ribbon(g: &mut Grid, at: (f32, f32), t: f64, small: bool) {
 fn kite_tail(g: &mut Grid, at: [(f32, f32); 2], t: f64, small: bool) {
     let ph = t as f32 * 2.2;
     let (sx, sy) = at[0];
-    let n = if small { 9 } else { 24 };
+    let n = if small { 9 } else { 16 };
     let y = |i: i32| -> i32 {
         let i = i as f32;
         if small {
             (sy + 0.7 * (i * 0.45 - ph).sin() * (i / 3.0).min(1.0)).round() as i32
         } else {
-            (sy + i * 0.1 + 1.5 * (i * 0.38 - ph).sin() * (i / 4.0).min(1.0)).round() as i32
+            (sy + i * 0.08 + 1.1 * (i * 0.5 - ph).sin() * (i / 3.0).min(1.0)).round() as i32
         }
     };
     let x0 = sx.round() as i32;
@@ -673,7 +690,7 @@ fn kite_tail(g: &mut Grid, at: [(f32, f32); 2], t: f64, small: bool) {
         g.put(x0 + n + 1, y(n) - 1, b'Y');
         return;
     }
-    for (k, big) in [(7, true), (14, true), (20, false)] {
+    for (k, big) in [(5, true), (10, false), (14, false)] {
         let (x, yy) = (x0 + k, y(k));
         let cells: &[(i32, i32, u8)] = if big {
             &[(0, -1, b'Y'), (-1, -2, b'd'), (0, -2, b'Y'), (1, -2, b'Y'), (1, -1, b'd'), (-1, -1, b'd'), (0, 1, b'd'), (1, 1, b'o'), (-1, 1, b'o')]
@@ -690,9 +707,9 @@ fn kite_tail(g: &mut Grid, at: [(f32, f32); 2], t: f64, small: bool) {
     }
     // the whisker streams back from the kite's top corner
     let (wx, wy) = at[1];
-    for i in 0..9 {
+    for i in 0..6 {
         let fi = i as f32;
-        g.put(wx.round() as i32 + i, (wy + fi * 0.3 + 0.9 * (fi * 0.7 - ph - 1.0).sin() * (fi / 3.0).min(1.0)).round() as i32, b'x');
+        g.put(wx.round() as i32 + i, (wy + fi * 0.3 + 0.7 * (fi * 0.8 - ph - 1.0).sin() * (fi / 2.0).min(1.0)).round() as i32, b'x');
     }
 }
 
@@ -700,12 +717,12 @@ fn kite_tail(g: &mut Grid, at: [(f32, f32); 2], t: f64, small: bool) {
 /// thickness and only shifts whole pixels (a sub-pixel edge would flicker).
 fn plume(g: &mut Grid, at: (f32, f32), t: f64, small: bool) {
     let ph = t as f32 * 2.0;
-    let (n, r0) = if small { (6, 1.3) } else { (20, 3.6) };
+    let (n, r0) = if small { (6, 1.3) } else { (10, 2.4) };
     let x0 = at.0.round() as i32;
     for i in 0..n {
         let fi = i as f32;
         let r = (r0 * (1.0 - fi / n as f32).powf(0.8) + 0.4).round().max(if i + 3 < n { 1.0 } else { 0.0 }) as i32;
-        let cy = at.1 + if small { 0.5 * (fi * 0.6 - ph).sin() } else { 1.3 * (fi * 0.33 - ph).sin() * (fi / 6.0).min(1.0) - fi * 0.12 };
+        let cy = at.1 + if small { 0.5 * (fi * 0.6 - ph).sin() } else { 1.0 * (fi * 0.45 - ph).sin() * (fi / 4.0).min(1.0) - fi * 0.12 };
         let c = cy.round() as i32;
         for dy in -r..=r {
             // a feathery fringe: every other column is a pixel shorter at the edge
@@ -744,8 +761,8 @@ fn draw_look(
     let hot = md.hot;
     // behind the body: the far wing, the ribbon, the string, the plume
     match lk.name {
-        "mochi" if !small => leaf(&mut g, a[1], 30.0 + 38.0 * beat(t + 0.12, 1.3), 7.0, 2.0, *b"Qqq"),
-        "acorn" if !small => samara(&mut g, a[1], 40.0 + 32.0 * beat(t + 0.12, 1.3), 7.0, 2.4, *b"KVR"),
+        "mochi" if !small => leaf(&mut g, a[1], 30.0 + 40.0 * beat(t + 0.08, false), 5.5, 1.6, *b"Qqq"),
+        "acorn" if !small => samara(&mut g, a[1], 40.0 + 34.0 * beat(t + 0.08, false), 5.5, 1.9, *b"KVR"),
         "noodle" => ribbon(&mut g, a[0], t, small),
         "kite" => kite_tail(&mut g, a, t, small),
         "puff" => plume(&mut g, a[0], t, small),
@@ -771,12 +788,12 @@ fn draw_look(
     // in front: the near wing
     match lk.name {
         "mochi" => {
-            let (len, wid) = if small { (4.0, 1.1) } else { (8.0, 2.4) };
-            leaf(&mut g, a[0], 20.0 + 38.0 * beat(t, 1.3), len, wid, *b"Ggi");
+            let (len, wid) = if small { (4.0, 1.1) } else { (6.0, 2.0) };
+            leaf(&mut g, a[0], 20.0 + 40.0 * beat(t, small), len, wid, *b"Ggi");
         }
         "acorn" => {
-            let (len, wid) = if small { (4.0, 1.2) } else { (8.0, 2.8) };
-            samara(&mut g, a[0], 28.0 + 32.0 * beat(t, 1.3), len, wid, *b"kvr");
+            let (len, wid) = if small { (4.0, 1.2) } else { (6.0, 2.2) };
+            samara(&mut g, a[0], 28.0 + 34.0 * beat(t, small), len, wid, *b"kvr");
         }
         _ => {}
     }
@@ -806,8 +823,8 @@ fn draw_look(
     if (lantern || moonlit) && g.x1 >= g.x0 {
         let (cx, cy) = (at.0 + (b.x0 as f32 + b.x1 as f32) * 0.5, at.1 + (b.y0 as f32 + b.y1 as f32) * 0.5);
         let c = if lantern { hex(0xF5B84E) } else { hex(0xC8D4F0) };
-        halo(cv, cx, cy, if small { 4.0 } else { 9.0 }, c, 0.07 * vis * depth(cx));
-        halo(cv, cx, cy, if small { 2.5 } else { 6.0 }, c, 0.07 * vis * depth(cx));
+        halo(cv, cx, cy, if small { 4.0 } else { 6.5 }, c, 0.07 * vis * depth(cx));
+        halo(cv, cx, cy, if small { 2.5 } else { 4.5 }, c, 0.07 * vis * depth(cx));
     }
     let keep = |ch: u8| matches!(ch, b'y' | b'z' | b'w' | b'c');
     let glow = |ch: u8| (lantern && matches!(ch, b'Y' | b'd' | b'o' | b'c' | b'm')) || (moonlit && matches!(ch, b'F' | b'f' | b'G'));
@@ -876,11 +893,11 @@ fn draw_look(
     }
     // the wisp sheds fluff that drifts off behind it
     if lk.name == "puff" && !small {
-        let (tx, ty) = (at.0 + a[0].0 + 22.0, at.1 + a[0].1 - 2.0);
+        let (tx, ty) = (at.0 + a[0].0 + 11.0, at.1 + a[0].1 - 2.0);
         for k in 0..3 {
             let ph = frac(t * 0.3 + k as f64 / 3.0);
             let al = smooth(0.0, 0.2, ph) * (1.0 - smooth(0.6, 1.0, ph)) * vis * depth(tx);
-            let (fx, fy) = (tx + ph * 16.0, ty + (ph * 6.0 + k as f32 * 2.0).sin() * 1.5 - ph * 3.0);
+            let (fx, fy) = (tx + ph * 12.0, ty + (ph * 6.0 + k as f32 * 2.0).sin() * 1.2 - ph * 2.5);
             let fl = if md.night { mix(WHITE, hex(0xC8D4F0), 0.3) } else { mood_c(WHITE) };
             // (faint wisps: never a hard change against any sky)
             for (dx, dy, aa) in [(0.0, 0.0, 0.32), (-1.0, -1.0, 0.24), (1.0, -1.0, 0.24)] {
@@ -974,7 +991,7 @@ fn drop_seed(cv: &mut Canvas, w: &WyrmIn, bx: f32, sy0: f32, dt: f32, look: u8) 
             cv.pa(x + dx, y - 2.0, pc, k * pa);
         }
     }
-    seed_px(cv, look, w.small, x, y, a, SEED_LINE, w.md, &|_, _| false);
+    seed_px(cv, look, w.compact, x, y, a, SEED_LINE, w.md, &|_, _| false);
     if after >= 0.0 {
         let wr = (after / 0.7).min(1.0);
         if wr < 1.0 {
@@ -1019,7 +1036,7 @@ mod tests {
             }
             assert!(bodies()[i][0].px.iter().any(|p| p.2 == b'z'), "{}: a two-tone seed at full size", l.name);
             let f = Flight::plan((130.0, 236.0), false);
-            let (jx, _) = jaw(i as u8, false);
+            let (jx, _) = jaw(i as u8, false, false);
             let u = f.u_at(28.0 + jx);
             assert!((f.x(u) - jx - 28.0).abs() < 0.01);
         }

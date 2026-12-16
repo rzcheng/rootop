@@ -867,8 +867,11 @@ impl Garden {
             sun: (self.sunx, self.suny, sun_disc),
         };
         let small_sky = self.tree.short();
+        // (the compact form wherever HD flies its own: the same share of the garden in both)
+        let compact = small_sky || h < sky::COMPACT_H;
         let wyrm_u = flight.map(|f| f.0);
-        let wyrm_in = flight.map(|(u, dur, look, vis)| sky::WyrmIn { u, dur, look, t: si.t, md, gy, beds: &seeds_a[..n_seeds], small: small_sky, vis });
+        let wyrm_in =
+            flight.map(|(u, dur, look, vis)| sky::WyrmIn { u, dur, look, t: si.t, md, gy, beds: &seeds_a[..n_seeds], small: small_sky, compact, vis });
         let wyrm_f = flight.map(|(_, dur, _, _)| sky::Flight { dur, ..plan });
         if let (Some(wi), Some(f)) = (&wyrm_in, &wyrm_f) {
             let tree = &self.tree;

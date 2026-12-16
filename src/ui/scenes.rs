@@ -219,6 +219,11 @@ pub(super) struct Shot<'a> {
 
 /// Play the scenario from the demo's start to `sc.at` at `fps`, calling `look` after every frame.
 pub(super) fn play(sc: &Sc, fps: f64, look: &mut dyn FnMut(&App, &Shot, usize)) {
+    play_with(sc, fps, &mut |_, _| {}, look)
+}
+
+/// `play`, with `pre` acting on the app before each frame is drawn (to send a Seedwyrm, say).
+pub(super) fn play_with(sc: &Sc, fps: f64, pre: &mut dyn FnMut(&mut App, usize), look: &mut dyn FnMut(&App, &Shot, usize)) {
     let (mut app, mut term) = setup(sc);
     let base = when_at(sc.hour);
     let n = (sc.at * fps).round() as usize + 1;
@@ -244,6 +249,7 @@ pub(super) fn play(sc: &Sc, fps: f64, look: &mut dyn FnMut(&App, &Shot, usize)) 
             tokens(sc, &mut app);
             next_tick += if app.m.ticks == 1 { 0.7 } else { app.tick_secs };
         }
+        pre(&mut app, k);
         let dt = (1.0 / fps) as f32;
         app.vals.get_mut().frame(dt, app.t, app.calm);
         app.ease(if app.calm { 5.0 } else { dt });
@@ -1025,6 +1031,153 @@ fn picture_clip() {
                     let _ = crate::render::write_png(&format!("{sub}/f{:03}.png", k - first), w, h, &rgb);
                 }
             });
+        }
+    }
+}
+
+/// The Seedwyrm against the garden (tests only, ignored): sends one (each look in turn) at
+/// `WYRM_AT` s (default 20) to the second sprout's bed and writes the garden picture, standard
+/// at 4x and HD at 2x (the same size on screen), at `u` 0.4 of the flight, and prints the
+/// wyrm's box (what differs from the same garden without it) as a share of the garden height.
+///   WYRM_OUT=dir [WYRM_SIZES=150x40,120x40] [WYRM_VIEWS=3,7] [WYRM_U=0.4] cargo test --release wyrm_scale_sheet -- --ignored --nocapture
+#[test]
+#[ignore]
+fn wyrm_scale_sheet() {
+    let Ok(dir) = std::env::var("WYRM_OUT") else { return };
+    std::fs::create_dir_all(&dir).unwrap();
+    let env = |k: &str, d: &str| std::env::var(k).unwrap_or(d.into());
+    let at: f64 = env("WYRM_AT", "20").parse().unwrap();
+    let want_u: f32 = env("WYRM_U", "0.4").parse().unwrap();
+    let sizes: Vec<(u16, u16)> =
+        env("WYRM_SIZES", "150x40,120x40").split(',').filter_map(|v| v.split_once('x').and_then(|(a, b)| Some((a.parse().ok()?, b.parse().ok()?)))).collect();
+    let views: Vec<usize> = env("WYRM_VIEWS", "3").split(',').filter_map(|v| v.parse().ok()).collect();
+    let looks: Vec<u32> = env("WYRM_LOOKS", "0,1,2,3,4").split(',').filter_map(|v| v.parse().ok()).collect();
+    let fps = 16.0;
+    for &(cols, rows) in &sizes {
+        for &view in &views {
+            for out in [Out::Kitty, Out::Hd] {
+                for &look in &looks {
+                    let sc = Sc { level: Some(1), at: at + 25.0, ..Sc::new(cols, rows, out, view) };
+                    let scale = if out == Out::Hd { 2 } else { 4 };
+                    // (k, picture) at the wanted moment, then the same frame with no flight
+                    let mut got: Option<(usize, i32, i32, Vec<[f32; 3]>)> = None;
+                    play_with(
+                        &sc,
+                        fps,
+                        &mut |app, k| {
+                            if k == 0 {
+                                app.garden.choreo.wyrm_n = look;
+                            }
+                            if k == (at * fps) as usize {
+                                let x = app.beds.iter().flat_map(|b| b.sprouts.iter()).nth(1).map(|s| s.x as f32 + 5.0);
+                                app.garden.ev_tree(choreo::Kind::Wyrm, app.t, x);
+                            }
+                        },
+                        &mut |app, shot, k| {
+                            let Some((u, dur, ..)) = app.garden.choreo.flight(app.t) else { return };
+                            // (only the flight sent here, not one the demo sent)
+                            if got.is_some() || u < want_u || app.t - ((u * dur) as f64) < at - 0.1 {
+                                return;
+                            }
+                            if let Some((cv, _)) = shot.imgs.first() {
+                                got = Some((k, cv.w, cv.h, cv.px.clone()));
+                            }
+                        },
+                    );
+                    // WYRM_CLIP=secs: also every frame from that moment on, as `<name>_look<n>/f000.png`
+                    if let Some(secs) = std::env::var("WYRM_CLIP").ok().and_then(|v| v.parse::<f64>().ok())
+                        && let Some((k0, ..)) = &got
+                    {
+                        let (k0, sub) = (*k0, format!("{dir}/{}_look{look}", sc.name()));
+                        std::fs::create_dir_all(&sub).unwrap();
+                        let k1 = k0 + (secs * fps) as usize;
+                        let sc2 = Sc { at: (k1 as f64 / fps).max(sc.at), ..sc };
+                        play_with(
+                            &sc2,
+                            fps,
+                            &mut |app, k| {
+                                if k == 0 {
+                                    app.garden.choreo.wyrm_n = look;
+                                }
+                                if k == (at * fps) as usize {
+                                    let x = app.beds.iter().flat_map(|b| b.sprouts.iter()).nth(1).map(|s| s.x as f32 + 5.0);
+                                    app.garden.ev_tree(choreo::Kind::Wyrm, app.t, x);
+                                }
+                            },
+                            &mut |_, shot, k| {
+                                if !(k0..k1).contains(&k) {
+                                    return;
+                                }
+                                let Some((cv, _)) = shot.imgs.first() else { return };
+                                let (ww, hh) = (cv.w as usize * scale, cv.h as usize * scale);
+                                let mut rgb = vec![0u8; ww * hh * 3];
+                                for y in 0..hh {
+                                    for x in 0..ww {
+                                        let p = cv.px[(y / scale) * cv.w as usize + x / scale];
+                                        for c in 0..3 {
+                                            rgb[(y * ww + x) * 3 + c] = p[c].clamp(0.0, 255.0) as u8;
+                                        }
+                                    }
+                                }
+                                let _ = crate::render::write_png(&format!("{sub}/f{:03}.png", k - k0), ww, hh, &rgb);
+                            },
+                        );
+                    }
+                    let Some((kk, w, h, px)) = got else {
+                        eprintln!("{} look {look}: no flight", sc.name());
+                        continue;
+                    };
+                    let mut base = vec![];
+                    play_with(
+                        &sc,
+                        fps,
+                        &mut |app, k| {
+                            if k == 0 {
+                                app.garden.choreo.wyrm_n = look
+                            }
+                        },
+                        &mut |_, shot, k| {
+                            if k == kk
+                                && let Some((cv, _)) = shot.imgs.first()
+                            {
+                                base = cv.px.clone();
+                            }
+                        },
+                    );
+                    let (mut x0, mut x1, mut y0, mut y1) = (w, -1, h, -1);
+                    // (only above the ground band: the seed and the sprouts' reactions stay out)
+                    for y in 0..h {
+                        for x in 0..w {
+                            let i = (y * w + x) as usize;
+                            if base.len() == px.len() && (0..3).any(|c| (px[i][c] - base[i][c]).abs() > 12.0) {
+                                x0 = x0.min(x);
+                                x1 = x1.max(x);
+                                y0 = y0.min(y);
+                                y1 = y1.max(y);
+                            }
+                        }
+                    }
+                    let (bw, bh) = (x1 - x0 + 1, y1 - y0 + 1);
+                    eprintln!(
+                        "WYRM {:>22} look {look}: box {bw}x{bh} px of a {w}x{h} garden: {:.3} x {:.3} of the height",
+                        sc.name(),
+                        bw as f32 / h as f32,
+                        bh as f32 / h as f32
+                    );
+                    let (ww, hh) = (w as usize * scale, h as usize * scale);
+                    let mut rgb = vec![0u8; ww * hh * 3];
+                    for y in 0..hh {
+                        for x in 0..ww {
+                            let p = px[(y / scale) * w as usize + x / scale];
+                            for c in 0..3 {
+                                rgb[(y * ww + x) * 3 + c] = p[c].clamp(0.0, 255.0) as u8;
+                            }
+                        }
+                    }
+                    let _ = crate::render::write_png(&format!("{dir}/{}_look{look}.png", sc.name()), ww, hh, &rgb);
+                    let _ = std::fs::write(format!("{dir}/{}_look{look}.box", sc.name()), format!("{} {} {} {} {scale}\n", x0, y0, bw, bh));
+                }
+            }
         }
     }
 }
