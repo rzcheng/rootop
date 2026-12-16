@@ -197,8 +197,11 @@ fn doll_paint(kind: Kind, pz: Pz, look: Look, k: i32) -> Doll {
     if pz.up { ey -= 1; } if pz.dn { ey += 1; }
     let fx = if hd { pz.gaze as i32 + turn as i32 * 2 } else { (pz.gaze.signum() as i32 + turn as i32).clamp(-1, 1) };
     face_paint(&mut c, &pz, look, hd, fx, ey, &skin);
+    // (its glasses go before its crown and what it wears: both eyes are whole, whichever way it looks)
+    let eyes: Vec<(usize, u32)> = lenses(fx, ey, turn as i32, hd).into_iter().filter_map(|(x, y)| Clay::at(x, y)).map(|i| (i, c.px[i])).collect();
     let head = crown_front(&mut c, kind, look, hd, (cy, rx, ry), sway, pz.wilt);
     wear(&mut c, kind, look, hd, (cy, top), sway, turn as i32);
+    for (i, v) in eyes { if v != 0 { c.px[i] = v; } }
     scarf_paint(&mut c, &pz, look, hd, (cy, rx), &hw);
     // ---- the arms in front, a dark edge under them where they cross the body
     for (front, px) in &arms { if !front { continue; }
@@ -275,13 +278,21 @@ fn arms_of(kind: Kind, pz: &Pz, hd: bool, (cy, rx, ry): (f32, f32, f32), base: R
     (out, hand, lhand)
 }
 
+/// the left column of each eye; `x` how far the face has moved
+fn eyes_x(x: i32, turn: i32, hd: bool) -> [i32; 2] { let (l, r) = if hd { (-6, 2) } else { (-3, 1) }; [x + l + (turn > 0) as i32, x + r - (turn < 0) as i32] }
+/// The px of its two eyes, in HD with the rims of its glasses round them (`ey`: their top row).
+fn lenses(x: i32, ey: i32, turn: i32, hd: bool) -> Vec<(i32, i32)> {
+    let mut v = vec![];
+    for x0 in eyes_x(x, turn, hd) { if hd { for b in -1..5 { for a in -1..5 { if b >= 0 || (0..4).contains(&a) { v.push((x0 + a, ey + b)); } } } } else { for b in 0..3 { for a in 0..2 { v.push((x0 + a, ey + b)); } } } }
+    v
+}
 /// Eyes, glasses, mouth and cheeks; `x` how far the face has moved, `ey` its eyes' top row.
 fn face_paint(c: &mut Clay, pz: &Pz, look: Look, hd: bool, x: i32, ey: i32, skin: &[Rgb; 5]) {
     let (fr, fd) = frames_of(look.frame); let big = look.frame % 2 == 0;
     let eye = hx(0x1a1826); let glint = hx(0xe8f2ff); let low = hx(0x5a6a8a); let red = hx(0x8a3444); let tongue = hx(0xe08a90);
     let lid = if pz.shut { 2 } else { pz.lid }; let turn = pz.turn.signum() as i32;
     if !hd {
-        let (l, r) = (x - 3 + (turn > 0) as i32, x + 1 - (turn < 0) as i32);
+        let [l, r] = eyes_x(x, turn, hd);
         let soft = mix(hx(0x6a2c38), skin[3], 0.25); let sheen = hx(0x4c5684);
         for (x0, out) in [(l, l - 1), (r, r + 2)] {
             match lid {
@@ -300,7 +311,7 @@ fn face_paint(c: &mut Clay, pz: &Pz, look: Look, hd: bool, x: i32, ey: i32, skin
         if look.cheek == 2 { c.over(x + 3, ey + 3, hx(0xf6ecdc)); }
         return;
     }
-    let (l, r) = (x - 6 + (turn > 0) as i32, x + 2 - (turn < 0) as i32);
+    let [l, r] = eyes_x(x, turn, hd);
     // the cheeks first, under the rims
     for (bx, far) in [(x - 9, turn > 0), (x + 6, turn < 0)] { if far { continue; }
         for yy in 0..2 { for xx in 0..3 { c.tone(bx + xx, ey + 5 + yy, hx(0xf0808e), if yy == 0 { 0.5 } else { 0.34 }); } }
@@ -444,8 +455,8 @@ fn crown_front(c: &mut Clay, kind: Kind, look: Look, hd: bool, (cy, rx, ry): (f3
 fn wear(c: &mut Clay, kind: Kind, look: Look, hd: bool, (cy, top): (f32, f32), sway: f32, turn: i32) {
     let cap = kind == Kind::Mushroom; let t = top.round() as i32; let y = cy.round() as i32;
     match (look.acc, hd) {
-        // a blossom tucked by the ear
-        (1, true) => { let (x, y) = (-10, y - 7 - cap as i32); c.pat(x, y, &[".ww.", "wppw", "wpyw", ".ww."], &[('w', hx(0xfdf4ff)), ('p', hx(0xf6a8cc)), ('y', hx(0xd8608c))], false); c.p(x + 4, y + 3, hx(0x5f9e3c)); c.p(x + 4, y + 2, hx(0x8ccc58)); }
+        // a blossom tucked by the ear (that ear turned away: it peeps out from behind the head)
+        (1, true) => { let (x, y) = (-10 - 3 * (turn < 0) as i32, y - 7 - cap as i32); c.pat(x, y, &[".ww.", "wppw", "wpyw", ".ww."], &[('w', hx(0xfdf4ff)), ('p', hx(0xf6a8cc)), ('y', hx(0xd8608c))], false); c.p(x + 4, y + 3, hx(0x5f9e3c)); c.p(x + 4, y + 2, hx(0x8ccc58)); }
         (1, false) => { c.pat(-6, y - 4, &["wp", "pw"], &[('w', hx(0xfdf4ff)), ('p', hx(0xf090c0))], false); }
         // a pencil behind the other
         (2, true) => { let (x, y) = (6, y - 8); for j in 0..7 { let (px, py) = (x + j, y + 3 - j * 2 / 3); let col = match j { 0 => hx(0x2a2634), 1 => hx(0xead8c0), 6 => hx(0xf090a8), _ => hx(0x5ab8c8) }; c.p(px, py, col); c.p(px, py + 1, if j == 0 { hx(0xead8c0) } else { mix(col, hx(0x1a2050), 0.35) }); } }
@@ -456,15 +467,15 @@ fn wear(c: &mut Clay, kind: Kind, look: Look, hd: bool, (cy, top): (f32, f32), s
             for (x, m) in [(if turn > 0 { -9 } else { -11 }, false), (if turn < 0 { 6 } else { 8 }, true)] { if (turn > 0 && m) || (turn < 0 && !m) { continue; } let rows = if m { ["abd.", "abdd", "abdd", "abdd", "abd."] } else { [".bad", "bbad", "bbad", "bbad", ".bad"] }; c.pat(x, y - 3, &rows, &[('a', hx(0xc8d4e4)), ('b', hx(0x8494b0)), ('d', hx(0x4a5470))], false); }
         }
         (3, false) => { if !cap { for x in -4..4 { c.p(x, t - if (-3..3).contains(&x) { 1 } else { 0 }, hx(0x8a98b4)); } } for q in 0..3 { c.p(-6, y - 2 + q, hx(0xb4c2d8)); c.p(5, y - 2 + q, hx(0x7482a0)); } }
-        // a bow
-        (4, true) => { let (x, yy) = (3 + sway.round() as i32 * cap as i32, if cap { t - 2 } else { t }); c.pat(x, yy, &["aa...aa", "abaeaba", "abbebbd", "ad...dd"], &[('a', hx(0xe0c8ff)), ('b', hx(0xb090e8)), ('e', hx(0xfaf0ff)), ('d', hx(0x7c5cb8))], false); }
-        (4, false) => { c.pat(1, if cap { t } else { t }, &["a.a", "bab"], &[('a', hx(0xd8bcff)), ('b', hx(0xa080e0))], false); }
+        // a bow, in its hair over one eye
+        (4, true) => { let (x, yy) = (3 + sway.round() as i32 * cap as i32, t - 2); c.pat(x, yy, &["aa...aa", "abaeaba", "abbebbd", "ad...dd"], &[('a', hx(0xe0c8ff)), ('b', hx(0xb090e8)), ('e', hx(0xfaf0ff)), ('d', hx(0x7c5cb8))], false); }
+        (4, false) => { c.pat(2, t - 2, &["a.a", "bab"], &[('a', hx(0xd8bcff)), ('b', hx(0xa080e0))], false); }
         // a ladybird, come to sit
         (5, true) => { let (x, yy) = if cap { (-8, t - 1) } else { (3, t - 2) }; c.pat(x, yy, &[".rrr.", "krkrR", "krrkR", ".d.d."], &[('r', hx(0xe8485a)), ('R', hx(0xa82840)), ('k', hx(0x261c2a)), ('d', hx(0x261c2a))], false); }
         (5, false) => { c.p(2, t - 1, hx(0xe8485a)); c.p(3, t - 1, hx(0xe8485a)); c.p(4, t - 1, hx(0x261c2a)); }
         // a star clip
         (6, true) => { let (x, y) = (5, y - 10 + cap as i32); c.pat(x, y, &["..s..", "sSSSs", ".SSs.", "sS.sd"], &[('S', hx(0xd8fff4)), ('s', hx(0x86e0d4)), ('d', hx(0x4a9ca0))], false); }
-        (6, false) => { c.pat(2, y - 5, &[".S.", "sSs"], &[('S', hx(0xe4fff8)), ('s', hx(0x7ad8cc))], false); }
+        (6, false) => { c.pat(2, t - 2, &[".S.", "sSs"], &[('S', hx(0xe4fff8)), ('s', hx(0x7ad8cc))], false); }
         _ => {}
     }
 }
@@ -564,6 +575,36 @@ mod folk_tests {
         for k in [1, 2] { for kind in KINDS {
             let plain = doll(kind, STAND, Look::default(), k);
             for s in &ids { let d = doll(kind, STAND, look_by(*s), k); assert_eq!((d.eye, d.hand, d.lhand), (plain.eye, plain.hand, plain.lhand), "{} k={k}: {:?} moves it", kid(kind), look_by(*s)); }
+        } }
+    }
+
+    /// Whatever it wears, and whichever way it looks: both its eyes are as they would be without it.
+    #[test]
+    fn what_it_wears_leaves_its_eyes_whole() {
+        // (the eyes' own colours)
+        let own = [0x1a1826, 0xe8f2ff, 0x5a6a8a, 0x4c5684].map(|c| hx(c).map(|v| v as u8));
+        for k in [2, 1] { for kind in KINDS { for sq in -1..=2 { for turn in -1..=1 { for gaze in -1..=1 { for (up, dn) in [(false, false), (true, false), (false, true)] {
+            let pz = Pz { sq, turn, gaze, up, dn, ..STAND };
+            let eyes = |acc: u8| -> Vec<(i8, i8, [u8; 3])> {
+                let d = doll(kind, pz, Look { acc, ..Look::default() }, k); let at = lenses(d.eye.0, d.eye.1 - (k == 1) as i32, turn as i32, k == 2);
+                d.px.iter().filter(|p| p.3 & 3 == 0 && own.contains(&p.2) && at.contains(&(p.0 as i32, p.1 as i32))).map(|p| (p.0, p.1, p.2)).collect()
+            };
+            let bare = eyes(0); assert!(bare.len() >= (6 * k * k) as usize, "{} k={k}: its crown is over its eyes: sq {sq}, turn {turn}, gaze {gaze}, up {up}", kid(kind));
+            for acc in 1..=6 { assert!(eyes(acc) == bare, "{} k={k}: what it wears ({acc}) is over an eye: sq {sq}, turn {turn}, gaze {gaze}, up {up}, down {dn}", kid(kind)); }
+        } } } } } }
+    }
+
+    /// Between the porch's sign and the brows of the row on the bench a letter fits, whatever the window's size.
+    #[test]
+    fn a_letter_fits_under_the_porchs_sign() {
+        for cols in [120, 128, 160, 200, 240, 320] { for rows in 35..=90 {
+            let Some(z) = LiveSize::fit(cols, rows, |h| h - 8) else { continue };
+            let rw = rw_of(z); let q = rw.room(R::Front).unwrap();
+            let Some(bench) = q.kinds.iter().position(|s| *s == Seat::Step).map(|s| q.spots[s].1) else { continue };
+            for k in [1, 2] {
+                let d = doll(Kind::Marigold, Pz { hi: true, up: true, ..STAND }, Look::default(), k); let brow = bench as f32 + (d.eye.1 - k) as f32 / k as f32;
+                assert!((Sc::sign_y(&rw, q) + 10) as f32 <= brow, "{cols}x{rows} k={k}: a letter under the sign is over a face");
+            }
         } }
     }
 

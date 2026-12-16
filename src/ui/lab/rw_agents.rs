@@ -317,7 +317,11 @@ impl Sc {
         if g.pass == 1 {
             if sit && g.seat != Seat::Step { self.crate_box(g.x, g.y); }
             if ask { self.hand_bell(rh, sh, c, fade, low); }
-            else { let bob = if (g.t * 1.2).fract() < 0.5 { 0.5 } else { 0.0 }; self.letter(if climb { rh.0 } else { g.x + dx }, rh.1 - bob, c, fade); }
+            else { let bob = if (g.t * 1.2).fract() < 0.5 { 0.5 } else { 0.0 };
+                // (the back row's is held just under the porch's sign, which is in front of everything:
+                // standard mode's arm would take it up behind)
+                let under = if at_porch && g.rise > 0 && !climb { cx.rw.room(R::Front).map_or(f32::MIN, |q| Self::sign_y(cx.rw, q) as f32 + 10.0) } else { f32::MIN };
+                self.letter(if climb { rh.0 } else { g.x + dx }, rh.1.max(under) - bob, c, fade); }
             // (on the front row only: from the bench they would stand on the heads before it)
             // one cup after three minutes, then one more for each three, four at most
             if !climb && at_porch && g.rise == 0 { let m = (age / 180.0) as f32; for j in 0..4 { let a = ((m - 1.0 - j as f32) * 60.0).clamp(0.0, 1.0); if a > 0.0 { self.cup(g.x - 6.5 + (j % 2) as f32 * 0.5, g.y + 1.0 - j as f32 * 2.0, &g.dye, a, j as f32 == (m - 1.0).floor().min(3.0)); } } }
