@@ -15,7 +15,9 @@ struct Crowd {
 }
 
 fn crowd(at: f64) -> Crowd {
-    let (s, p, m, t) = demo::crowd(at);
+    let (s, mut p, m, t) = demo::crowd(at);
+    // (a fixed hour, the pictures': the same whatever the time zone)
+    demo::day(&mut p, &t, at, 13);
     Crowd { s, p, m, t }
 }
 
@@ -1217,4 +1219,41 @@ fn a_scene_covers_no_face() {
         }
     }
     crate::ui::lab::rw::only_duet(None);
+}
+
+/// The still's day: every hour's tokens as the page has them, whose they were from the sessions'
+/// timelines, and nothing of a day that is over.
+#[test]
+fn the_still_shows_the_day_by_hour_and_project() {
+    let now = T0 + 30.0;
+    let c = crowd(now);
+    let day = |now: f64| {
+        let inp = inputs(&c, now, (true, true), 30.0);
+        let b = board::build(&inp.feed, &mut board::Order::default());
+        super::live_day(&b, &inp.feed, inp.hour)
+    };
+    let d = day(now);
+    let h = d.now as usize;
+    assert!(d.hours[..=h].iter().all(|v| (0.0..=1.0).contains(v)) && d.hours.iter().any(|v| *v > 0.0));
+    assert!(d.hours[h + 1..].iter().all(|v| *v == 0.0), "nothing in the hours to come");
+    assert_eq!(d.who.len(), 4, "every project of the crowd");
+    assert!(d.who.windows(2).all(|w| w[0].all >= w[1].all), "the biggest first");
+    assert!((d.who.iter().map(|w| w.all).sum::<f32>() - 1.0).abs() < 0.02, "they make up the whole day");
+    for i in (0..24).filter(|&i| d.hours[i] > 0.05) {
+        let s: f32 = d.who.iter().map(|w| w.part[i]).sum();
+        assert!((s - 1.0).abs() < 0.02, "hour {i}: {s}");
+    }
+    let next = day(now + 86_400.0);
+    assert!(next.hours.iter().all(|v| *v == 0.0) && next.who.is_empty(), "the page is yesterday's until it is built again");
+}
+
+/// However many cores the machine has, each has its kiln, and none stands in the GPU's niche.
+#[test]
+fn every_core_has_a_kiln() {
+    for (w, h) in [(120u16, 38u16), (128, 72), (160, 50), (200, 53), (240, 66)] {
+        let z = super::scene_size(w, h, None).unwrap();
+        for (p, e) in [(4, 4), (8, 4), (12, 4), (16, 8), (8, 0)] {
+            assert_eq!(z.kilns(p, e), p + e, "{w}x{h}, {p}P {e}E");
+        }
+    }
 }

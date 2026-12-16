@@ -54,7 +54,7 @@ fn rw_frame(s: &mut Sc, rw: &Rw, sim: &Sim, ags: &[Ag], m: &Mach, gcv: &Canvas, 
     for q in &rw.rooms { s.rw_light_room(q, &cx, Some(&snap)); s.rw_bulbs(q, &cx); }
     for &i in &ord { s.rw_agent_glow(&cx, i); }
     s.rw_wait_chips(&cx);
-    s.rw_board(&cx); s.rw_boiler(&cx); s.rw_flask(&cx); s.rw_vein(&cx); s.rw_surface(&cx);
+    s.rw_board(&cx); s.rw_boiler(&cx); s.rw_still(&cx); s.rw_surface(&cx);
     let open = ats.iter().filter(|a| a.st == St::Walk && (a.x - rw.hatch as f32).abs() < 2.0 && a.y < rw.tiers[0].0 as f32 + 4.0).count() > 0;
     s.rw_hatch(rw, if open { 1.0 } else { 0.0 }, sim.wait_lit(t));
     // room names, small, on each room's top beam
