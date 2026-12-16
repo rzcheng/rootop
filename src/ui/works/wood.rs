@@ -4,6 +4,8 @@
 
 use super::draw::{AMBER, LINE, Px};
 use crate::ui::color::{Rgb, hex, mix};
+use std::cell::RefCell;
+use std::collections::HashMap;
 
 /// Dark walnut, on the plum side of brown (what letters on a plank fade into).
 pub const WOOD: Rgb = hex(0x17121d);
@@ -27,67 +29,87 @@ pub struct Plank {
 }
 
 /// A stable 0..1 for a place, for grain and worn ends.
-fn h(a: i32, b: i32) -> f32 {
+fn grain(a: i32, b: i32) -> f32 {
     let x = (a as u32).wrapping_mul(0x9E37_79B1) ^ (b as u32).wrapping_mul(0x85EB_CA77);
     let x = (x ^ (x >> 15)).wrapping_mul(0x2C1B_3C6D);
     ((x ^ (x >> 13)) % 1000) as f32 / 1000.0
 }
 
+/// What makes one plank unlike another: its size (px), its place (its grain and worn ends), the
+/// density, the light on it.
+type Kind = (i32, i32, i32, i32, bool, u32);
+/// Planks cut so far, px by px: the colour, and how much of it covers what is behind.
+type Cut = HashMap<Kind, Vec<[f32; 4]>>;
+thread_local! { static CUT: RefCell<Cut> = RefCell::new(HashMap::new()); }
+/// More kinds than a few screens need: a window being resized. Start over.
+const KINDS: usize = 160;
+
 /// One plank over cells (x, y, w, rows), down to `foot` (px of the picture) at most. Its last px
 /// row is the gap under it.
 pub fn plank(px: &mut Px, (x, y, w, rows): (u16, u16, u16, u16), foot: i32, l: Plank) {
     let k = px.k;
-    let (x0, x1) = (x as i32 * 2 * k, (x + w) as i32 * 2 * k);
-    let (y0, y1) = (y as i32 * 4 * k, (y + rows) as i32 * 4 * k);
+    let (x0, y0) = (x as i32 * 2 * k, y as i32 * 4 * k);
+    let (pw, ph) = (w as i32 * 2 * k, rows as i32 * 4 * k);
     let solid = if l.fade > 0.0 { l.fade.min(1.0) } else { 1.0 };
-    // (each is cut a little differently)
-    let (l0, r0) = (x0 + (h(y0, 3) * 2.2) as i32 * k, x1 - (h(y0, 5) * 2.2) as i32 * k);
-    let tone = h(y0, 9) * 0.10;
-    let body = mix(WOOD, RIM, tone * 0.6 + if l.picked { 0.30 } else { 0.0 });
-    let span = (x1 - x0) as f32;
-    for py in y0.max(0)..y1.min(foot).min(px.cv.h) {
-        let gap = py == y1 - 1;
-        let top = py == y0;
-        // long streaks of grain, a px tall
-        let streak = h(py, 21);
-        for qx in l0.max(0)..r0.min(px.cv.w) {
-            let i = (py * px.cv.w + qx) as usize;
-            let under = px.cv.px[i];
-            if gap {
-                px.cv.px[i] = mix(under, SHADE, if k == 2 { 0.66 } else { 0.86 } * solid);
-                continue;
-            }
-            // (its corners are worn)
-            if (qx == l0 || qx == r0 - 1) && (top || py == y1 - 2) {
-                px.cv.px[i] = mix(under, SHADE, 0.35 * solid);
-                continue;
-            }
-            let mut c = body;
-            if top {
-                c = mix(c, RIM, if k == 2 { 0.42 } else { 0.12 });
-            } else if py == y1 - 2 && k == 2 {
-                c = mix(c, SHADE, 0.35);
-            } else if streak > 0.55 && h((qx + py * 7) / (17 * k), py) > 0.45 {
-                c = mix(c, SHADE, 0.16);
-            }
-            if l.glow > 0.0 {
-                // brightest at the number, gone by the far end
-                let u = (qx - x0) as f32 / span;
-                c = mix(c, AMBER, l.glow * (0.07 + 0.25 * (1.0 - u).powi(3)) * if top { 1.6 } else { 1.0 });
-            }
-            px.cv.px[i] = mix(under, c, solid * if top && k == 2 { 0.96 } else { 0.94 });
-        }
+    let (cw, n) = (px.cv.w, pw.min(px.cv.w - x0).max(0) as usize);
+    if n == 0 {
+        return;
     }
-    if l.picked && k == 2 {
-        // a thin bright edge over and under it
-        for qx in l0 + k..r0 - k {
-            for qy in [y0, y1 - 1] {
-                if qy < foot {
-                    px.cv.blend(qx, qy, LINE, 0.55);
+    CUT.with_borrow_mut(|cut| {
+        if cut.len() > KINDS {
+            cut.clear();
+        }
+        let wood = cut.entry((pw, ph, y0, k, l.picked, l.glow.to_bits())).or_insert_with(|| saw(pw, ph, y0, k, l));
+        for j in 0..ph.min(foot - y0).min(px.cv.h - y0).max(0) {
+            let (at, from) = (((y0 + j) * cw + x0) as usize, (j * pw) as usize);
+            for (d, c) in px.cv.px[at..at + n].iter_mut().zip(&wood[from..from + n]) {
+                let a = c[3] * solid;
+                for q in 0..3 {
+                    d[q] += (c[q] - d[q]) * a;
                 }
             }
         }
+    });
+}
+
+/// Cut a plank `w` x `h` px that hangs at px row `y0`.
+fn saw(w: i32, h: i32, y0: i32, k: i32, l: Plank) -> Vec<[f32; 4]> {
+    // (each is cut a little differently)
+    let (l0, r0) = ((grain(y0, 3) * 2.2) as i32 * k, w - (grain(y0, 5) * 2.2) as i32 * k);
+    let body = mix(WOOD, RIM, grain(y0, 9) * 0.06 + if l.picked { 0.30 } else { 0.0 });
+    let mut out = vec![[0.0; 4]; (w * h) as usize];
+    for j in 0..h {
+        let (gap, top, low) = (j == h - 1, j == 0, j == h - 2);
+        // long streaks of grain, a px tall
+        let streak = grain(y0 + j, 21) > 0.55;
+        for qx in l0..r0 {
+            let (c, a) = if gap {
+                (SHADE, if k == 2 { 0.66 } else { 0.86 })
+            } else if (qx == l0 || qx == r0 - 1) && (top || low) {
+                // (its corners are worn)
+                (SHADE, 0.35)
+            } else {
+                let mut c = body;
+                if top {
+                    c = mix(c, RIM, if k == 2 { 0.42 } else { 0.12 });
+                } else if low && k == 2 {
+                    c = mix(c, SHADE, 0.35);
+                } else if streak && grain((qx + j * 7) / (17 * k), y0 + j) > 0.45 {
+                    c = mix(c, SHADE, 0.16);
+                }
+                if l.glow > 0.0 {
+                    // brightest at the number, gone by the far end
+                    let u = qx as f32 / w as f32;
+                    c = mix(c, AMBER, l.glow * (0.07 + 0.25 * (1.0 - u).powi(3)) * if top { 1.6 } else { 1.0 });
+                }
+                (c, if top && k == 2 { 0.96 } else { 0.94 })
+            };
+            // (picked: a thin bright edge over and under it)
+            let c = if l.picked && k == 2 && (gap || top) && qx >= l0 + k && qx < r0 - k { mix(c, LINE, 0.55) } else { c };
+            out[(j * w + qx) as usize] = [c[0], c[1], c[2], a];
+        }
     }
+    out
 }
 
 /// The two ropes a board of planks hangs on: down its sides from px `y0` to `y1`, a wrap at the top
@@ -210,6 +232,28 @@ pub fn lying_vial(px: &mut Px, (x, y, w): (u16, u16, u16), fill: f32, sap: Rgb) 
                 mix(WOOD, SHADE, 0.45)
             };
             px.cv.blend(qx, py, c, 1.0);
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::ui::canvas::Canvas;
+
+    /// A plank partly off the picture, or past the foot of its board, paints only what is inside.
+    #[test]
+    fn a_plank_stays_inside_the_picture_and_above_the_foot() {
+        for k in [1, 2] {
+            let mut cv = Canvas::new(40 * k, 24 * k);
+            let mut px = Px { cv: &mut cv, k };
+            for at in [(0, 0, 20, 1), (15, 2, 20, 2), (4, 5, 60, 4)] {
+                plank(&mut px, at, 24 * k, Plank { glow: 1.0, picked: true, fade: 0.0 });
+            }
+            let mut cv = Canvas::new(40 * k, 24 * k);
+            plank(&mut Px { cv: &mut cv, k }, (0, 1, 20, 2), 8 * k, Plank { glow: 1.0, ..Default::default() });
+            let lit = |y0: i32, y1: i32| cv.px[(y0 * k * cv.w) as usize..(y1 * k * cv.w) as usize].iter().any(|c| c[0] > 0.0);
+            assert_eq!((lit(0, 4), lit(4, 8), lit(8, 24)), (false, true, false));
         }
     }
 }
