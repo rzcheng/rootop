@@ -409,7 +409,7 @@ impl Look {
             let out = s.f.helpers().iter().filter(|h| h.end == 0.0).count().min(3);
             let y = pl.floor - 0.62 * pl.r;
             for i in 0..out {
-                let x = tx + tw * [0.0, -0.62, 0.62][i] * if out == 2 { 0.8 } else { 1.0 };
+                let x = tx + tw * if out == 2 { [-0.46, 0.46, 0.0][i] } else { [0.0, -0.62, 0.62][i] };
                 folk::helper(p, key.kind, hue, (x, y), (0.30 * pl.r).min(tw * 0.42), c.t + i as f64 * 1.3, c.calm);
             }
         }
