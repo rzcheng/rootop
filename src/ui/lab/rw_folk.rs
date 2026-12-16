@@ -7,9 +7,10 @@
 
 /// What makes one of them itself.
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Default, Debug)]
-struct Look { /** what it wears: 0 nothing, 1 a blossom, 2 a pencil, 3 headphones, 4 a bow, 5 a ladybird, 6 a star clip */ acc: u8, /** its frames: colour, and whether they are big */ frame: u8, /** the shape of its crown's leaves, lobes, spots or hairs */ crown: u8, /** how its scarf is tied: a tail, two tails, a striped one */ scarf: u8, /** 0 a blush, 1 freckles, 2 a plaster */ cheek: u8, /** its skin, a touch paler or deeper */ tint: u8 }
-/// The look that goes with an agent's id.
-fn look_by(seed: u32) -> Look {
+pub(crate) struct Look { /** what it wears: 0 nothing, 1 a blossom, 2 a pencil, 3 headphones, 4 a bow, 5 a ladybird, 6 a star clip */ acc: u8, /** its frames: colour, and whether they are big */ frame: u8, /** the shape of its crown's leaves, lobes, spots or hairs */ crown: u8, /** how its scarf is tied: a tail, two tails, a striped one */ scarf: u8, /** 0 a blush, 1 freckles, 2 a plaster */ cheek: u8, /** its skin, a touch paler or deeper */ tint: u8 }
+/// The look that goes with an agent's id (`seed_of` it): the one place that decides it, for the view
+/// and for anything else that draws the same worker.
+pub(crate) fn look_by(seed: u32) -> Look {
     let h = |n: u32, m: u32| { let mut x = seed ^ n.wrapping_mul(0x9e37_79b9); x ^= x >> 15; x = x.wrapping_mul(0x2c1b_3c6d); x ^= x >> 12; x = x.wrapping_mul(0x297a_2d39); ((x ^ (x >> 15)) % m) as u8 };
     Look { acc: [0, 1, 2, 3, 4, 5, 6, 3, 2, 0][h(1, 10) as usize], frame: h(2, 6), crown: h(3, 3), scarf: h(4, 3), cheek: [0, 0, 0, 1, 1, 2][h(5, 6) as usize], tint: h(6, 3) }
 }
@@ -22,16 +23,49 @@ fn dye((body, light): (Rgb, Rgb)) -> [Rgb; 5] {
 #[cfg(test)]
 const NO_HUE: (Rgb, Rgb) = (hx(0x2f8f86), hx(0x57c4b4));
 
-/// A drawn pose: its px from its feet (the last byte: 0 a colour, 1 a scarf's tone, 2 the dark
-/// line round it), and where its head's top, its hands and its eyes' middle are.
+/// The light a worker stands in. Workers are the brightest things in their rooms, so it is a touch
+/// only: the room's air over all of it, its lamp's colour along the top, a cool rim down the sides.
+#[derive(Clone, Copy, PartialEq, Debug)]
+struct Glim { air: Rgb, top: Rgb, top_a: f32, rim: Rgb, rim_a: f32, /** how far the underside sinks */ low: f32 }
+impl Glim { const PLAIN: Glim = Glim { air: [1.0; 3], top: WHITE, top_a: 0.0, rim: WHITE, rim_a: 0.0, low: 0.0 }; }
+impl Sc {
+    /// The light at (`x`, `y`) std px: its room's, shared with the next one's on the way between
+    /// two (nothing changes at once), and the earth's own dark blue where there is none.
+    fn glim(&self, cx: &Cx, x: f32, y: f32) -> Glim {
+        let (nf, dk) = (self.nf, self.dusk * (1.0 - self.nf));
+        let near = |q: &Rm4| { let out = (q.x0 as f32 - x).max(x - q.x1 as f32).max(q.ceil as f32 - y).max(y - 1.0 - q.fy as f32).max(0.0); 1.0 - sstep(out / 10.0) };
+        let rooms: f32 = cx.rw.rooms.iter().map(near).sum(); let dark = (1.0 - rooms).max(0.0); let sum = rooms + dark;
+        let (mut key, mut wall) = (hx(0xc8d4f0).map(|v| v * dark), hx(0x8c9cc8).map(|v| v * dark));
+        for q in &cx.rw.rooms { let w = near(q); if w > 0.0 { let h = hue(q.r); for j in 0..3 { key[j] += h.key[j] * w; wall[j] += h.w[4][j] * w; } } }
+        let (key, wall) = (key.map(|v| v / sum), wall.map(|v| v / sum));
+        // (the air leans to the wall's colour, no darker for it; at night a little darker too)
+        let l = (0.3 * wall[0] + 0.59 * wall[1] + 0.11 * wall[2]).max(1.0); let air = mix([1.0; 3], wall.map(|v| v / l), 0.08 + 0.10 * nf + 0.04 * dk).map(|v| v * (1.0 - 0.07 * nf));
+        let rim = mix(mix(wall, WHITE, 0.2), mix(hx(0x86a4f4), wall, 0.45), nf);
+        Glim { air, top: mix(key, hx(0xffc4d0), 0.35 * dk), top_a: 0.16 + 0.16 * nf, rim, rim_a: 0.12 + 0.30 * nf + 0.10 * dk, low: 0.10 + 0.12 * nf }
+    }
+    /// Its shadow on the floor, under its feet (`x`, `y` std px): soft, darkest in the middle.
+    fn foot_shadow(&mut self, x: f32, y: f32, a: f32) {
+        let k = self.k; let (cx, y0) = ((x * k as f32).round() as i32, (y * k as f32).round() as i32); let w = 6 * k;
+        for j in 0..k { for i in -w..=w { let u = i as f32 / (w as f32 + 0.5) * if j > 0 { 1.2 } else { 1.0 }; let v = 1.0 - u * u; if v > 0.0 { self.cv.blend(cx + i, y0 + j, hx(0x0c0816), a * v * 0.5); } } }
+    }
+}
+
+/// A px of a drawn pose, the low two bits of its last byte: 0 a colour, 1 a scarf's tone, 2 the
+/// dark line round it; and which way its edge faces.
+const PX_UP: u8 = 4;
+const PX_SIDE: u8 = 8;
+const PX_LOW: u8 = 16;
+/// A drawn pose: its px from its feet, and where its head's top, its hands and its eyes' middle are.
 struct Doll { px: Vec<(i8, i8, [u8; 3], u8)>, head: i32, hand: (i32, i32), lhand: (i32, i32), eye: (i32, i32) }
 impl Doll {
     /// draw it with its feet at `x`, `y` (canvas px); `alpha` under 1 fades it in
-    fn blit(&self, cv: &mut Canvas, x: i32, y: i32, alpha: f32, dye: &[Rgb; 5]) {
+    fn blit(&self, cv: &mut Canvas, x: i32, y: i32, alpha: f32, dye: &[Rgb; 5], l: &Glim) {
         if alpha <= 0.0 { return; }
         for &(px, py, c, w) in &self.px {
             let (xx, yy) = (x + px as i32, y + py as i32);
-            let col = if w == 1 { dye[c[0] as usize] } else { c.map(|v| v as f32) };
+            let col = if w & 3 == 1 { dye[c[0] as usize] } else { c.map(|v| v as f32) };
+            let mut col = [col[0] * l.air[0], col[1] * l.air[1], col[2] * l.air[2]];
+            if w & PX_UP != 0 { col = mix(col, l.top, l.top_a); } else if w & PX_SIDE != 0 { col = mix(col, l.rim, l.rim_a); } else if w & PX_LOW != 0 { col = col.map(|v| v * (1.0 - l.low)); }
             if w == 2 { cv.blend(xx, yy, col, 0.82 * alpha); } else if alpha >= 1.0 { cv.set(xx, yy, col); } else { cv.blend(xx, yy, col, alpha); }
         }
     }
@@ -185,7 +219,12 @@ fn finish(c: Clay, lean: i8, hd: bool, head: i32, hand: (i32, i32), lhand: (i32,
     let mut px = vec![];
     for y in 0..CLAY_H { for x in 0..CLAY_W {
         let v = d.px[(y * CLAY_W + x) as usize]; let (px0, py0) = ((x - CLAY_AT.0) as i8, (y - CLAY_AT.1) as i8);
-        if v != 0 { px.push((px0, py0, if v >> 24 == 2 { [(v & 255) as u8, 0, 0] } else { [(v >> 16) as u8, (v >> 8) as u8, v as u8] }, (v >> 24 == 2) as u8)); continue; }
+        if v != 0 {
+            // (an edge: nothing of it above, beside or below)
+            let bare = |dx: i32, dy: i32| { let (a, b) = (x + dx, y + dy); a < 0 || b < 0 || a >= CLAY_W || b >= CLAY_H || d.px[(b * CLAY_W + a) as usize] == 0 };
+            let edge = if bare(0, -1) { PX_UP } else if bare(-1, 0) || bare(1, 0) { PX_SIDE } else if bare(0, 1) { PX_LOW } else { 0 };
+            px.push((px0, py0, if v >> 24 == 2 { [(v & 255) as u8, 0, 0] } else { [(v >> 16) as u8, (v >> 8) as u8, v as u8] }, (v >> 24 == 2) as u8 | edge)); continue;
+        }
         // the line: the colour beside it, sunk deep
         let near = [(0, 1), (0, -1), (1, 0), (-1, 0)].iter().filter_map(|(dx, dy)| { let (a, b) = (x + dx, y + dy); if a < 0 || b < 0 || a >= CLAY_W || b >= CLAY_H { return None; } let v = d.px[(b * CLAY_W + a) as usize]; (v != 0).then_some(v) }).next();
         if let Some(n) = near { let ink = hx(0x120c1c); let l = if n >> 24 == 2 { ink } else { mix(Clay::rgb(n), ink, 0.84) }; px.push((px0, py0, l.map(|v| v as u8), 2)); }
@@ -531,7 +570,7 @@ mod folk_tests {
     #[test]
     fn the_scarf_always_shows() {
         for (k, least) in [(1, 10), (2, 36)] { for kind in KINDS { for (j, pz) in [STAND, Pz { sit: true, ..STAND }, Pz { la: 30, ra: 150, dn: true, ..STAND }, Pz { la: 252, ra: -72, up: true, ..STAND }, going(Ek::Walk, 1, 0.2, k == 2), going(Ek::Walk, -1, 0.7, k == 2)].into_iter().enumerate() {
-            let n = doll(kind, pz, Look::default(), k).px.iter().filter(|p| p.3 == 1).count();
+            let n = doll(kind, pz, Look::default(), k).px.iter().filter(|p| p.3 & 3 == 1).count();
             assert!(n >= least, "{} k={k} pose {j}: {n} px of scarf", kid(kind));
         } } }
     }
@@ -568,6 +607,21 @@ mod folk_tests {
         assert!((f.step(&ags, &ats, 101.1, false)[a].done - 1.0).abs() < 1e-3, "cheered again");
     }
 
+    /// The light on a worker comes and goes with the way it walks: never a jump from one px to the
+    /// next, through a wall or up a ladder; by night or day it only touches its colours.
+    #[test]
+    fn the_light_on_a_worker_never_jumps() {
+        let c = rw_cast("busy", Sz4::Full); let rw = rw_full(43); let sim = Sim::new(rw.world(), c.who.clone()); let ats: Vec<At> = (0..c.ags.len()).map(|i| sim.at(i, 0.0)).collect();
+        let cx = Cx { t0: 0.0, rw: &rw, sim: &sim, ags: &c.ags, ats: &ats, m: &c.m, t: 0.0, ask: 0, turn: 0, oldest: 0.0, subs: 0, chalk: (0, 0, 0.0), duos: &[], mood: &[] };
+        for night in [false, true] {
+            let s = Sc::new(34, 10, 1, night, 0.0); let far = |a: Glim, b: Glim| (0..3).map(|j| (a.top[j] - b.top[j]).abs().max((a.rim[j] - b.rim[j]).abs()).max((a.air[j] - b.air[j]).abs() * 255.0)).fold(0.0, f32::max);
+            for y in (rw.crust..rw.h).step_by(3) { for x in 0..rw.w - 1 {
+                let (x, y) = (x as f32, y as f32); let l = s.glim(&cx, x, y);
+                assert!(far(l, s.glim(&cx, x + 1.0, y)) < 24.0 && far(l, s.glim(&cx, x, y + 1.0)) < 24.0, "the light jumps at ({x}, {y})");
+                assert!(l.air.iter().all(|v| (0.74..1.2).contains(v)), "({x}, {y}): the air is too thick: {:?}", l.air);
+            } }
+        }
+    }
     /// A look at a neighbour is returned: whoever looks one way, the one there looks back.
     #[test]
     fn glances_are_returned() {

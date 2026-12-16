@@ -17,7 +17,7 @@ const CHECK: Rgb = hx(0x8acb6a);
 /// 0..1 from an agent's seed and a number
 fn ah(seed: u32, n: i64) -> f32 { hsh(seed as i32, (n as i32).wrapping_mul(7919) ^ 0x2b5) }
 /// an agent's seed, from its id (never its index: a new seat never changes it)
-fn seed_of(id: &str) -> u32 { id.bytes().fold(0x811c9dc5u32, |h, b| (h ^ b as u32).wrapping_mul(0x01000193)) }
+pub(crate) fn seed_of(id: &str) -> u32 { id.bytes().fold(0x811c9dc5u32, |h, b| (h ^ b as u32).wrapping_mul(0x01000193)) }
 /// a loop of `per` seconds on an agent's own phase: (which loop, how far through 0..1)
 fn lp(t: f64, per: f64, seed: u32, salt: i64) -> (i64, f32) { let tt = t + ah(seed, salt) as f64 * per; let n = (tt / per).floor(); (n as i64, ((tt - n * per) / per) as f32) }
 /// A loop's period for the agent at seat `spot` (its seed jitters it a little): every seat of a
@@ -51,7 +51,7 @@ fn life(seed: u32, t: f64, hd: bool, nap: bool) -> Life {
 }
 
 /// one agent being drawn: where its feet are (std px), its clock (wall time), seed and life
-struct Sg { i: usize, kind: Kind, /** its own look, its scarf's tones */ look: Look, dye: [Rgb; 5], x: f32, y: f32, t: f64, /** its own clock (it runs with how hard it works) and how hard, 0 to 1 */ b: f64, vig: f32, seed: u32, lf: Life, /** the side its neighbour is on, while the two look at each other */ meet: i8, /** its context is all but full */ low: bool, alpha: f32, grip: f32, seat: Seat, /** its seat's number in its room, how high it is, which way the body faces there */ spot: usize, rise: i32, face: i8, pass: u8, /** in the bottom tier with the kilns at level 2 or more: it fans itself */ hot: bool }
+struct Sg { i: usize, kind: Kind, /** its own look, its scarf's tones */ look: Look, dye: [Rgb; 5], /** the light it stands in */ glim: Glim, x: f32, y: f32, t: f64, /** its own clock (it runs with how hard it works) and how hard, 0 to 1 */ b: f64, vig: f32, seed: u32, lf: Life, /** the side its neighbour is on, while the two look at each other */ meet: i8, /** its context is all but full */ low: bool, alpha: f32, grip: f32, seat: Seat, /** its seat's number in its room, how high it is, which way the body faces there */ spot: usize, rise: i32, face: i8, pass: u8, /** in the bottom tier with the kilns at level 2 or more: it fans itself */ hot: bool }
 /// a loop's period for agent `g` at its seat
 fn lper(base: f64, g: &Sg, salt: i64) -> f64 { jper(base, g.seed, g.spot, salt) }
 
@@ -112,8 +112,9 @@ impl Sc {
                 if on_foot && (md.hello < 1.8 || off && a.since < 2.4) { pz.ra = if (self.t * 5.0).fract() < 0.5 { -72 } else { -102 }; pz.lid = 3; pz.mo = 3; pz.stub = false; }
                 // its turn done: arms up, beaming, for the first few steps
                 if on_foot && md.done < 1.0 { let up = (md.done * 9.0) as i32 % 2; (pz.la, pz.ra) = if up == 0 { (246, -66) } else { (234, -54) }; pz.lid = 3; pz.mo = 3; pz.stub = false; y -= (((md.done * 2.2).fract() * std::f32::consts::PI).sin() * (1.0 - md.done) * 2.0 * kf) as i32; }
-                if pass == 0 { self.bundle((a.x, a.y), if a.dir < 0 { -1.0 } else { 1.0 }, a.k != Ek::Walk, md.bag * alpha, &dy5);
-                    doll(kind, pz, look, k).blit(&mut self.cv, x, y, alpha, &dy5); }
+                if pass == 0 { if on_foot { self.foot_shadow(a.x, a.y, 0.75 * alpha); }
+                    self.bundle((a.x, a.y), if a.dir < 0 { -1.0 } else { 1.0 }, a.k != Ek::Walk, md.bag * alpha, &dy5);
+                    let l = self.glim(cx, a.x, a.y); doll(kind, pz, look, k).blit(&mut self.cv, x, y, alpha, &dy5, &l); }
                 if pass == 2 { let (hx2, hy) = (a.x, a.y - 17.0);
                     if fresh_wait { for j in 0..3 { self.p1(hx2 as i32, hy as i32 - 3 + j, WHITE); } self.p1(hx2 as i32, hy as i32 + 1, WHITE); }
                     if answered { self.check(hx2, hy + 1.0); } }
@@ -127,7 +128,10 @@ impl Sc {
                 // (in a scene with a neighbour: it leans, whatever it is drawn doing, so it never jumps)
                 let (ox, oy) = self.lean(cx, i);
                 let low = ag.s.ctx.unwrap_or(ag.s.fill) >= 0.9;
-                let g = Sg { i, kind, look, dye: dy5, x: a.x + ox, y: a.y + oy, t: self.t, b: md.beat, vig: md.vig, seed, lf: life(seed, self.t, k == 2, nap), meet: self.meet_of(cx, i), low, alpha, grip: a.grip, seat: cx.sim.kind(a.room, a.spot), spot: a.spot, rise, face, pass, hot };
+                let g = Sg { i, kind, look, dye: dy5, glim: if pass == 0 { self.glim(cx, a.x, a.y) } else { Glim::PLAIN }, x: a.x + ox, y: a.y + oy, t: self.t, b: md.beat, vig: md.vig, seed, lf: life(seed, self.t, k == 2, nap), meet: self.meet_of(cx, i), low, alpha, grip: a.grip, seat: cx.sim.kind(a.room, a.spot), spot: a.spot, rise, face, pass, hot };
+                // (a shadow where there is a floor under it: not up a ladder, in bed or in the water)
+                let floor = !matches!(g.seat, Seat::Bunk(_) | Seat::Ladder | Seat::Shelf | Seat::Mat) && (g.seat != Seat::Hall || rise == 0) && a.room != R::Lounge;
+                if pass == 0 && floor { self.foot_shadow(g.x, a.y, 0.75 * alpha); }
                 if pass == 0 && md.bag > 0.0 { self.bundle((a.x, a.y), if face < 0 { -1.0 } else { 1.0 }, false, md.bag * alpha, &g.dye); }
                 self.rw_parked(cx, &g);
                 // (a full head: a bead of sweat now and then)
@@ -178,7 +182,7 @@ impl Sc {
     fn put(&mut self, g: &Sg, pz: Pz, dx: f32, dy: f32) -> (std::rc::Rc<Doll>, (f32, f32), (f32, f32)) {
         let kf = self.k as f32; let (x, y) = (((g.x + dx) * kf).round() as i32, ((g.y + dy) * kf).round() as i32);
         let d = doll(g.kind, pz, g.look, self.k);
-        if g.pass == 0 { d.blit(&mut self.cv, x, y, g.alpha, &g.dye); #[cfg(test)] FACES.with(|f| f.borrow_mut().push((x + d.eye.0, y + d.eye.1))); }
+        if g.pass == 0 { d.blit(&mut self.cv, x, y, g.alpha, &g.dye, &g.glim); #[cfg(test)] FACES.with(|f| f.borrow_mut().push((x + d.eye.0, y + d.eye.1))); }
         let (rh, lh) = (((x + d.hand.0) as f32 / kf, (y + d.hand.1) as f32 / kf), ((x + d.lhand.0) as f32 / kf, (y + d.lhand.1) as f32 / kf));
         (d, rh, lh)
     }
@@ -1085,11 +1089,21 @@ impl Sc {
         let (d, rh, _) = self.put(g, pz, -1.0, 0.0);
         if g.pass == 1 {
             let (x, y) = if peer { (g.x + 1.0, self.chin(g, &d, 0.0) + 3.0) } else { (rh.0 + 1.0, rh.1 + 1.0) }; let (p, s) = (hx(0xe4ecf4), hx(0x8a98b4));
-            if tip > 0.5 { self.fra(x - 1.0, y - 2.0, x + 1.0, y - 1.0, g.dye[3], 1.0); self.fra(x - 1.5, y - 1.0, x + 1.5, y + 0.5, p, 1.0); self.fra(x + 1.5 - one, y - 1.0, x + 1.5, y + 0.5, s, 1.0); self.fra(x - 1.0, y + 0.5 - one, x + 1.0, y + 0.5, hx(0x3a3a50), 1.0); }
+            if self.k == 1 { self.hollow_cup(x.floor() as i32 - 1, y.floor() as i32, &g.dye, tip > 0.5); }
+            else if tip > 0.5 { self.fra(x - 1.0, y - 2.0, x + 1.0, y - 1.0, g.dye[3], 1.0); self.fra(x - 1.5, y - 1.0, x + 1.5, y + 0.5, p, 1.0); self.fra(x + 1.5 - one, y - 1.0, x + 1.5, y + 0.5, s, 1.0); self.fra(x - 1.0, y + 0.5 - one, x + 1.0, y + 0.5, hx(0x3a3a50), 1.0); }
             else { self.fra(x - 1.5, y - 2.5, x + 1.5, y - 1.0, p, 1.0); self.fra(x - 1.0, y - 1.0, x + 1.0, y, g.dye[3], 1.0); self.fra(x + 1.5 - one, y - 2.5, x + 1.5, y - 1.0, s, 1.0); self.fra(x - 1.0, y - 2.5, x + 1.0, y - 2.5 + one, hx(0x3a3a50), 1.0); }
         }
         if g.pass == 2 && (1.5..2.3).contains(&w) { let v = (w - 1.5) / 0.8; let y0 = rh.1 + 1.5; let y = y0 + (g.y - y0) * v * v; self.fpa(rh.0 + 1.0, y, hx(0xa8d8f8), 1.0); self.fpa(rh.0 + 1.0, y + one, hx(0xd8f0ff), 1.0); }
         let _ = cx;
+    }
+    /// The empty cup in standard mode, its left edge at `x` and its foot on `y`: two walls with
+    /// nothing between them, a band of its project's colour under that; turned over when `over`.
+    fn hollow_cup(&mut self, x: i32, y: i32, dye: &[Rgb; 5], over: bool) {
+        let (p, s, hole) = (hx(0xe4ecf4), hx(0x8a98b4), hx(0x3a3a50));
+        for (j, row) in [[p, hole, hole, s], [p, p, p, s], [dye[2], dye[3], dye[3], dye[1]]].iter().enumerate() {
+            let ry = if over { y - 1 - j as i32 } else { y - 3 + j as i32 };
+            for (i, c) in row.iter().enumerate() { if j < 2 || i == 1 || i == 2 { self.p1(x + i as i32, ry, *c); } }
+        }
     }
     /// Compacting: a sheaf of loose papers into one small book. It gathers them, leans on them
     /// with all its weight, again, again, each time they give a little; it snaps shut, and it holds
@@ -1314,7 +1328,7 @@ mod loop_tests {
             for kind in [Kind::Marigold, Kind::Flytrap, Kind::Mushroom, Kind::Sundew] {
                 let a = doll(kind, STAND, Look::default(), k);
                 let b = doll(kind, Pz { ra: -90, ..STAND }, Look::default(), k);
-                let m = |p: &Doll| p.px.iter().filter(|q| q.3 != 2).map(|q| ((q.0 as i16, q.1 as i16), q.2)).collect::<std::collections::HashMap<_, _>>();
+                let m = |p: &Doll| p.px.iter().filter(|q| q.3 & 3 != 2).map(|q| ((q.0 as i16, q.1 as i16), q.2)).collect::<std::collections::HashMap<_, _>>();
                 let (ma, mb) = (m(&a), m(&b));
                 // the body's centre and the face window (sprite px)
                 let (_, ry0, off) = body_px(k); let cy = -off - ry0; let fw: i16 = if k == 2 { 6 } else { 3 };
@@ -1358,7 +1372,7 @@ mod loop_tests {
             let mut cv = Canvas::new(cw * poses.len() as i32, ch * 4);
             cv.px.iter_mut().for_each(|p| *p = [60.0, 52.0, 44.0]);
             for (j, kind) in [Kind::Marigold, Kind::Flytrap, Kind::Mushroom, Kind::Sundew].iter().enumerate() {
-                for (i, pz) in poses.iter().enumerate() { doll(*kind, *pz, look_by(i as u32 * 7 + j as u32), k).blit(&mut cv, cw * i as i32 + cw / 2, ch * (j as i32 + 1) - 2 * k, 1.0, &dye(crate::ui::works::hues::pair((i + j) as u8))); }
+                for (i, pz) in poses.iter().enumerate() { doll(*kind, *pz, look_by(i as u32 * 7 + j as u32), k).blit(&mut cv, cw * i as i32 + cw / 2, ch * (j as i32 + 1) - 2 * k, 1.0, &dye(crate::ui::works::hues::pair((i + j) as u8)), &Glim::PLAIN); }
             }
             let up = 4;
             let mut rgb = vec![];
@@ -1389,7 +1403,7 @@ mod loop_tests {
         (a.st, a.k, a.dir) = if moving { (St::Walk, Ek::Walk, 1) } else { (St::Parked, Ek::Walk, 0) }; if moving { a.x = 8.0 + (el * 62.0).rem_euclid(20.0) as f32; } if r.2 == Act::Wait { a.room = R::Front; }
         let moods: Vec<Mood> = (0..ags.len()).map(|q| if q != id { Mood { beat: t, ..Mood::PLAIN } } else { Mood { vig: r.5, beat: 100.0 + el * (0.5 + 1.1 * r.5 as f64), done: if r.0 == "cheer" { el as f32 } else { 99.0 }, done_at: (17.0, 30.0), hello: if r.0 == "hello" { el as f32 } else { 99.0 }, bag: if matches!(r.0, "hello" | "bye") { 1.0 } else { 0.0 } } }).collect();
         let cx = Cx { t0: 0.0, rw: &rw, sim: &sim, ags: &ags, ats: &ats, m: &c.m, t, ask: 0, turn: 0, oldest: 0.0, subs: 0, chalk: (0, 0, 0.0), duos: &[], mood: &moods };
-        for pass in 0..if props { 3 } else { 1 } { if moving { s.rw_agent(&cx, id, pass); } else { let seed = seed_of(ags[id].s.id); let g = Sg { i: id, kind: KINDS[[0, 0, 1, 2][j % 4]], look: look_by(seed), dye: dye(ags[id].hue), x: 17.0, y: 30.0, t, b: moods[id].beat, vig: r.5, seed, lf: life(seed, t, k == 2, false), meet: 0, low: false, alpha: 1.0, grip: 1.0, seat: r.1, spot: 0, rise: 0, face: 0, pass, hot: false }; s.rw_parked(&cx, &g); } }
+        for pass in 0..if props { 3 } else { 1 } { if moving { s.rw_agent(&cx, id, pass); } else { let seed = seed_of(ags[id].s.id); let g = Sg { i: id, kind: KINDS[[0, 0, 1, 2][j % 4]], look: look_by(seed), dye: dye(ags[id].hue), glim: Glim::PLAIN, x: 17.0, y: 30.0, t, b: moods[id].beat, vig: r.5, seed, lf: life(seed, t, k == 2, false), meet: 0, low: false, alpha: 1.0, grip: 1.0, seat: r.1, spot: 0, rise: 0, face: 0, pass, hot: false }; s.rw_parked(&cx, &g); } }
         s.cv
     }
     /// The acting, a row for each act and a column for each moment (ignored):
@@ -1429,7 +1443,7 @@ mod loop_tests {
         let mut s = Sc::new(40, 6, k, false, 30.0);
         s.cv.px.iter_mut().for_each(|p| *p = GROUND);
         for (j, kind) in KINDS.into_iter().enumerate() {
-            let mut g = Sg { i: j, kind, look: Look::default(), dye: dye(NO_HUE), x: 10.0 + 20.0 * j as f32, y: 20.0, t: 30.0, b: 30.0, vig: 0.5, seed: j as u32, lf: Life::default(), meet: 0, low: false, alpha: 1.0, grip: 1.0, seat: Seat::Stand, spot: 0, rise: 0, face: 0, pass: 0, hot };
+            let mut g = Sg { i: j, kind, look: Look::default(), dye: dye(NO_HUE), glim: Glim::PLAIN, x: 10.0 + 20.0 * j as f32, y: 20.0, t: 30.0, b: 30.0, vig: 0.5, seed: j as u32, lf: Life::default(), meet: 0, low: false, alpha: 1.0, grip: 1.0, seat: Seat::Stand, spot: 0, rise: 0, face: 0, pass: 0, hot };
             for pass in 0..2 { g.pass = pass; s.lie(hot, &g, 0.0, false, roll); }
         }
         s.cv

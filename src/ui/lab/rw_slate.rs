@@ -103,7 +103,8 @@ impl Sc {
             }
             Chalking::Back(..) => { let (l, f) = step((g.t * 14.0) as i64 % 2 == 0); pz.fl = l; pz.fr = f; pz.ra = -30; pz.la = 160; pz.tip = 1; if beat { dy = -one; } }
             Chalking::Muse(u) => { pz.ra = -30; pz.up = true; pz.la = 100; pz.gaze = if u > 0.6 { 1 } else { 0 }; pz.tip = if u > 0.75 { 1 } else { 0 }; if u > 0.8 { pz.mo = 1; dy = -one; } }
-            Chalking::Look => { pz.ra = 60; pz.la = 120; pz.up = true; pz.sq = 1; }
+            // (the chalk kept up: lowered, it would be in the face of the one on the cushion)
+            Chalking::Look => { pz.ra = -48; pz.la = 120; pz.up = true; pz.sq = 1; }
             Chalking::Wipe(n, u) => { pz.mo = 2; pz.ra = [[-95, -60, -30], [-30, -10, -50]][n][((u * 3.0) as usize).min(2)]; pz.la = if n == 0 { 160 } else { 100 }; pz.tip = if n == 0 { 1 } else { -1 }; pz.sq = if bob { 1 } else { 0 }; let (l, f) = step(bob); pz.fl = l; pz.fr = f; }
         }
         let blink = !matches!(s.act, Chalking::Line(..));
@@ -119,12 +120,12 @@ impl Sc {
         } }
         if g.pass == 1 && settle >= 1.0 {
             // the dust: grains off the chalk, falling; a cloud behind the cloth
-            let clear = g.x + dx + 6.0; // (none of it over its own face)
+            let (clear, low) = (g.x + dx + 6.0, g.y - 3.0); // (none of it over its own face, or the face of the one on the cushion)
             let (gap, many) = (0.07, 7); let n0 = (g.t / gap).floor();
             for j in 0..many { let born = (n0 - j as f64) * gap; let age = (g.t - born) as f32; let b = slate(born, g.seed, g.spot); let h = |z: i64| ah(g.seed, (n0 as i64 - j) * 5 + z); let (bx, by) = (x0 + b.tip.0, c + b.tip.1);
                 match b.act {
-                    Chalking::Line(..) => { let (px, py) = (bx + (h(1) - 0.5) * 3.0 + (h(2) - 0.6) * age * 8.0, by + 1.0 + age * 3.0 + age * age * 26.0); if px > clear || py < g.y - 14.0 { self.fpa(px, py, CHALK, 0.85 * (1.0 - age / 0.5).max(0.0)); } }
-                    Chalking::Wipe(..) => for z in 0..3 { let (px, py) = (bx + (h(z) - 0.5) * 5.0, by + (h(z + 2) - 0.5) * 5.0 + age * 4.0); if px > clear { self.fra(px, py, px + 1.0, py + 1.0, CHALK, 0.38 * (1.0 - age / 0.5).max(0.0)); } },
+                    Chalking::Line(..) => { let (px, py) = (bx + (h(1) - 0.5) * 3.0 + (h(2) - 0.6) * age * 8.0, by + 1.0 + age * 3.0 + age * age * 26.0); if (px > clear || py < g.y - 14.0) && py < low { self.fpa(px, py, CHALK, 0.85 * (1.0 - age / 0.5).max(0.0)); } }
+                    Chalking::Wipe(..) => for z in 0..3 { let (px, py) = (bx + (h(z) - 0.5) * 5.0, by + (h(z + 2) - 0.5) * 5.0 + age * 4.0); if px > clear && py + 1.0 < low { self.fra(px, py, px + 1.0, py + 1.0, CHALK, 0.38 * (1.0 - age / 0.5).max(0.0)); } },
                     _ => {}
                 } }
         }
