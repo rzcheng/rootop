@@ -245,10 +245,10 @@ pub fn top_line(p: &mut Pen, b: &Board, show_cost: bool, focus: Option<&str>, y:
     let (bg, tp) = (TOPBAND, &b.top);
     let mut need: Vec<(String, Rgb, bool)> = vec![];
     if tp.need > 0 {
-        need.push((format!("● {} need you", tp.need), AMBER, true));
+        need.push((format!("● {}", crate::attention::need_you(tp.need)), AMBER, true));
         need.push((format!("oldest {}", board::age(tp.oldest)), age_c(tp.oldest), false));
         if tp.asking > 0 {
-            need.push((format!("{} ask", tp.asking), SEC, false));
+            need.push((format!("{} ask{}", tp.asking, if tp.asking == 1 { "s" } else { "" }), SEC, false));
         }
     } else {
         need.push(("● no one waits".into(), CLEAR_T, false));

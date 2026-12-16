@@ -128,7 +128,7 @@ impl Sc {
         // (under the memory vein and its words, over the back row's heads)
         let ly = ((q.ceil - 2 + 3).div_euclid(4) * 4).max(Self::vein_y(rw) + 8);
         let on = if n > 0 { on.max(0.35) } else { on };
-        let say = if n == 0 { "all clear".to_string() } else if long { format!("{n} need you · oldest {}", age_s(oldest)) } else { format!("{n} need you · {}", age_s(oldest)) };
+        let say = if n == 0 { "all clear".to_string() } else { let who = crate::attention::need_you(n); if long { format!("{who} · oldest {}", age_s(oldest)) } else { format!("{who} · {}", age_s(oldest)) } };
         let len = say.chars().count() as i32; let cells = cells.max(len);
         let (x0, x1, y0, y1) = (lx - 3, lx + 2 * cells + 3, ly - 2, ly + 6);
         let c = age_c(oldest); let k = self.k; let one = 1.0 / k as f32;

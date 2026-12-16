@@ -690,6 +690,7 @@ fn porch_is_in_ticket_order() {
                 }
             }
             let text: String = (0..buf.area.height).map(|y| (0..buf.area.width).map(|x| buf[(x, y)].symbol().to_string()).collect::<String>() + "\n").collect();
+            let text = text.replace("needs you", "need you");
             let counts: Vec<&str> = text.match_indices("need you").map(|(i, _)| text[..i].trim_end().rsplit([' ', '●']).next().unwrap_or("")).collect();
             assert!(!counts.is_empty() && counts.iter().all(|c| *c == n.to_string()), "{size:?} {n} waiting: the counts say {counts:?}");
             if n > seats {

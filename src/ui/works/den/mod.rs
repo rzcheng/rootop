@@ -286,7 +286,7 @@ pub fn key(v: &mut View, code: KeyCode) -> Key {
             None => Key::Flash(if v.tickets.is_empty() { "no one waits".into() } else { format!("no ticket {c}") }),
         },
         // (the Works' own keys do nothing in here)
-        KeyCode::Char('f' | 'o') => Key::Done,
+        KeyCode::Char('f' | 'i' | 'o' | 's' | 'w' | 'h' | 'c' | 'C' | 'b' | 'e' | 'd' | '?' | '/' | ',' | '<' | '.' | '>' | ' ') => Key::Done,
         _ => Key::Pass,
     }
 }

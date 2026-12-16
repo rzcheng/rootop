@@ -72,13 +72,6 @@ impl<'a> Facts<'a> {
         self.story.map_or(vec![], |st| turns(st, till))
     }
 
-    /// Of the time its log tells: the seconds it was at work, and those it waited for you.
-    pub fn shares(&self) -> Option<(f64, f64)> {
-        let first = self.story?.beats.first()?.at;
-        let work: f64 = self.turns().iter().map(|t| t.1 - t.0).sum();
-        Some((work, (self.now - first - work).max(0.0)))
-    }
-
     /// When its turn began: your last prompt.
     pub fn turn(&self) -> Option<f64> {
         self.story?.beats.iter().rev().find(|b| b.what == What::You).map(|b| b.at)
