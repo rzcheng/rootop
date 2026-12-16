@@ -3,7 +3,7 @@
 enum Wk { Ask, Turn }
 /// one agent session, as the Rootworks shows it
 #[derive(Clone)]
-struct Ag { s: Ses, wk: Wk, age0: f64, /** live: waiting since (frame clock), NaN in the mock */ wt: f64, procs: u8, name: &'static str, ask: &'static str, prob: Prob, cost: f32 }
+struct Ag { s: Ses, wk: Wk, age0: f64, /** live: waiting since (frame clock), NaN in the mock */ wt: f64, procs: u8, name: &'static str, ask: &'static str, prob: Prob, cost: f32, /** its project's colours (body, light) */ hue: (Rgb, Rgb) }
 /// the quiet problems (round 5): none of them is loud; waiting on you stays the only loud thing
 #[derive(Clone, Copy, PartialEq, Debug)]
 enum Prob { No, Stall(f32), Crash(f32), Limit(&'static str), Compact }
@@ -58,7 +58,7 @@ const NAMES: [(&str, &str, f32); 30] = [
     ("search-index", "done", 0.10), ("changelog", "done · 1 file", 0.09), ("sidebar-fix", "done · 2 files", 0.31), ("code-tabs", "done", 0.11), ("broken-links", "done · 12 links", 0.14),
 ];
 fn roster(n: usize) -> Vec<Ag> {
-    ROSTER.iter().zip(NAMES.iter()).take(n).map(|(r, nm)| Ag { s: ses(r.0, r.1, r.2, r.3, Act::Work, Ac::None, r.5, r.4, "0", r.4, 0, "$0", r.6, "now"), wk: Wk::Turn, age0: 0.0, wt: f64::NAN, procs: r.7, name: nm.0, ask: nm.1, prob: Prob::No, cost: nm.2 }).collect()
+    ROSTER.iter().zip(NAMES.iter()).take(n).map(|(r, nm)| Ag { s: ses(r.0, r.1, r.2, r.3, Act::Work, Ac::None, r.5, r.4, "0", r.4, 0, "$0", r.6, "now"), wk: Wk::Turn, age0: 0.0, wt: f64::NAN, procs: r.7, name: nm.0, ask: nm.1, prob: Prob::No, cost: nm.2, hue: (hx(0x2f8f86), hx(0x57c4b4)) }).collect()
 }
 fn short(id: &str) -> &str { &id[..4] }
 

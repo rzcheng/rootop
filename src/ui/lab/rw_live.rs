@@ -10,6 +10,8 @@ pub(crate) struct LiveAg {
     pub id: String,
     pub provider: String,
     pub project: String,
+    /// its project's colours (body, light)
+    pub hue: (Rgb, Rgb),
     pub model: String,
     /// working, on what (None: not working)
     pub work: Option<crate::tokens::state::Activity>,
@@ -251,7 +253,7 @@ fn ag_of(a: &LiveAg) -> Ag {
         Some((ask, since)) => (if ask { Wk::Ask } else { Wk::Turn }, since),
         None => (Wk::Turn, f64::NAN),
     };
-    Ag { s, wk, age0: 0.0, wt, procs: a.procs, name: "", ask: "", prob, cost: a.cost }
+    Ag { s, wk, age0: 0.0, wt, procs: a.procs, name: "", ask: "", prob, cost: a.cost, hue: a.hue }
 }
 
 fn mach_of(m: &LiveMach) -> Mach {
