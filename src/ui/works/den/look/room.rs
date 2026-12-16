@@ -94,7 +94,7 @@ pub fn place(g: &Geo) -> Place {
     } else {
         (x0 + 4.0, top + 7.0, (cx - 0.95 * r).max(x0 + 22.0), top + (h * 0.56).min(1.9 * r))
     };
-    let table = (wide && x1 - gx - gw > 1.1 * r).then(|| ((gx + gw + x1) / 2.0, (x1 - gx - gw) * 0.42));
+    let table = (wide && x1 - gx - gw > 0.85 * r).then(|| ((gx + gw + x1) / 2.0, (x1 - gx - gw) * 0.42));
     Place {
         x0,
         x1,
