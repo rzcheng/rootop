@@ -925,7 +925,7 @@ impl Sc {
     fn rw_hatch_beam(&mut self, rw: &Rw) {
         let nf = self.nf; let (x, y0, y1) = (rw.hatch as f32 + 0.5, rw.crust as f32, rw.tiers[0].1 as f32);
         // (by night the moon comes down it, a brighter core, and lies on the porch floor)
-        let (c, a) = (mix(hx(0xfff2c8), hx(0xb8c8ff), nf), 0.06 + 0.24 * nf);
+        let (c, a) = (mix(hx(0xfff4dc), hx(0xb8c8ff), nf), 0.17 + 0.13 * nf);
         let k = self.k; let kf = k as f32;
         for y in (y0 * kf) as i32..(y1 * kf) as i32 { let u = ((y as f32 / kf) - y0) / (y1 - y0); let hw = 3.0 + 4.0 * u;
             for xx in ((x - hw) * kf) as i32..((x + hw) * kf) as i32 { let fx = (xx as f32 + 0.5) / kf - x; let d = (fx / hw).abs(); let core = if fx.abs() < 1.0 { 1.0 + 0.6 * nf } else { 1.0 }; self.cv.blend(xx, y, c, (a * core * (1.0 - d * d) * (1.0 - 0.4 * u)).min(0.6)); } }
@@ -989,7 +989,11 @@ struct Ground {
     flat: Vec<Rgb>,
     /// the light: a multiplier per device px (1 outside the rooms)
     lmap: Vec<Rgb>,
-    /// flat × lmap
+    /// the haze that light makes in the air, added over it
+    haze: Vec<Rgb>,
+    /// each room's things' lit edges (a px, how much of the room's light it catches)
+    rims: Vec<Vec<(u32, f32)>>,
+    /// flat × lmap + haze, and what gives light itself
     lit: Vec<Rgb>,
     /// each room's light key
     keys: Vec<u64>,
@@ -1067,13 +1071,21 @@ impl Ground {
         let mean = if green.is_empty() { 1.0 } else { green.iter().map(|&i| lum(s.cv.px[i as usize])).sum::<f32>() / green.len() as f32 };
         let turf: Vec<(u32, f32)> = green.iter().map(|&i| (i, lum(s.cv.px[i as usize]) / mean.max(1.0))).collect();
         for q in &rw.rooms {
+            s.rw_chamber2(q);
+            s.rw_frame2(q);
+        }
+        let bare = s.cv.px.clone();
+        for q in &rw.rooms {
             s.rw_room_static(q, rw);
             s.rw_room_lamps(q);
+            s.rw_fringe(q);
         }
         s.rw_shafts(rw);
+        let things: Vec<bool> = s.cv.px.iter().zip(&bare).map(|(a, b)| a != b).collect();
         if k == 2 {
             hd_finish(&mut s.cv, (0, rw.tiers[0].0, rw.rooms_x1(), rw.boil.1), None);
         }
+        let rims = rw.rooms.iter().map(|q| stand_out(&mut s.cv, &things, k, (q.x0 + 3, q.ceil + 2, q.x1 - 3, q.fy))).collect();
         s.rw_band_still(rw, cores);
         let n = s.cv.px.len();
         for p in s.cv.px.iter_mut() {
@@ -1088,7 +1100,7 @@ impl Ground {
             let ys = y / k;
             let fade = 1.0 - 0.45 * (ys - rw.crust) as f32 / (rw.boil.1 - rw.crust).max(1) as f32;
             let xe = if ys < rw.vault.1 || (ys >= rw.vault.3 && rw.rooms_x1() > rw.vault.0) { wi } else { (rw.vault.0 * k).min(wi) };
-            let inside = |x: i32| rw.rooms.iter().any(|q| ys >= q.ceil + 3 && ys < q.fy && x / k >= q.x0 + 3 && x / k < q.x1 - 3);
+            let inside = |x: i32| rw.rooms.iter().any(|q| ys >= q.ceil + 2 && ys < q.fy + LIP && x / k >= q.x0 + 3 && x / k < q.x1 - 3);
             let mut x = 0;
             while x < xe {
                 let i = (y * wi + x) as u32;
@@ -1111,7 +1123,7 @@ impl Ground {
         }).collect();
         let (cols, rows) = z.cells();
         let vein = (Stamp::of(cols, rows, k, |s| s.rw_artery_still(rw, false)), Stamp::of(cols, rows, k, |s| s.rw_artery_still(rw, true)));
-        Ground { vein, lit: s.cv.px.clone(), flat: s.cv.px, lmap: vec![[1.0; 3]; n], keys: vec![u64::MAX; rw.rooms.len()], snap: vec![], drew: vec![], turf, shade, rim, cracks, w: s.cv.w, k }
+        Ground { vein, rims, haze: vec![[0.0; 3]; n], lit: s.cv.px.clone(), flat: s.cv.px, lmap: vec![[1.0; 3]; n], keys: vec![u64::MAX; rw.rooms.len()], snap: vec![], drew: vec![], turf, shade, rim, cracks, w: s.cv.w, k }
     }
     /// Each room's light, again where it changed.
     fn relight(&mut self, s: &Sc, cx: &Cx) {
@@ -1123,14 +1135,26 @@ impl Ground {
                 continue;
             }
             self.keys[ri] = key;
-            light_map(&mut self.lmap, w, k, r, amb, &ls);
+            light_map(&mut self.lmap, &mut self.haze, w, k, r, amb, &ls);
             for y in r.1 * k..r.3 * k {
                 let o = (y * w) as usize;
                 for i in o + (r.0 * k) as usize..o + (r.2 * k) as usize {
-                    let (p, l) = (self.flat[i], self.lmap[i]);
-                    self.lit[i] = tame([(p[0] * l[0]).min(255.0), (p[1] * l[1]).min(255.0), (p[2] * l[2]).min(255.0)]);
+                    self.lit[i] = tame(lit_px(self.flat[i], self.lmap[i], self.haze[i]));
                 }
             }
+            // the rims: the light above each thing's edge, over its own colour
+            let key = hue(q.r).key;
+            let rim = 0.12 + 0.08 * cx.lit(q.r);
+            for &(i, a) in &self.rims[ri] {
+                let (p, l) = (&mut self.lit[i as usize], self.lmap[i as usize]);
+                *p = tame([p[0] + key[0] * l[0] * a * rim, p[1] + key[1] * l[1] * a * rim, p[2] + key[2] * l[2] * a * rim]);
+            }
+            let mut e = Sc::new(1, 1, k, false, s.t);
+            (e.nf, e.dusk) = (s.nf, s.dusk);
+            (e.cv.w, e.cv.h) = (w, self.lit.len() as i32 / w);
+            e.cv.px = std::mem::take(&mut self.lit);
+            e.rw_room_glows(q, cx);
+            self.lit = e.cv.px;
         }
     }
     /// Light what was drawn in the rooms this frame: where it differs from `under` (what was
@@ -1141,7 +1165,7 @@ impl Ground {
         let (w, k) = (self.w as usize, self.k);
         let per = w.div_ceil(DREW_W);
         for q in &rw.rooms {
-            let (x0, y0, x1, y1) = (((q.x0 + 3) * k) as usize, ((q.ceil + 3) * k) as usize, ((q.x1 - 3) * k) as usize, (q.fy * k) as usize);
+            let (x0, y0, x1, y1) = (((q.x0 + 3) * k) as usize, ((q.ceil + 2) * k) as usize, ((q.x1 - 3) * k) as usize, ((q.fy + LIP) * k) as usize);
             for y in y0..y1 {
                 for b in x0 / DREW_W..x1.div_ceil(DREW_W) {
                     if !self.drew[y / DREW_H * per + b] {
@@ -1150,8 +1174,7 @@ impl Ground {
                     for i in y * w + (b * DREW_W).max(x0)..y * w + ((b + 1) * DREW_W).min(x1) {
                         let p = cv.px[i];
                         if p != under[i - off] {
-                            let l = self.lmap[i];
-                            let c = [(p[0] * l[0]).min(255.0), (p[1] * l[1]).min(255.0), (p[2] * l[2]).min(255.0)];
+                            let c = lit_px(p, self.lmap[i], self.haze[i]);
                             cv.px[i] = if keep_warm && q.r == R::Front { c } else { tame(c) };
                         }
                     }
@@ -1159,6 +1182,31 @@ impl Ground {
             }
         }
     }
+}
+
+/// Sets a room's things off from its wall (`things`: the px they were drawn on): a shadow of each
+/// on what is behind it, down and to the right, and its upper edges, for the light to catch.
+/// `x0..x1`, `y0..y1`: std px.
+fn stand_out(cv: &mut Canvas, things: &[bool], k: i32, (x0, y0, x1, y1): (i32, i32, i32, i32)) -> Vec<(u32, f32)> {
+    let w = cv.w;
+    let at = |x: i32, y: i32| x >= x0 * k && y >= y0 * k && things[(y * w + x) as usize];
+    let mut rims = vec![];
+    for y in y0 * k..y1 * k {
+        for x in x0 * k..x1 * k {
+            let i = (y * w + x) as usize;
+            if !things[i] {
+                let a = if at(x - k / 2, y - k) { 0.42 } else if at(x - k, y - 2 * k) { 0.26 } else { 0.0 };
+                if a > 0.0 {
+                    cv.px[i] = mix(cv.px[i], [4.0, 3.0, 12.0], a);
+                }
+            } else if !at(x, y - 1) {
+                rims.push((i as u32, 1.0));
+            } else if !at(x - 1, y) {
+                rims.push((i as u32, 0.5));
+            }
+        }
+    }
+    rims
 }
 
 /// The warm budget: amber and gold (hue 22°–58°) are the waiters' alone, so the rooms' own
