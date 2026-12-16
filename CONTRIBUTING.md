@@ -68,6 +68,8 @@ Events are `storm_mem`, `storm_disk`, `pressure`, `wyrm`, `freed`, `milestone`, 
 | `ROOTOP_SNAP_GRAPHICS=1` or `hd` | with `--png`: the standard graphics look, or HD |
 | `ROOTOP_SNAP_T=30` | with `--png`: the animation clock, in seconds |
 | `ROOTOP_SNAP_LEVEL=0..3` | with `--png`: the strain |
+| `ROOTOP_SNAP_BASE=1` | with `--png x.mvg`: the picture goes into `x.mvg.png`, so ImageMagick draws only the letters. The same frame, many times sooner |
+| `ROOTOP_SNAP_CELL=12x24` | with `--png`: a cell's size in pixels (10x20 unless set). Multiples of 4x8 keep every HD pixel the same size |
 | `ROOTOP_SNAP_WORKS=keys` | with `--png`: keys pressed in the Works first. Digits pick tickets, `d` `u` `l` `r` are the arrows, `t` Tab, `o` the list, `x` Esc |
 | `ROOTOP_SNAP_TOKV=keys` | with `--png` and `--record`: the same for the Tokens page. `r` next window, `d` `u` down and up, `e` enter |
 
