@@ -43,15 +43,26 @@ pub enum Face {
 const POSES: [Pose; 4] = [Pose::Up, Pose::Mid, Pose::Down, Pose::Mid];
 /// every pose is held this long: at least 0.2 s even after rounding to whole frames at 16 fps
 pub const HOLD: f64 = 0.27;
-/// two beats of four poses
-pub const BEATS: f64 = 2.0 * 4.0 * HOLD;
-/// then a 1.6 s glide with the wings spread
-pub const CYCLE: f64 = BEATS + 1.6;
+/// three beats of four poses (it keeps working its wings: a flier, not a glider)
+pub const BEATS: f64 = 3.0 * 4.0 * HOLD;
+/// then a short glide with the wings spread
+pub const CYCLE: f64 = BEATS + 0.8;
+/// Gardens under this many px tall fly the compact form (a thin ledge); taller ones the full one.
+pub const COMPACT_H: i32 = 96;
 
-/// Two beats (four poses each, held 0.27 s), then a glide.
+/// Three beats (four poses each, held 0.27 s), then a glide.
 pub fn wing_pose(t: f64, phase: f64) -> Pose {
     let c = (t + phase).rem_euclid(CYCLE);
     if c < BEATS { POSES[(c / HOLD) as usize % 4] } else { Pose::Glide }
+}
+/// How far the body lifts (px, up) in each pose: it rises on the downstroke and settles as the
+/// wings come up (a whole pixel, with the pose, never between poses).
+pub fn bob(p: Pose) -> f32 {
+    match p {
+        Pose::Down => 1.0,
+        Pose::Up => -1.0,
+        _ => 0.0,
+    }
 }
 fn wing_ang(p: Pose) -> f64 {
     match p {

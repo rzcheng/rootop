@@ -1991,7 +1991,7 @@ impl Play {
     /// Where the Seedwyrm is this frame (for the wave's eyes), if it is flying.
     fn wyrm_at(&self, c: &Ctx, fr: &HdFrame) -> Option<(f32, f32)> {
         let (u, dur, _, _, _) = fr.flight.as_ref()?;
-        let p = Flight::new(c, &fr.skel);
+        let p = Flight::new(c, &fr.skel, c.layer.geo.h < wyrm::COMPACT_H);
         let tt = (*u * *dur) as f64;
         Some(p.pos(tt))
     }
@@ -2004,9 +2004,10 @@ impl Play {
         let hide = |xx: i32, yy: i32| xx >= 0 && (xx as usize) < layer.leaf_bottom.len() && yy <= layer.leaf_bottom[xx as usize];
         if let Some((u, dur, look, vis, seeds)) = fr.flight.clone() {
             let look = look as usize % wyrm::N_LOOKS;
-            let small = c.small;
+            // the compact form only on a thin ledge: a garden of a few rows keeps the full one
+            let small = c.layer.geo.h < wyrm::COMPACT_H;
             let (seed_a, tail_a) = self.wyrm_anch(look, small);
-            let f = Flight::new(c, &fr.skel);
+            let f = Flight::new(c, &fr.skel, small);
             let el = (u * dur) as f64;
             let start = c.t - el;
             // the bed it seeds: beside the run there that just finished (never on its face);
@@ -2090,7 +2091,7 @@ impl Play {
                         }
                     }
                 };
-                let (dx, dy) = (xr as i32, yr as i32);
+                let (dx, dy) = (xr as i32, (yr - f.lift(el)) as i32);
                 for &(px_, py_, c) in px.iter() {
                     let (qx, qy) = (px_ + dx, py_ + dy);
                     if !cv.ok(qx, qy) || hide(qx, qy) {
@@ -2112,8 +2113,9 @@ impl Play {
                 && !self.drops.iter().any(|q| q.key == fkey)
             {
                 let (dx, dy) = f.pos(d);
+                let dy = dy.round() - f.lift(d);
                 let ground = layer.geo.gy as f32 - 9.0;
-                let fall = wyrm::Fall::new(dx.round() + seed_a.0 - 1.0, dy.round() + seed_a.1 - 3.0, ground);
+                let fall = wyrm::Fall::new(dx.round() + seed_a.0 - 1.0, dy + seed_a.1 - 3.0, ground);
                 self.drops.push(Drop { key: fkey, t0: start + d, fall, look, small, tx });
             }
         }
@@ -2261,20 +2263,23 @@ struct Flight {
     lane: f32,
     cx0: f32,
     small: bool,
+    /// the lowest y its middle may rise to: in a short garden (under `world::SMALL_H`) the full
+    /// form keeps its wings and tuft (about 21 px up) below the HUD's two pill rows
+    top: f32,
     target: Option<f32>,
 }
 impl Flight {
-    fn new(c: &Ctx, s: &crate::ui::tree::Skeleton) -> Flight {
+    fn new(c: &Ctx, s: &crate::ui::tree::Skeleton, small: bool) -> Flight {
         let (cx0, cx1) = (s.x0 * K, s.x1 * K);
-        let small = c.small;
         let hz = c.layer.geo.horizon as f32;
         // the lane runs through the crown's band, so it sets off hidden in the leaves and slips
         // out past the crown's edge (rootop's crowns are shorter than the concept's)
         let o = &c.layer.owner;
         let (ct, cb) = (o.y0 as f32 + 10.0, (o.y0 + o.h) as f32 - 14.0);
         let lane = if small { (hz * 0.36).max(26.0) } else { hz * 0.44 };
-        let lane = if cb > ct { lane.clamp((ct + 10.0).min(cb), cb) } else { lane }; // (a short garden's thin crown band: its bottom edge)
-        Flight { x0: cx0 + if small { 14.0 } else { 0.45 * (cx1 - cx0) }, v: FLIGHT_V, lane, cx0, small, target: None }
+        let lane = if cb > ct { lane.clamp((ct + 10.0).min(cb), cb) } else { lane }; // a crown band under 10 px (short HD gardens, view 7) once panicked here
+        let top = if c.small && !small { 2.0 * 8.0 + 22.0 } else { f32::MIN };
+        Flight { x0: cx0 + if small { 14.0 } else { 0.45 * (cx1 - cx0) }, v: FLIGHT_V, lane, cx0, small, top, target: None }
     }
     fn x(&self, tt: f64) -> f32 {
         let u = tt.max(0.0) as f32;
@@ -2289,7 +2294,12 @@ impl Flight {
             let d = (x - tx) / 30.0;
             y += if self.small { 2.0 } else { 5.0 } * (-d * d).exp();
         }
-        (x, y)
+        (x, y.max(self.top))
+    }
+    /// The wingbeat's lift (px, up) at `tt`: a whole pixel with the pose, drawn with the pose
+    /// (the path itself stays smooth); the compact form's wings are too small to lift it.
+    fn lift(&self, tt: f64) -> f32 {
+        if self.small { 0.0 } else { wyrm::bob(wyrm::wing_pose(tt, 0.0)) }
     }
 }
 
