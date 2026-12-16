@@ -64,6 +64,8 @@ pub struct Inputs {
     pub low: bool,
     pub pressure: u8,
     pub big_fruit: u8,
+    /// it leaves its far islets out (`works::sky`: the Works have islands of their own)
+    pub no_islets: bool,
 }
 
 /// The mood isn't `PartialEq` (floats); its quantized bits stand in for it.
@@ -584,7 +586,7 @@ fn leaf_dab<P: Paint>(cv: &mut P, x: i32, y: i32, c: Rgb, kind: usize) {
 /// Light: the ball's sphere normal blended with the whole crown's, against the sun; sky light
 /// from above; occlusion toward the crown's underside; translucency where the sun is behind.
 #[allow(clippy::too_many_arguments)]
-fn foliage_ball<P: Paint>(
+pub fn foliage_ball<P: Paint>(
     cv: &mut P,
     l: &Light,
     bi: usize,
@@ -1472,6 +1474,7 @@ impl Builder {
                     &[(0.1, 0.7, 1.1, 0.45), (0.44, 0.56, 0.7, 0.6), (0.3, 0.86, 1.4, 0.3), (0.6, 0.84, 1.0, 0.38)]
                 };
                 let hz = g.horizon as f32;
+                let isl = if self.inp.no_islets { &isl[..0] } else { isl };
                 for (j, &(fx, fy, s, dep)) in isl.iter().enumerate() {
                     let x = w as f32 * fx;
                     // keep clear of the crown

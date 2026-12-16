@@ -227,6 +227,12 @@ fn list_at(w: u16, sky: u16) -> (u16, u16) {
     )
 }
 
+/// The slim list's place in the sky, once grown, for `n` sessions.
+pub fn list_rect(w: u16, sky: u16, n: usize) -> Rect {
+    let (x, width) = list_at(w, sky);
+    Rect { x, y: 0, width, height: list_rows(n, sky) }
+}
+
 /// Where the picked one's card goes: in the sky, left of the list, so it hides no room. None: no
 /// sky to speak of.
 pub fn card_at(w: u16, sky: u16) -> Option<Rect> {

@@ -80,7 +80,7 @@ pub(crate) struct LiveSize {
     /// the Sky Garden's rows
     sky: i32,
     /// where the crust starts (standard px), under the ground the Sky Garden drew
-    crust: i32,
+    pub crust: i32,
     /// how high the machine under the rooms is (standard px): taller where the sky has rows to spare
     band: i32,
 }
