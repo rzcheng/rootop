@@ -1,53 +1,78 @@
-// The boiler line under the rooms: a clay kiln for each CPU core, set into the earth and held by
-// the garden's roots, and the swap cistern at its left. What never moves (the earth, the clay,
-// the roots, the cistern's staves) is painted once with the rest of the ground
-// (`rw_band_still`); a frame adds the fires, the heat in the clay and the water (`rw_boiler`).
+// The machine under the rooms: a vaulted cellar the length of the house. From the left: the swap
+// cistern, a kiln for each CPU core, the GPU's crystals, then the still that keeps the day's tokens
+// (`rw_still.rs`). What never moves (the cellar, the clay, the roots, the staves) is painted once
+// with the rest of the ground (`rw_band_still`); a frame adds the fires, the light they throw and
+// the water (`rw_boiler`).
 //
-// A kiln says two things at a glance. Which kind of core: a performance core's is a tall dome of
-// red clay with a copper band; an efficiency core's is a squat pot of grey river clay. How busy:
-// the clay itself glows from its foot up to the core's load (the top: 100%), and the fire in its
-// mouth grows with it.
+// The kilns are a bar chart. Every one has the same tall window, and its fire stands in it as
+// high as the core's load (the window's top: 100%; a pale stone either side: 50%). The fire's
+// colour says it again: embers of violet, then rose, then coral with a white heart; flat out, it
+// comes out of the chimney. Which kind of core: a performance core's is a broad bottle of red
+// clay with a copper band; an efficiency core's is slim, under a running celadon glaze.
 
 /// red clay, dark to lit (its hue stays under the waiters' amber)
 const CLAY: [Rgb; 4] = [hx(0x40241a), hx(0x6b3d2e), hx(0x925843), hx(0xb67a60)];
-/// river clay
-const POT: [Rgb; 4] = [hx(0x2b2828), hx(0x47423f), hx(0x625b56), hx(0x837a72)];
+/// the kilns' clay, cold: plum in the shade, rose in the light, so the fires are the red things
+const KCLAY: [Rgb; 4] = [hx(0x2c1a26), hx(0x533040), hx(0x7d4a54), hx(0xa87474)];
+/// celadon glaze
+const GLAZE: [Rgb; 4] = [hx(0x16282e), hx(0x295055), hx(0x427a7a), hx(0x86b8ae)];
 const MOSS: [Rgb; 3] = [hx(0x2f4a20), hx(0x46682c), hx(0x6a8f3e)];
-/// the heat in the clay, and at its edge
-const HOT: [Rgb; 2] = [hx(0xc23a48), hx(0xff8f80)];
+/// the cellar's stone: its joints, its blocks, the lit edge of one
+const CELL: [Rgb; 4] = [hx(0x100d1a), hx(0x1c182c), hx(0x262140), hx(0x3a3358)];
+/// the fire by how hot it is (0, 0.35, 0.7, 1): its edge, its body, its heart
+const FIRE: [[Rgb; 3]; 4] = [[hx(0x3c1c58), hx(0x7a3c9c), hx(0xc894e8)], [hx(0x7a1c58), hx(0xd04488), hx(0xffa8c4)], [hx(0xa01c40), hx(0xf4506a), hx(0xffd0cc)], [hx(0xb8203c), hx(0xff6a70), hx(0xfff2ee)]];
+fn fire_c(h: f32) -> [Rgb; 3] {
+    let h = h.clamp(0.0, 1.0); let (i, u) = if h < 0.35 { (0, h / 0.35) } else if h < 0.7 { (1, (h - 0.35) / 0.35) } else { (2, (h - 0.7) / 0.3) };
+    std::array::from_fn(|j| mix(FIRE[i][j], FIRE[i + 1][j], u))
+}
 
-/// One core's kiln, std px: its left, its width, its dome's top and foot.
+/// One core's kiln, std px: its left, its width, the lip of its chimney, its foot, its window's height.
 #[derive(Clone, Copy)]
-struct Kiln { x: i32, w: i32, top: i32, foot: i32, p: bool }
+struct Kiln { x: i32, w: i32, top: i32, foot: i32, open: i32, p: bool }
 
+/// The rows of the machine (std px): where things stand, and its one row of words under them.
+fn hearth(rw: &Rw) -> i32 { rw.boil.3 - 5 }
+/// where the kilns begin and end: the cistern before them, the GPU's niche after
+fn kiln_line(rw: &Rw) -> (i32, i32) { (cistern(rw).1 + 5, gem_at(rw).0 - 2) }
 fn kilns(rw: &Rw, cores: impl Iterator<Item = bool>) -> Vec<Kiln> {
-    let (y0, y1) = (rw.boil.1, rw.boil.3);
-    kiln_spots(rw, cores).into_iter().map(|(x, w, p)| Kiln { x, w, top: y0 + if p { 3 } else { 6 }, foot: y1 - 5, p }).collect()
+    let (y0, foot) = (rw.boil.1, hearth(rw)); let tall = foot - y0; let top = y0 + 2 + tall / 9;
+    // (one window height for every core: their fires compare)
+    let open = foot - top - if tall < 20 { 4 } else { 6 };
+    kiln_spots(rw, cores).into_iter().map(|(x, w, p)| Kiln { x, w, top, foot, open, p }).collect()
 }
 /// Where each core's kiln stands along the line: left, width, whether it is a performance core's.
+/// They are as broad as the line has room for, however many cores there are.
 fn kiln_spots(rw: &Rw, cores: impl Iterator<Item = bool>) -> Vec<(i32, i32, bool)> {
-    let mid = small(rw); let (x0, bx1) = (rw.boil.0, rw.gx - 2);
-    let mut x = x0 + if mid { 34 } else { 46 }; let mut v = vec![];
-    for p in cores { let w = if mid { if p { 9 } else { 6 } } else if p { 20 } else { 14 }; if x + w > bx1 { break; } v.push((x, w, p)); x += w + if mid { 1 } else { 2 }; }
+    let cores: Vec<bool> = cores.collect(); let (x0, x1) = kiln_line(rw); let np = cores.iter().filter(|p| **p).count() as i32; let ne = cores.len() as i32 - np;
+    let slim = |p: i32| if p >= 9 { p * 3 / 4 } else { (p - 1).max(3) }; let wide = |p: i32, g: i32| np * (p + g) + ne * (slim(p) + g) + 2;
+    let (w, gap) = (3..=18).rev().flat_map(|p| [(p, 2), (p, 1)]).find(|&(p, g)| wide(p, g) <= x1 - x0 && (g == 2 || p < 12)).unwrap_or((3, 0));
+    // (a breath of space between the two families; what is left over, at both ends)
+    let mut x = x0 + ((x1 - x0 - wide(w, gap)) / 2).max(0); let mut v = vec![]; let mut last = None;
+    for p in cores { if last == Some(!p) { x += 2; } last = Some(p); let kw = if p { w } else { slim(w) }; if x + kw > x1 { break; } v.push((x, kw, p)); x += kw + gap; }
     v
 }
 
 impl Kiln {
     fn cx(&self) -> f32 { self.x as f32 + self.w as f32 / 2.0 }
     fn tall(&self) -> f32 { (self.foot - self.top) as f32 }
-    /// is (x, y) on the clay? How far across it (-1..1) and how high (0 the foot, 1 the top)
-    fn clay(&self, x: f32, y: f32) -> Option<(f32, f32)> {
+    /// half as wide as its clay is at `y`; None over the lip or under the foot
+    fn girth(&self, y: f32) -> Option<f32> {
         let v = (self.foot as f32 - y) / self.tall(); if !(0.0..1.0).contains(&v) { return None; }
-        // a beehive: a little in at the foot, full at a third, then round to the top
-        let half = self.w as f32 / 2.0 * if v < 0.35 { 0.94 + 0.06 * (v / 0.35) } else { let u = (v - 0.35) / 0.65; (1.0 - u.powf(2.4)).max(0.0).powf(0.5) };
-        let nx = (x - self.cx()) / half.max(0.01); (nx.abs() <= 1.0).then_some((nx, v))
+        // a bottle: straight to the window's shoulder, then in to the neck, and out at the lip
+        let (full, neck) = (self.w as f32 / 2.0, (self.w as f32 * 0.17).max(1.0)); let sh = (self.open as f32 - 2.0) / self.tall();
+        if self.foot as f32 - y > self.tall() - 1.0 { return Some(neck + 1.0); }
+        Some(if v < sh { full * if self.p { 0.95 + 0.05 * (v / sh * 3.1).sin() } else { 0.9 + 0.1 * (v / sh * 3.1).sin() } } else { let u = ((v - sh) / (0.93 - sh)).min(1.0); let e = (1.0 - u * u).max(0.0); neck + (full - neck) * e.powf(if self.p { 0.9 } else { 0.6 }) })
     }
-    /// the mouth's half width and height
-    fn mouth(&self) -> (f32, f32) { match (self.w, self.p) { (..=6, _) => (2.0, 4.0), (..=9, _) => (2.5, 5.0), (_, true) => (5.0, 6.5), _ => (3.5, 5.0) } }
-    /// how far (x, y) is out from the middle of the mouth, 1 at its edge (an arch on two posts)
+    /// is (x, y) on the clay? How far across it (-1..1) and how high (0 the foot, 1 the lip)
+    fn clay(&self, x: f32, y: f32) -> Option<(f32, f32)> {
+        let nx = (x - self.cx()) / self.girth(y)?.max(0.01); (nx.abs() <= 1.0).then_some((nx, (self.foot as f32 - y) / self.tall()))
+    }
+    /// the window's half width
+    fn half(&self) -> f32 { (self.w as f32 / 2.0 - if self.w >= 13 { 2.5 } else if self.w >= 9 { 1.5 } else { 1.0 }).max(0.5) }
+    /// how far (x, y) is out from the middle of the window, 1 at its edge (an arch on two posts)
     fn in_mouth(&self, x: f32, y: f32, grow: f32) -> f32 {
-        let (hw, h) = self.mouth(); let (hw, h) = (hw + grow, h + grow); let up = self.foot as f32 - y; let dx = (x - self.cx()).abs() / hw; let spring = h * 0.45;
-        if up < 0.0 { 9.0 } else if up <= spring { dx } else { dx.hypot((up - spring) / (h - spring)) }
+        let (hw, h) = (self.half() + grow, self.open as f32 + grow); let up = self.foot as f32 - y; let dx = (x - self.cx()).abs() / hw; let arch = hw.min(4.0); let spring = h - arch;
+        if up < 0.0 { 9.0 } else if up <= spring { dx } else { dx.hypot((up - spring) / arch) }
     }
 }
 
@@ -58,130 +83,203 @@ impl Sc {
         for y in (y0 * k).max(0)..(y1 * k).min(h) { for x in (x0 * k).max(0)..(x1 * k).min(w) { f(&mut self.cv.px[(y * w + x) as usize], (x as f32 + 0.5) / kf, (y as f32 + 0.5) / kf, x, y); } }
     }
 
-    /// The boiler line as it stands, cold: for the ground's picture.
+    /// The machine as it stands, cold: for the ground's picture.
     fn rw_band_still(&mut self, rw: &Rw, cores: &[bool]) {
-        let (x0, y0, _, y1) = rw.boil; let x1 = rw.vault.2.max(rw.boil.2); let mid = small(rw);
-        // the earth goes on down here, darker, so the words on it read; darkest along their row
-        self.each((x0, y0, x1, y1), |p, _, y, _, _| { let d = (y - y0 as f32) / (y1 - y0) as f32; *p = mix(*p, hx(0x0f0b0a), if y >= (y1 - 5) as f32 { 0.78 } else { 0.5 + 0.2 * d }); });
-        let ks = kilns(rw, cores.iter().copied());
-        let (Some(a), Some(b)) = (ks.first().copied(), ks.last().copied()) else { return self.rw_cistern_still(rw) };
-        let (ka, kb, foot) = (a.x, b.x + b.w, a.foot);
-        // the bank of earth they are set in, and the root along it: it comes out of the soil, runs
-        // behind every flue, and goes back in
-        self.each((ka - 3, y0, kb + 4, foot), |p, x, y, px, py| {
-            let e = (x - ka as f32 + 3.0).min(kb as f32 + 4.0 - x); let top = y0 as f32 + 4.0 + (x * 0.21).sin() * 0.9 + (x * 0.067).sin() - (e.min(5.0) - 5.0) * 1.1;
-            if y > top { let n = hsh(px * 3 + 1, py * 5 + 7); let c = if y < top + 1.0 { hx(0x4a3426) } else if n > 0.93 { hx(0x4e3a2c) } else if n < 0.1 { hx(0x1e1511) } else { hx(0x2c1f18) }; *p = c; } });
-        let ry = y0 as f32 + 2.6; let mut pts = vec![(ka as f32 - 7.0, y0 as f32 + 7.0), (ka as f32 - 3.0, ry + 1.2)]; let mut x = ka as f32 + 4.0; let mut i = 0;
-        while x < kb as f32 { pts.push((x, ry + (hsh(i, 411) - 0.5) * 1.8)); x += 9.0 + 5.0 * hsh(i, 412); i += 1; }
-        pts.push((kb as f32 + 3.0, ry + 1.0)); pts.push((kb as f32 + 9.0, y0 as f32 + 8.0)); self.root_tw(&pts, 2.6, 1.4, 0.0);
-        // the hearth: flat stones the kilns stand on
-        let mut sx = ka - 2; let mut i = 0; while sx < kb + 2 { let w = 4 + (hsh(i, 421) * 4.0) as i32; let e = (sx + w).min(kb + 2); let c = mix(hx(0x3a3533), hx(0x4a4340), hsh(i, 422)); self.r(sx, foot, e, foot + 1, c); self.p1(e - 1, foot, hx(0x221e1d)); sx = e; i += 1; }
-        for (ci, kn) in ks.iter().enumerate() { self.rw_kiln_still(kn, y0, ci as i32); }
-        // rootlets down between them, over their shoulders, and what grows on the line
-        for (ci, w) in ks.windows(2).enumerate() { let ci = ci as i32; if hsh(ci, 431) < 0.35 { continue; }
-            let gx = (w[0].x + w[0].w) as f32 + if mid { 0.5 } else { 1.0 }; let s = if hsh(ci, 432) > 0.5 { 1.0 } else { -1.0 }; let end = ry + 4.0 + hsh(ci, 433) * 5.0;
-            self.root_tw(&[(gx - 1.6 * s, ry), (gx + 0.3 * s, ry + 2.0), (gx - 0.2 * s, (ry + end) / 2.0), (gx + 0.5 * s, end)], 1.3, 0.6, 0.0);
-            if hsh(ci, 434) > 0.45 { self.fine2(gx - 0.8, end - 1.5, MOSS[2]); self.fine2(gx + 0.7, end - 2.5, MOSS[1]); } }
-        self.rw_cistern_still(rw);
+        self.rw_cellar(rw);
+        let foot = hearth(rw); let ks = kilns(rw, cores.iter().copied());
+        for (ci, kn) in ks.iter().enumerate() { self.rw_kiln_still(kn, ci as i32); }
+        // the roots of the garden hold the line: one along under the floor, rootlets down between
+        // the kilns, and what grows on them
+        if let (Some(a), Some(b)) = (ks.first(), ks.last()) {
+            let y0 = rw.boil.1 as f32; let (ka, kb) = (a.x as f32, (b.x + b.w) as f32); let ry = y0 + 1.4; let mut pts = vec![(ka - 8.0, y0 - 1.0), (ka - 3.0, ry)]; let mut x = ka + 4.0; let mut i = 0;
+            while x < kb { pts.push((x, ry + (hsh(i, 411) - 0.5) * 1.4)); x += 9.0 + 5.0 * hsh(i, 412); i += 1; }
+            pts.push((kb + 3.0, ry)); pts.push((kb + 8.0, y0 - 1.0)); self.root_tw(&pts, 2.2, 1.2, 0.0);
+            for (ci, w) in ks.windows(2).enumerate() { let ci = ci as i32; if hsh(ci, 431) < 0.4 { continue; }
+                let gx = (w[0].x + w[0].w + w[1].x) as f32 / 2.0; let s = if hsh(ci, 432) > 0.5 { 1.0 } else { -1.0 }; let end = ry + 3.0 + hsh(ci, 433) * 4.0;
+                self.root_tw(&[(gx - 1.6 * s, ry), (gx + 0.3 * s, ry + 1.8), (gx - 0.2 * s, (ry + end) / 2.0), (gx + 0.5 * s, end)], 1.2, 0.5, 0.0);
+                if hsh(ci, 434) > 0.45 { self.fine2(gx - 0.8, end - 1.5, MOSS[2]); self.fine2(gx + 0.7, end - 2.5, MOSS[1]); } }
+        }
+        // the flagstones everything stands on
+        let mut sx = 0; let mut i = 0; while sx < rw.w { let w = 4 + (hsh(i, 421) * 5.0) as i32; let c = mix(hx(0x3a3550), hx(0x4c4666), hsh(i, 422)); self.r(sx, foot, sx + w, foot + 1, c); self.p1(sx + w - 1, foot, CELL[0]); sx += w; i += 1; }
+        self.rw_gems_still(rw); self.rw_cistern_still(rw); self.rw_still_still(rw);
+    }
+    /// The cellar: blue-violet stone in courses, deepest behind the words, in the shade of the
+    /// floor over it; here and there a lit block, a mossy one, a root's end.
+    fn rw_cellar(&mut self, rw: &Rw) {
+        let (x0, y0, _, y1) = rw.boil; let x1 = rw.w; let hd = self.k == 2; let one = 1.0 / self.k as f32; let foot = hearth(rw);
+        self.each((x0, y0, x1, y1), |p, x, y, gx, gy| {
+            if y > foot as f32 { *p = hx(0x0d0a14); return; }
+            let row = ((y - y0 as f32) / 4.0).floor(); let off = if row as i32 % 2 == 0 { 0.0 } else { 3.5 }; let col = ((x + off) / 7.0).floor(); let (u, v) = ((x + off) - col * 7.0, (y - y0 as f32) - row * 4.0);
+            let n = hsh(col as i32 + 7, row as i32 * 5 + 3); let mut c = mix(CELL[1], CELL[2], n);
+            if u < one || v < one { c = mix(c, CELL[0], if hd { 0.8 } else { 0.5 }); } else if v < 2.0 * one && n > 0.35 { c = mix(c, CELL[3], 0.35 + 0.4 * (n - 0.35)); }
+            if n > 0.93 && v > 1.0 { c = mix(c, hx(0x34503c), 0.45); }
+            c = mix(c, CELL[0], 0.10 * hsh(gx, gy));
+            // (the floor over it keeps the light off)
+            let d = y - y0 as f32; if d < 3.0 { c = mix(c, hx(0x07060c), 0.65 * (1.0 - d / 3.0)); }
+            *p = c;
+        });
     }
     /// a device px at (x, y) std px
     fn fine2(&mut self, x: f32, y: f32, c: Rgb) { let k = self.k as f32; self.cv.set((x * k).floor() as i32, (y * k).floor() as i32, c); }
 
-    fn rw_kiln_still(&mut self, kn: &Kiln, y0: i32, ci: i32) {
-        let (c, kf) = (if kn.p { CLAY } else { POT }, self.k as f32); let hd = self.k == 2; let cx = kn.cx(); let px = 1.0 / kf;
-        // the flue: clay pipe up through the floor over it, a collar at each end
-        let fw = if kn.p { 1.5 } else { 1.0 };
-        self.each((kn.x, y0 - 2, kn.x + kn.w, kn.top + 2), |p, x, y, _, _| { let d = (x - cx) / fw; let coll = (y - y0 as f32 + 1.0).abs() < 0.5 || (y - kn.top as f32 + 0.5).abs() < 0.5;
-            let d = if coll { d * fw / (fw + 1.0) } else { d }; if d.abs() < 1.0 { *p = if coll { c[3 - (d > -0.2) as usize - (d > 0.5) as usize] } else if d < -0.35 { c[2] } else if d < 0.4 { c[1] } else { c[0] }; } });
+    fn rw_kiln_still(&mut self, kn: &Kiln, ci: i32) {
+        let (c, kf) = (if kn.p { KCLAY } else { GLAZE }, self.k as f32); let hd = self.k == 2; let cx = kn.cx(); let one = 1.0 / kf; let foot = kn.foot as f32; let open = kn.open as f32;
         self.each((kn.x - 1, kn.top, kn.x + kn.w + 1, kn.foot), |p, x, y, gx, gy| {
-            let Some((nx, v)) = kn.clay(x, y) else { return };
-            let m = kn.in_mouth(x, y, 0.0);
-            if m <= 1.0 { *p = mix(hx(0x0c0605), hx(0x1e0d0b), (v * 2.0).min(1.0)); return; }
-            // the mouth's rim: stones round the arch
-            if kn.in_mouth(x, y, 1.0) <= 1.0 { let a = (y - kn.foot as f32 + kn.mouth().1 * 0.45).atan2(x - cx); let s = ((a * 2.6).floor() as i32).rem_euclid(2); *p = mix(c[2 + s as usize], hx(0x8a8078), 0.45); return; }
+            let Some((nx, v)) = kn.clay(x, y) else { return }; let up = foot - y;
+            if kn.in_mouth(x, y, 0.0) <= 1.0 { // the dark inside: its own back wall, just to be seen
+                let b = if hd && ((up * 2.0) as i32 % 4 == 0 || ((x * 2.0) as i32 + (up / 2.0) as i32 * 3) % 6 == 0) { 0.0 } else { 1.0 }; *p = mix(hx(0x0a0610), hx(0x190e1e), b * (0.4 + 0.6 * up / open)); return; }
             // round: lit from the upper left, in four tones; coils the potter left
-            let l = -nx * 0.62 + (v - 0.45) * 0.9 + (hsh(gx * 7 + ci, gy * 3) - 0.5) * if hd { 0.22 } else { 0.12 };
+            let l = -nx * 0.7 + (v - 0.5) * 0.7 + (hsh(gx * 7 + ci, gy * 3) - 0.5) * if hd { 0.22 } else { 0.1 };
             let mut q = if l > 0.5 { c[3] } else if l > 0.02 { c[2] } else if l > -0.42 { c[1] } else { c[0] };
-            let rows = kn.foot as f32 - y; if hd && (rows % 2.0) < px && nx.abs() < 0.9 { q = mix(q, c[0], 0.28); }
-            if nx.abs() > 1.0 - 1.4 * px / (kn.w as f32 / 2.0) { q = mix(q, c[0], 0.7); }
-            // a performance core's wears a copper band
-            if kn.p && (rows - kn.tall() * 0.66).abs() < 0.5 { q = if (gx + gy).rem_euclid(3 * kf as i32) == 0 { hx(0xd0988a) } else if l > 0.1 { hx(0xb06a5a) } else { hx(0x7a4034) }; }
+            if hd && kn.p && (up % 2.0) < one && nx.abs() < 0.9 { q = mix(q, c[0], 0.3); }
+            // the glaze ran down and stopped short of the foot: bare biscuit under it
+            if !kn.p { let run = 2.0 + 1.6 * hsh((x * 0.9) as i32, ci + 455); if up < run { q = mix(hx(0x4a3c48), hx(0x2a2230), (nx + 0.4).clamp(0.0, 1.0)); } else if up < run + one * 1.5 { q = mix(q, c[3], 0.4); } else if l > 0.75 { q = hx(0xd0ece0); } }
+            if nx.abs() > 1.0 - 1.4 * one / (kn.w as f32 / 2.0) { q = mix(q, hx(0x0c0812), 0.55); }
+            // a performance core's wears a copper band over its window
+            if kn.p && (up - open - 1.5).abs() < 0.5 { q = if (gx + gy).rem_euclid(3 * kf as i32) == 0 { hx(0xe0a094) } else if l > 0.1 { hx(0xb06a5a) } else { hx(0x7a4034) }; }
+            // half way up, a pale stone either side of the window
+            if (up - open / 2.0).abs() < 0.5 && kn.in_mouth(x, y, 1.0) <= 1.0 { q = hx(0xb0a8b8); }
+            // the chimney's lip
+            if up > kn.tall() - 1.0 { q = if nx < 0.2 { c[3] } else { c[1] }; }
             *p = q;
         });
         // moss on its shoulder, hanging a px or two down the shaded side
-        let s = if hsh(ci, 441) > 0.4 { -1.0 } else { 1.0 }; let many = 0.35 + 0.5 * hsh(ci, 442);
+        if kn.w < 5 || !kn.p && hsh(ci, 440) > 0.4 { return; }
+        let s = if hsh(ci, 441) > 0.4 { -1.0 } else { 1.0 }; let (a, b) = ((open + 0.6) / kn.tall(), 0.9);
         self.each((kn.x - 1, kn.top, kn.x + kn.w + 1, kn.foot), |p, x, y, gx, gy| { let Some((nx, v)) = kn.clay(x, y) else { return }; if kn.in_mouth(x, y, 1.0) <= 1.0 { return; }
-            let edge = nx * s; let deep = 0.80 - 0.18 * hsh(gx / kf as i32, ci + 443) - 0.12 * edge.max(0.0);
-            if v > deep && edge > -0.35 && hsh(gx + ci * 31, gy) < many + 0.25 * edge { *p = MOSS[if v > 0.9 { 2 } else if hsh(gy, gx) > 0.5 { 1 } else { 0 }]; } });
-    }
-
-    /// The swap cistern's oak: a tub with copper hoops round a pane of glass.
-    fn rw_cistern_still(&mut self, rw: &Rw) {
-        let (cx0, cx1, ct, cb) = cistern(rw);
-        for (a, b) in [(cx0 - 2, cx0), (cx1, cx1 + 2)] { self.r(a, ct - 1, b, cb + 1, WOOD[1]); self.r(a, ct - 1, a + 1, cb + 1, WOOD[2]); for y in [ct + 1, cb - 3] { self.r(a, y, b, y + 1, hx(0x8a5446)); self.p1(a, y, hx(0xb87a68)); } }
-        self.r(cx0 - 2, ct - 2, cx1 + 2, ct - 1, WOOD[3]); self.r(cx0 - 2, ct - 1, cx1 + 2, ct, WOOD[1]); self.r(cx0 - 2, cb, cx1 + 2, cb + 1, WOOD[0]);
-        self.r(cx0, ct, cx1, cb, GLASS_IN);
-        for j in 0..3 { let x = cx0 - 2 + (hsh(j, 451) * (cx1 - cx0) as f32) as i32; self.p1(x, ct - 2, MOSS[1]); self.p1(x + 1, ct - 2, MOSS[2]); }
+            let edge = nx * s; let deep = a - 0.16 * hsh(gx / kf as i32, ci + 443) * edge.max(0.0);
+            if v > deep && v < b && edge > 0.0 && hsh(gx + ci * 31, gy) < 0.35 + 0.5 * edge { *p = MOSS[if v > 0.82 { 2 } else if hsh(gy, gx) > 0.5 { 1 } else { 0 }]; } });
     }
 
     // ------------------------------------------------------------ a frame of it: the water, the heat and the fires
     fn rw_boiler(&mut self, cx: &Cx) {
-        let rw = cx.rw; let (x0, y1) = (rw.boil.0, rw.boil.3); let t = self.t; let m = cx.m;
-        // the cistern: swap in use
-        let (cx0, cx1, ct, cb) = cistern(rw); let tall = (cb - ct) as f32; let lv = cb as f32 - tall * (m.swap / m.swap_tot).clamp(0.0, 1.0); let one = 1.0 / self.k as f32;
-        let slow = (t * 8.0).floor() / 8.0; // (its ripples step 8 times a second, like the workers)
-        self.each((cx0, ct, cx1, cb), |p, x, y, _, _| { let s = lv + ((x as f64 * 0.8 + slow * 1.5).sin() * 0.5) as f32 * one; if y < s { if x > cx1 as f32 - 1.0 && (y as i32 - ct) % 3 == 2 { *p = GLASS_MID; } return; }
-            let d = (y - s) / tall; *p = if y < s + one * 1.2 { hx(0x9adcec) } else if y < s + 1.0 + one { hx(0x4a9ec0) } else { mix(hx(0x2f7698), hx(0x1d4f6c), (d * 1.6).min(1.0)) };
-            if x < cx0 as f32 + 1.0 { *p = mix(*p, GLASS_LIT, 0.25); } if x > cx1 as f32 - 1.0 && (y as i32 - ct) % 3 == 2 { *p = GLASS_LIT; } });
-        // the pump: works while it swaps
-        let (px, py) = (cx1 - 6, ct - 3); let pu = if m.swapping > 0.0 { ((t * 2.5).sin() * 0.5 + 0.5) as f32 } else { 0.3 };
-        self.r(px, py, px + 2, ct - 1, WOOD[2]); self.ln((px as f32 + 1.0, py as f32), (px as f32 - 8.0, py as f32 - 1.0 - pu * 3.0), WOOD[3], 0.8);
-        if m.swapping > 0.0 { for j in 0..3 { let u = ((t * 1.5) + j as f64 / 3.0).fract() as f32; self.pa1(px + 1, ct + 1 + (u * (lv - ct as f32)) as i32, hx(0xa8e0f0), 0.9); } }
-        self.tp(cx0 - 1, y1 - 4, &format!("swap {:.1}/{:.0}G", m.swap, m.swap_tot), if m.swapping > 0.0 { ALERT } else { SEC }, 0.0);
-        // the kilns: the heat in the clay is the core's own load; the fire burns at least as the
-        // strain says (ember beds at 0, up into the flues on fire)
-        let h = m.heat.clamp(0.0, 3.0);
-        for (ci, (kn, &(_, load))) in kilns(rw, m.cores.iter().map(|c| c.0)).iter().zip(&m.cores).enumerate() { self.rw_kiln(kn, load.clamp(0.0, 1.0), load.max(0.25 + 0.25 * h), ci); }
-        let fx0 = x0 + if small(rw) { 34 } else { 46 };
+        let rw = cx.rw; let y1 = rw.boil.3; let m = cx.m;
+        self.rw_cistern(cx);
+        self.tp(cistern(rw).0 - 1, y1 - 4, &format!("swap {:.1}/{:.0}G", m.swap, m.swap_tot), if m.swapping > 0.0 { ALERT } else { SEC }, 0.0);
+        let ks = kilns(rw, m.cores.iter().map(|c| c.0));
+        for (ci, (kn, &(_, load))) in ks.iter().zip(&m.cores).enumerate() { self.rw_kiln(kn, load.clamp(0.0, 1.0), ci, rw.boil.1); }
+        let (fx0, end) = (kiln_line(rw).0 / 2 * 2, gem_at(rw).0);
         let s = format!("cpu {:.0}% · load {:.1} · {} procs", m.cpu * 100.0, m.load, m.procs); let c = if m.cpu > 0.75 { ALERT } else { SEC }; self.tp(fx0, y1 - 4, &s, c, 0.0);
-        let np = m.cores.iter().filter(|c| c.0).count(); let pe = if np == m.cores.len() { format!("{np} cores") } else { format!("{np}P {}E", m.cores.len() - np) }; self.tp(fx0 + 2 * s.chars().count() as i32 + 4, y1 - 4, &pe, FAINT, 0.0);
+        let np = m.cores.iter().filter(|c| c.0).count(); let pe = if np == m.cores.len() { format!("{np} cores") } else { format!("{np}P {}E", m.cores.len() - np) };
+        let px = fx0 + 2 * s.chars().count() as i32 + 4; if px + 2 * pe.chars().count() as i32 + 4 < end - 6 { self.tp(px, y1 - 4, &pe, FAINT, 0.0); }
+        self.rw_gems(cx);
     }
 
-    /// One kiln alight: the clay hot up to `load`, a fire of `fire` in its mouth.
-    fn rw_kiln(&mut self, kn: &Kiln, load: f32, fire: f32, ci: usize) {
-        let (cx, foot, tall) = (kn.cx(), kn.foot as f32, kn.tall()); let (hw, mh) = kn.mouth(); let one = 1.0 / self.k as f32; let heat = self.heat;
+    /// One kiln alight: the fire in its window as high as `load`, the clay beside it hot, its
+    /// light on the cellar's wall; past 80% the fire comes up out of the chimney.
+    fn rw_kiln(&mut self, kn: &Kiln, load: f32, ci: usize, y0: i32) {
+        let (cx, foot, open, hw) = (kn.cx(), kn.foot as f32, kn.open as f32, kn.half()); let one = 1.0 / self.k as f32;
         // (flames are drawn on twos, 12 a second, as hand-drawn fire is)
-        let t = (self.t * 12.0).floor() / 12.0; let c0 = ci as f32 * 1.7;
-        // the tongues: ×0.45 of the fire at level 0, ×0.75, ×1, ×1.2 on fire
-        let reach = (mh - one) * fire.clamp(0.0, 1.0) * ramp(heat, &[(0.0, 0.6), (1.0, 0.95), (2.0, 1.1), (3.0, 1.2)]);
-        let wave = |x: f32| -> f32 { let (a, b) = ((x * 2.3 + c0 + t as f32 * 7.0).sin(), (x * 1.1 - c0 - t as f32 * 4.3).sin()); 0.72 + 0.2 * a + 0.12 * b };
-        let hot = load * tall;
-        self.each((kn.x - 1, kn.top, kn.x + kn.w + 1, kn.foot), |p, x, y, gx, _| {
-            let m = kn.in_mouth(x, y, 0.0); let up = foot - y;
-            if m <= 1.0 {
-                let dx = ((x - cx) / hw).abs(); let fh = reach * wave(x) * (1.0 - 0.75 * dx.powi(2)); let u = up / fh.max(0.01);
-                // the ember bed under the fire never goes dark
-                if up < 1.0 { let g = ((t * 1.3 + gx as f64 * 1.9 + ci as f64).sin() * 0.5 + 0.5) as f32; *p = mix(hx(0x7a1426), hx(0xf0606a), g * (0.25 + 0.75 * fire)); }
-                if u < 1.0 && up >= one { *p = if u < 0.45 && dx < 0.5 { hx(0xffe4dc) } else if u < 0.72 { hx(0xf2646a) } else { hx(0xa8203e) }; }
-                else if up >= 1.0 { *p = mix(*p, hx(0x8a1c30), 0.35 * fire * (1.0 - up / (mh + 1.0)).max(0.0)); }
+        let t = ((self.t * 12.0).floor() / 12.0) as f32; let c0 = ci as f32 * 1.7; let [edge, body, heart] = fire_c(load); let breath = 0.5 + 0.5 * (t * 1.1 + c0).sin();
+        // the tongues lick a little over and under the load; embers never go out
+        let top = (load * open).max(1.6); let lick = (0.35 + 0.1 * top).min(top * 0.4).min(1.6); let s = 4.6 / hw.max(1.5);
+        let tip = |x: f32| { let d = x - cx; let (a, b) = ((d * s + c0 + t * 5.0).sin(), (d * s * 0.55 - c0 - t * 7.3).sin()); let dx = (d / hw).abs(); top * (1.0 - (0.34 - 0.2 * load) * dx * dx) + lick * (0.65 * a + 0.45 * b) };
+        let white = 0.16 + 0.36 * load; let reach = kn.w as f32 * 0.5 + 2.0; let lit = load * load;
+        // (a row's girth and a column's tongue are worked out once)
+        let gx0 = (kn.x - 2) * self.k; let tips: Vec<f32> = (0..(kn.w + 4) * self.k).map(|i| tip((gx0 + i) as f32 * one + 0.5 * one)).collect(); let mut row = (f32::NAN, None);
+        self.each((kn.x - 2, y0 + 2, kn.x + kn.w + 2, kn.foot), |p, x, y, gx, _| {
+            if row.0 != y { row = (y, kn.girth(y)); }
+            let up = foot - y; let on = row.1.map(|g: f32| (x - cx) / g.max(0.01)).filter(|n| n.abs() <= 1.0);
+            let Some(nx) = on else { // its light on the wall
+                let (a, b) = ((x - cx).abs() / reach, (up - top).max(0.0) / 7.0); let d = a * a + b * b; if d < 2.56 { *p = mix(*p, body, (0.09 + 0.03 * breath + 0.30 * lit) * (1.0 - d.sqrt() / 1.6)); } return };
+            if kn.in_mouth(x, y, 0.0) <= 1.0 {
+                let fh = tips[(gx - gx0) as usize]; let dx = (x - cx) / hw; let u = up / fh.max(0.01);
+                if up < 1.0 { let g = ((t * 1.3 + gx as f32 * 1.9 + c0).sin() * 0.5 + 0.5) * 0.6 + 0.4 * breath; *p = mix(body, heart, g * (0.35 + 0.65 * load)); }
+                else if u < 1.0 { let q = u * 0.75 + dx * dx * 0.5 + 0.07 * ((x - cx) * 2.1 + up * 1.1 - t * 9.0 + c0).sin() * (0.4 + u); *p = if q < white { heart } else if q < 0.66 { body } else { edge }; }
+                else { *p = mix(*p, edge, (0.42 + 0.16 * breath) * (1.0 - (up - fh) / (4.5 + 1.5 * breath + 2.0 * load)).max(0.0)); }
                 return;
             }
-            let Some((nx, _)) = kn.clay(x, y) else { return };
-            if kn.in_mouth(x, y, 1.0) <= 1.0 { *p = mix(*p, HOT[1], 0.18 + 0.42 * fire * (1.0 - up / (mh + 2.5)).max(0.0)); return; }
-            // the clay glows up to the load, hottest low down and in the middle, with a bright edge
-            let over = hot - up; if over < -0.5 { return; }
-            if over < 1.0 { *p = mix(*p, HOT[1], (if over < 0.0 { 0.28 } else { 0.62 }) * (1.0 - 0.35 * nx * nx)); }
-            else { *p = mix(*p, HOT[0], (0.30 + 0.34 * (1.0 - up / tall)) * (1.0 - 0.45 * nx * nx)); }
+            // the window's stones catch it, the clay glows up to it
+            if kn.in_mouth(x, y, 1.0) <= 1.0 { *p = mix(*p, mix(body, heart, 0.35), (0.12 + 0.5 * load) * (1.0 - (up - top).max(0.0) / 3.0).max(0.0)); return; }
+            let over = top - up; let a = (over + 1.5).clamp(0.0, 2.5) / 2.5; if a > 0.0 { *p = mix(*p, body, a * (0.10 + 0.42 * load) * (1.0 - 0.4 * nx * nx)); }
+            // (a hot neck)
+            else if up > open + 2.0 && load > 0.5 { *p = mix(*p, body, (load - 0.5) * 0.9 * ((up - open - 2.0) / 4.0).min(1.0)); }
         });
-        // its light on the hearth before it; past 70% it spills up out of the mouth
-        self.each((kn.x, kn.foot, kn.x + kn.w, kn.foot + 1), |p, x, _, _, _| { let d = 1.0 - ((x - cx) / (kn.w as f32 * 0.5)).powi(2); *p = mix(*p, HOT[0], (0.2 + 0.5 * fire) * d.max(0.0)); });
-        if fire > 0.7 { self.glow(cx, foot - mh, 5.0 + 6.0 * (fire - 0.7) / 0.3, hx(0xc8405a), 0.05 + 0.10 * (fire - 0.7) / 0.3); }
-        // sparks up the flue when it is flat out
-        if load > 0.9 { for j in 0..2 { let u = ((t * 1.4) + j as f64 * 0.5 + ci as f64 * 0.21).fract() as f32; let (sx, sy) = (cx + (u * 6.0 + c0).sin() * 1.2, kn.top as f32 - u * 4.5); let k = self.k as f32; self.cv.blend((sx * k) as i32, (sy * k) as i32, hx(0xffd0c8), 1.0 - u); } }
+        // its light on the flags before it
+        self.each((kn.x - 1, kn.foot, kn.x + kn.w + 1, kn.foot + 1), |p, x, _, _, _| { let d = 1.0 - ((x - cx) / (kn.w as f32 * 0.6)).powi(2); *p = mix(*p, body, (0.2 + 0.6 * load) * d.max(0.0)); });
+        let lip = kn.top as f32; let k = self.k as f32;
+        // out of the chimney: smoke by the load, a flame when it is flat out, and sparks
+        let hot = ((load - 0.78) / 0.2).clamp(0.0, 1.0);
+        if hot > 0.0 { let nw = (kn.w as f32 * 0.17).max(1.0) + 0.5; let h = hot * (lip - y0 as f32 + 0.5) * (0.85 + 0.15 * (t * 8.0 + c0).sin());
+            self.each(((cx - nw) as i32 - 1, y0, (cx + nw) as i32 + 2, kn.top), |p, x, y, _, _| { let u = (lip - y) / h.max(0.01); if u > 1.0 { return; } let d = (x - cx - u * 0.8 * (t * 6.0 + c0).sin()).abs() / (nw * (1.0 - 0.75 * u)); if d < 0.5 && u < 0.6 { *p = heart; } else if d < 1.0 { *p = mix(*p, body, 0.9); } }); }
+        if self.calm { return; }
+        if load > 0.12 { for j in 0..2 { let u = (self.t * 0.45 + j as f64 * 0.5 + ci as f64 * 0.37).fract() as f32; let (sx, sy) = (cx + (u * 5.0 + c0).sin() * (0.4 + u), lip - 0.5 - u * (lip - y0 as f32)); let a = (load * 0.55).min(0.4) * (1.0 - u) * (u * 6.0).min(1.0) * (1.0 - hot); let r = 0.6 + 0.8 * u;
+            for yy in ((sy - r) * k) as i32..=((sy + r) * k) as i32 { for xx in ((sx - r) * k) as i32..=((sx + r) * k) as i32 { if ((xx as f32 + 0.5) / k - sx).hypot((yy as f32 + 0.5) / k - sy) <= r && yy >= (y0 * self.k) { self.cv.blend(xx, yy, hx(0xa8a0c8), a); } } } } }
+        if load > 0.45 { let n = if load > 0.8 { 3 } else { 1 }; for j in 0..n { let u = (self.t * 0.8 + j as f64 * 0.37 + ci as f64 * 0.21).fract() as f32; let (sx, sy) = (cx + (u * 6.0 + c0 + j as f32 * 2.0).sin() * (0.5 + 1.6 * u), lip - u * (lip - y0 as f32)); self.cv.blend((sx * k) as i32, (sy * k) as i32, heart, (1.0 - u) * ((load - 0.45) * 4.0).min(1.0)); } }
+    }
+
+    // ------------------------------------------------------------ the GPU: crystals that fill with light
+    /// The cleft its crystals grow in.
+    fn rw_gems_still(&mut self, rw: &Rw) {
+        let (x0, x1) = gem_at(rw); let foot = hearth(rw); let (cx, hw) = ((x0 + x1) as f32 / 2.0, (x1 - x0) as f32 / 2.0); let top = gem_top(rw);
+        self.each((x0 - 1, top - 3, x1 + 1, foot), |p, x, y, gx, gy| { let up = (foot as f32 - y) / (foot - top + 2) as f32; let d = ((x - cx) / hw).hypot((up * 1.04).powi(2)) + 0.1 * (hsh(gx / 2, gy / 2) - 0.5); if d < 1.0 { *p = mix(hx(0x07050f), hx(0x140f28), up); } else if d < 1.16 { *p = mix(CELL[3], CELL[2], hsh(gx, gy)); } });
+        self.rw_gem(rw, 0.0, 0.0);
+        self.each((x0, foot - 2, x1, foot), |p, x, y, gx, gy| { let h = 0.6 + 1.4 * hsh((x * 0.7) as i32, 461); if foot as f32 - y < h { *p = mix(hx(0x2c2648), hx(0x4a4270), hsh(gx, gy)); } });
+    }
+    /// The three crystals, lit from the foot up to `v` of the tallest.
+    fn rw_gem(&mut self, rw: &Rw, v: f32, t: f32) {
+        let (x0, x1) = gem_at(rw); let foot = hearth(rw) as f32; let h = foot - gem_top(rw) as f32; let cx = (x0 + x1) as f32 / 2.0; let s = (x1 - x0) as f32 / 12.0; let lit = v * h; let one = 1.0 / self.k as f32;
+        for (j, &(dx, ph, hw, lean)) in [(-3.4f32, 0.62f32, 1.5f32, -0.10f32), (3.3, 0.74, 1.6, 0.10), (0.0, 1.0, 2.1, 0.0)].iter().enumerate() {
+            let (gh, hw) = (h * ph, hw * s);
+            self.each((x0 - 1, (foot - gh) as i32, x1 + 1, foot as i32), |p, x, y, _, _| {
+                let up = foot - y; let d = (x - cx - dx * s - lean * up) / hw; let tip = gh - up; let w = (tip / (hw * 1.5)).min(1.0); if d.abs() > w || tip < 0.0 { return; }
+                // three faces: the left lit, the middle broad, the right in shade
+                let f = if d < -0.35 * w { 2 } else if d < 0.4 * w { 1 } else { 0 }; let off = [hx(0x1e1a3e), hx(0x2f2a5c), hx(0x4a4488)][f];
+                if v <= 0.0 { *p = if d.abs() > w - one / hw && f == 2 { hx(0x6a64a8) } else { off }; return; }
+                if up > lit + 0.5 { *p = mix(*p, hx(0x7a68e8), 0.30 * (1.0 - (up - lit) / 6.0).max(0.0)); return; }
+                let run = ((up * 0.55 - t * 2.2 + j as f32 * 2.0).sin() * 0.5 + 0.5).powi(3); let c = [hx(0x5a44d0), hx(0x8a78f4), hx(0xc4b8ff)][f];
+                *p = if up > lit - 0.6 { hx(0xf0ecff) } else { mix(c, hx(0xe8e2ff), 0.55 * run) }; });
+        }
+    }
+    fn rw_gems(&mut self, cx: &Cx) {
+        let (rw, v) = (cx.rw, cx.m.gpu.clamp(0.0, 1.0)); let (x0, x1) = gem_at(rw); let foot = hearth(rw); let mid = (x0 + x1) as f32 / 2.0; let t = ((self.t * 10.0).floor() / 10.0) as f32;
+        self.rw_gem(rw, v.max(0.03), t);
+        let r = (x1 - x0) as f32 * 0.8; let h = v * (foot - gem_top(rw)) as f32; let a = 0.05 + 0.2 * v;
+        self.each((x0 - 4, gem_top(rw) - 2, x1 + 4, foot + 1), |p, x, y, _, _| { let d = ((x - mid) / r).hypot((foot as f32 - h * 0.5 - y) / (h * 0.6 + 4.0)); if d < 1.0 { *p = mix(*p, hx(0x8070f0), a * (1.0 - d)); } });
+        let s = format!("gpu {:.0}%", v * 100.0); let n = 2 * s.chars().count() as i32; self.tp((mid as i32 - n / 2).min(rw.gx - n) / 2 * 2, rw.boil.3 - 4, &s, hx(0xa89cf0), 0.0);
+    }
+
+    // ------------------------------------------------------------ the swap cistern
+    /// Its oak: a tub with copper hoops round a pane of glass, filled from a spout in the wall.
+    fn rw_cistern_still(&mut self, rw: &Rw) {
+        let (cx0, cx1, ct, cb) = cistern(rw);
+        for (a, b) in [(cx0 - 2, cx0), (cx1, cx1 + 2)] { self.r(a, ct - 1, b, cb + 1, hx(0x3c2a38)); self.r(a, ct - 1, a + 1, cb + 1, hx(0x66485a)); for y in [ct + 1, cb - 3] { self.r(a, y, b, y + 1, hx(0x8a5446)); self.p1(a, y, hx(0xc88a7c)); } }
+        self.r(cx0 - 2, ct - 2, cx1 + 2, ct - 1, hx(0x7c5a6a)); self.r(cx0 - 2, ct - 1, cx1 + 2, ct, hx(0x3c2a38)); self.r(cx0 - 2, cb, cx1 + 2, cb + 1, hx(0x241a26));
+        // the glass: dark, a tick at each quarter
+        self.each((cx0, ct, cx1, cb), |p, x, y, _, _| { let v = (cb as f32 - y) / (cb - ct) as f32; *p = mix(hx(0x0c1420), hx(0x1a2a3c), 0.7 * v + 0.3 * ((x - cx0 as f32) / (cx1 - cx0) as f32)); });
+        for j in 1..4 { let y = cb - (cb - ct) * j / 4; self.r(cx1 - if j == 2 { 3 } else { 2 }, y, cx1, y + 1, GLASS_DARK); }
+        for j in 0..4 { let x = cx0 - 2 + (hsh(j, 451) * (cx1 - cx0) as f32) as i32; self.p1(x, ct - 2, MOSS[1]); self.p1(x + 1, ct - 2, MOSS[2]); if j % 2 == 0 { self.p1(x, ct - 1, MOSS[0]); } }
+        // the pump on its rim
+        let px = cx1 - 7; self.r(px, ct - 6, px + 3, ct - 2, OLD_BRASS[1]); self.r(px, ct - 6, px + 1, ct - 2, OLD_BRASS[2]); self.r(px - 1, ct - 7, px + 4, ct - 6, OLD_BRASS[2]); self.r(px + 3, ct - 5, px + 5, ct - 4, OLD_BRASS[2]); self.r(px + 4, ct - 4, px + 5, ct - 2, OLD_BRASS[1]);
+    }
+    /// Swap in use: the water's level, its surface rocking, light playing in it.
+    fn rw_cistern(&mut self, cx: &Cx) {
+        let (rw, m) = (cx.rw, cx.m); let (cx0, cx1, ct, cb) = cistern(rw); let tall = (cb - ct) as f32; let one = 1.0 / self.k as f32; let busy = m.swapping.clamp(0.0, 1.0);
+        // (its ripples step 8 times a second, like the workers)
+        let t = ((self.t * 8.0).floor() / 8.0) as f32; let lv = cb as f32 - tall * (m.swap / m.swap_tot.max(0.1)).clamp(0.0, 0.96);
+        let col = [hx(0x8ee0ec), hx(0x3fa0c4), hx(0x2a6f9c), hx(0x1f4a78), hx(0x183258)];
+        self.each((cx0, ct, cx1, cb), |p, x, y, gx, gy| {
+            let s = lv + ((x * 0.55 + t * 1.6).sin() * 0.6 + (x * 0.23 - t * 1.1).sin() * 0.5) * one * (1.0 + busy); if y < s { return; }
+            let d = y - s; let u = d / tall;
+            let mut c = if d < one * 1.1 { col[0] } else if d < one * 1.1 + 1.0 { mix(col[1], col[0], 0.25) } else { let l = (u * 4.2 + (hsh(gx / 3, gy / 2) - 0.5) * 0.35).clamp(0.0, 2.99); mix(col[1 + l as usize], col[2 + l as usize], 0.35) };
+            // the light through the surface: a slow net of pale threads, fading down
+            let v = (x * 0.62 + t * 0.9 + (y * 0.8 + t * 0.6).sin() * 1.3).sin() + (x * 0.37 - t * 0.7 + y * 0.45).sin(); if v > 1.2 && d > 1.0 { c = mix(c, hx(0xa8f0f0), 0.45 * (1.0 - u)); }
+            if x < cx0 as f32 + one { c = mix(c, GLASS_LIT, 0.4); } *p = mix(*p, c, 0.94); });
+        for j in 1..4 { let y = cb - (cb - ct) * j / 4; if y as f32 > lv { self.ra(cx1 - if j == 2 { 3 } else { 2 }, y, cx1, y + 1, GLASS_LIT, 0.7); } }
+        // a leaf afloat, and a shine down the glass
+        let lx = cx0 as f32 + (cx1 - cx0) as f32 * 0.35 + if self.calm { 0.0 } else { (self.t * 0.21).sin() as f32 * 3.0 }; if lv < cb as f32 - 2.0 { let k = self.k as f32; for j in 0..(3.0 * k) as i32 { self.cv.set((lx * k) as i32 + j, (lv * k).round() as i32 - 1, if j == 0 { MOSS[2] } else { hx(0x86c45e) }); } }
+        self.veil((cx0 + 2, ct, cx0 + 7, cb), hx(0xd0e8ff), |x, y| if ((x - cx0 as f32) + (y - ct as f32) * 0.3 - 4.0).abs() < 0.6 { 0.14 } else { 0.0 });
+        // the pump's handle works, and the spout pours, while it swaps
+        let px = cx1 - 7; let pu = 0.3 + busy * if self.calm { 0.0 } else { 0.5 * (self.t * 2.5).sin() as f32 }; let y = (ct - 7) as f32; self.ln((px as f32 + 1.0, y), (px as f32 - 7.0, y + 2.0 - pu * 3.0), hx(0x9a7284), 0.8);
+        if busy > 0.1 { let k = self.k; for yy in (ct - 2) * k..(lv * k as f32) as i32 { let s = (yy as f64 * 0.5 - self.t * 9.0).sin() > 0.3; self.cv.blend((px + 4) * k, yy, if s { hx(0xe0f8ff) } else { hx(0x7ac8e0) }, 0.9 * busy); }
+            for j in 0..4 { let u = ((self.t * 0.9) + j as f64 / 4.0).fract() as f32; self.cv.blend(((px as f32 + 4.5 + (j as f32 - 1.5) * (0.6 + u)) * k as f32) as i32, ((lv + 0.5 + u * 3.0) * k as f32) as i32, hx(0xd8f8ff), busy * (1.0 - u)); } }
     }
 }
 /// the cistern's glass, std px: left, right, top, bottom
-fn cistern(rw: &Rw) -> (i32, i32, i32, i32) { let (x0, y0, _, y1) = rw.boil; (x0 + 4, x0 + if small(rw) { 28 } else { 38 }, y0 + 5, y1 - 5) }
+fn cistern(rw: &Rw) -> (i32, i32, i32, i32) { let f = hearth(rw); let tall = f - rw.boil.1; (4, if small(rw) { 26 } else { 36 }, rw.boil.1 + if tall > 18 { 8 } else { 6 }, f - 1) }
+/// the GPU's niche: left, right
+fn gem_at(rw: &Rw) -> (i32, i32) { let w = if small(rw) { 11 } else { 14 }; (rw.gx - 4 - w, rw.gx - 4) }
+fn gem_top(rw: &Rw) -> i32 { let f = hearth(rw); f - (f - rw.boil.1) * 4 / 5 }
 
 // ------------------------------------------------------------ the engine room's boiler, in the same clay
 /// The boiler: where its drum stands (std px): middle, top, foot; it is 22 wide.

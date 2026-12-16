@@ -85,39 +85,86 @@ impl Sc {
     }
     // ------------------------------------------------------------ memory: sap in the root artery along the top tier's ceiling
     /// a vein, not a ruled bar: it bends gently through the soil
-    fn vein_bend(x: i32) -> i32 { (((x as f32) * 0.031).sin() * 1.6 + ((x as f32) * 0.083 + 1.3).sin() * 0.7).round() as i32 }
+    fn vein_bend(x: i32) -> i32 { ((x as f32 * 0.037).sin() * 0.9 + (x as f32 * 0.083 + 1.3).sin() * 0.4).round() as i32 }
+    /// Its bore's top row (std px): the row of words in the soil, so each part says what it is on
+    /// its own stretch.
+    fn vein_y(rw: &Rw) -> i32 { (rw.crust + 5).div_euclid(4) * 4 }
+    /// where the roots cross it
+    fn vein_roots(rw: &Rw) -> Vec<i32> { let x1 = rw.vault.0 + 6; let mut v = vec![]; let mut x = 12; while x < x1 - 4 { v.push(x); x += (x1 - 2) / 6 + (hsh(x, 5) * 9.0) as i32; } v }
     /// What of the vein never moves: its wall and glass, and (`roots`) the root threads that hold
     /// it in the soil, over it. Drawn once a layout (`Ground::paint`).
     fn rw_artery_still(&mut self, rw: &Rw, roots: bool) {
-        let y = rw.crust + 6; let (x0, x1) = (2, rw.vault.0 + 6); let len = (x1 - x0) as f32; let yo = Self::vein_bend;
-        if !roots { for x in x0..x1 { let o = yo(x); self.r(x, y - 1 + o, x + 1, y + 4 + o, ROOT[0]); self.r(x, y + o, x + 1, y + 3 + o, mix(GLASS_IN, INK, 0.25)); } return; }
-        let mut bx = x0 + 10; while bx < x1 - 4 { let o = yo(bx) as f32; let (b, yf) = (bx as f32, y as f32 + o); let s = if hsh(bx, 6) > 0.5 { 1.0 } else { -1.0 };
-            self.root_tw(&[(b - 2.5 * s, yf - 5.0), (b - 0.8 * s, yf - 2.2), (b + 1.2 * s, yf - 1.6), (b + 2.6 * s, yf + 1.5), (b + 3.2 * s, yf + 5.0)], 1.6, 0.7, 0.0);
-            bx += len as i32 / 6 + (hsh(bx, 5) * 9.0) as i32; }
+        let y = Self::vein_y(rw); let (x0, x1) = (2, rw.vault.0 + 6); let one = 1.0 / self.k as f32;
+        if !roots {
+            self.each((x0, y - 3, x1, y + 7), |p, x, py, gx, gy| { let v = py - (y + Self::vein_bend(x as i32)) as f32; if !(-1.0..5.0).contains(&v) { return; }
+                // its bark, rough, lit along the top; the glass inside, with the dark of the soil behind
+                *p = if v < 0.0 { if v < -1.0 + one && hsh(gx / 3, 7) > 0.3 { ROOT[3] } else { mix(ROOT[1], ROOT[2], hsh(gx, gy)) } } else if v >= 4.0 { mix(ROOT[0], ROOT[1], 0.5 * hsh(gx, gy)) } else if v < one { hx(0x4a6078) } else { mix(hx(0x26384c), hx(0x141e2c), v / 4.0) }; });
+            return;
+        }
+        for bx in Self::vein_roots(rw) { let o = Self::vein_bend(bx) as f32; let (b, yf) = (bx as f32, y as f32 + o); let s = if hsh(bx, 6) > 0.5 { 1.0 } else { -1.0 };
+            self.root_tw(&[(b - 2.5 * s, yf - 4.0), (b - 0.8 * s, yf - 1.6), (b + 0.9 * s, yf + 0.6), (b + 1.8 * s, yf + 3.5), (b + 2.6 * s, yf + 6.0)], 1.5, 0.6, 0.0); }
     }
     fn rw_artery(&mut self, cx: &Cx, (bed, roots): (&Stamp, &Stamp)) {
-        let rw = cx.rw; let y = rw.crust + 6; let (x0, x1) = (2, rw.vault.0 + 6); let m = cx.m; let len = (x1 - x0) as f32; let yo = Self::vein_bend;
+        let rw = cx.rw; let y = Self::vein_y(rw); let (x0, x1) = (2, rw.vault.0 + 6); let m = cx.m; let len = (x1 - x0) as f32; let one = 1.0 / self.k as f32; let t = ((self.t * 10.0).floor() / 10.0) as f32; let sq = (m.squeeze / 2.0).clamp(0.0, 1.0);
         self.stamp(bed);
-        let cols = [hx(0x7ab84a), hx(0x5ab8a8), hx(0x9a84c8), hx(0x5a6a72)]; let mut xe = x1 as f32;
-        for (j, gb) in m.parts.iter().enumerate() { let w = gb / m.mem_tot * len; let xs = xe - w; for x in xs.round() as i32..xe.round() as i32 { let o = yo(x); let lit = ((x as f64 * 0.21 - self.t * 1.1 + j as f64).sin() > 0.96) as i32 as f32; self.r(x, y + 1 + o, x + 1, y + 3 + o, mix(cols[j], WHITE, 0.3 * lit)); self.p1(x, y + o, mix(cols[j], WHITE, 0.3)); } xe = xs; }
+        // the sap, from the tree: what apps hold, what the system has wired, what is squeezed small,
+        // what is only a cache; then empty glass
+        const SAP: [(Rgb, Rgb); 4] = [(hx(0x3c7a34), hx(0x9ad86a)), (hx(0x1f6f74), hx(0x6cd0c8)), (hx(0x5a4596), hx(0xb49cf0)), (hx(0x3c4c66), hx(0x8ca4c8))];
+        let mut cut = [x1 as f32; 5]; for j in 0..4 { cut[j + 1] = cut[j] - m.parts[j] / m.mem_tot.max(1.0) * len; } let beat = if self.calm { 0.0 } else { (self.t * 3.0).sin() as f32 };
+        self.each((cut[4].max(x0 as f32) as i32, y - 2, x1, y + 6), |p, x, py, gx, gy| {
+            let v = py - (y + Self::vein_bend(x as i32)) as f32; if !(0.0..4.0).contains(&v) { return; } let Some(j) = (0..4).find(|&j| x >= cut[j + 1]) else { return }; let (body, light) = SAP[j];
+            // (round in its glass; slow threads run through it, the squeezed part in tight coils)
+            let mut c = if v < one { light } else if v < 1.0 + one * 0.5 { mix(body, light, 0.45) } else if v > 4.0 - one * 1.5 { mix(body, hx(0x0a0c14), 0.45) } else { mix(body, hx(0x0a0c14), 0.12 * v / 4.0) };
+            let run = if j == 2 { (x * 1.9 + v * 1.6 + t * 1.2).sin() } else { (x * 0.33 + t * 1.4 + (v * 1.3 + x * 0.11).sin()).sin() + 0.35 * (hsh(gx / 3, gy) - 0.5) }; if run > if j == 2 { 0.75 } else { 0.97 } { c = mix(c, light, 0.28); }
+            // (under pressure it runs red in surges, away from the tree, and its skin flushes)
+            if sq > 0.01 { let w = (0.5 + 0.5 * (x * 0.09 + t * 2.2).sin()).powi(2); c = mix(c, if v < 1.0 { hx(0xff9ab4) } else { hx(0xc83c66) }, sq * (0.2 + 0.45 * w + 0.06 * beat)); }
+            // where one part ends and the next begins: a bright skin
+            if x - cut[j + 1] < one * 1.01 { c = mix(light, WHITE, 0.4); }
+            *p = c; });
+        if !self.calm { let k = self.k as f32; for i in 0..rw.w / 18 { let per = 9.0 + 6.0 * hsh(i, 481) as f64; let u = (self.t / per + hsh(i, 482) as f64).fract() as f32; let x = x1 as f32 - (hsh(i, 483) * len * 0.9) - u * 14.0; if x <= cut[4] + 1.0 { continue; } let y = (y + Self::vein_bend(x as i32)) as f32 + 1.2 + 1.8 * hsh(i, 484); self.cv.blend((x * k) as i32, (y * k) as i32, hx(0xf0fff0), 0.5 * (u * 6.0).min(1.0) * ((1.0 - u) * 6.0).min(1.0)); } }
         self.stamp(roots);
-        // pressure: a valve at the cage end, which hisses when it climbs
-        let vx = x1 - 10; self.r(vx, y - 3, vx + 3, y - 1, if m.press == 0 { OLD_BRASS[2] } else if m.press == 1 { hx(0xc07090) } else { ALERT });
-        if m.press > 0 { self.puffa(vx + 1, y - 4, 0.0, 0.5 * m.press as f32); self.puffa(vx + 1, y - 4, 0.5, 0.5 * m.press as f32); }
-        if m.press == 2 { for x in (x0..x1).step_by(2) { self.pa1(x, y + 3, ALERT, 0.5 + 0.3 * (self.t * 3.0).sin() as f32); } }
-        let s = format!("mem {:.1}/{:.0}G", m.mem, m.mem_tot); let pc = if m.press == 0 { DIM_T } else { ALERT };
-        let lx = (x1 - 2 * s.chars().count() as i32 - 14) / 2 * 2; let ly = self.soil_plate(lx, rw.crust, &s, SEC); if m.press > 0 { self.soil_plate(lx - 20, rw.crust, if m.press == 1 { "squeezed" } else { "pressure!" }, pc); }
-        let _ = ly;
+        // pressure: the valve by the tree hisses when it climbs
+        let vx = x1 - 6; self.r(vx, y - 4, vx + 3, y - 1, mix(OLD_BRASS[2], ALERT, sq)); self.r(vx - 1, y - 4, vx + 4, y - 3, mix(OLD_BRASS[3], ALERT, sq * 0.6));
+        if sq > 0.1 && !self.calm { for ph in [0.0, 0.5] { self.puffa(vx + 1, y - 5, ph, sq); } }
+        self.rw_vein_words(cx, y, &cut);
+    }
+    /// What each stretch of the vein is, on it, where there is room clear of the pipes; the whole
+    /// at the empty end.
+    fn rw_vein_words(&mut self, cx: &Cx, y: i32, cut: &[f32; 5]) {
+        let (rw, m) = (cx.rw, cx.m);
+        // (what crosses it: the hatch, the periscope, the net's tubes and their plate)
+        let mut busy = vec![(rw.hatch - 7, rw.hatch + 8)];
+        if let Some(q) = rw.room(R::Web) { busy.push((rw.scope - 3, rw.scope + 4)); busy.push((q.x1 - 11, q.x1 - 2)); let n = 2 * net_words(m).chars().count() as i32; busy.push((q.x1 - 14 - n - 4, q.x1 - 11)); }
+        let mut cross = busy.clone(); cross.extend(Self::vein_roots(rw).iter().map(|x| (x - 3, x + 4))); cross.sort(); busy.sort();
+        // the widest clear stretch between a and b, as cells' std px
+        let clear = |busy: &[(i32, i32)], a: i32, b: i32| { let mut best = (0, 0); let mut x = a; for &(p, q) in busy.iter().filter(|w| w.1 > a && w.0 < b).chain([&(b, b)]) { if p - x > best.1 - best.0 { best = (x, p); } x = x.max(q); } ((best.0 + 1).div_euclid(2) * 2, best.1.div_euclid(2) * 2) };
+        let g = |v: f32| if v >= 10.0 { format!("{v:.0}G") } else { format!("{v:.1}G") };
+        let mut over = vec![];
+        for (j, (names, c)) in [(["app", "app"], hx(0xe4ffd4)), (["wired", "wired"], hx(0xb8fff0)), (["compressed", "comp"], hx(0xd8c8ff)), (["cache", "cache"], hx(0xbcd4f8))].into_iter().enumerate() {
+            let (p, q) = (cut[j + 1] as i32 + 2, cut[j] as i32 - if j == 0 { 10 } else { 2 }); let v = g(m.parts[j]);
+            let all = [format!("{} {v}", names[0]), format!("{} {v}", names[1])]; let n = |s: &String| 2 * s.chars().count() as i32;
+            // (clear of the roots too, if it can be)
+            let Some((s, (a, b))) = [&cross, &busy].into_iter().map(|w| clear(w, p, q)).flat_map(|g| all.iter().map(move |s| (s, g))).find(|(s, (a, b))| n(s) <= b - a) else { over.push((all[1].clone(), c)); continue };
+            self.tp((a + (b - a - n(s)) / 2).div_euclid(2) * 2, y, s, c, 0.0);
+        }
+        // the whole, at the empty end; with it the parts that had no room of their own
+        let (a, b) = clear(&busy, 4, cut[4] as i32 - 2); let c = if m.press > 0 { ALERT } else { SEC }; let mut x = a;
+        let mut say = |sc: &mut Sc, s: &str, c: Rgb| { let n = 2 * s.chars().count() as i32; if x + n > b { return false; } sc.tp(x, y, s, c, 0.0); x += n + 4; true };
+        if !say(self, &format!("mem {:.1}/{:.0}G", m.mem, m.mem_tot), c) { say(self, &format!("mem {:.0}%", m.mem / m.mem_tot.max(1.0) * 100.0), c); }
+        if m.press > 0 { say(self, ["", "under pressure", "high pressure!"][m.press.min(2) as usize], ALERT); }
+        for (s, c) in over { say(self, &s, c); }
+        say(self, &format!("{} free", g((m.mem_tot - m.mem).max(0.0))), DIM_T);
     }
     // ------------------------------------------------------------ network: capsules up and down the periscope room's two tubes (fixed spacing and speed; size = rate)
     fn rw_net(&mut self, cx: &Cx) {
-        let rw = cx.rw; let Some(q) = rw.room(R::Web) else { return }; let (xa, xb) = (q.x1 - 8, q.x1 - 5); let (ytop, ybot) = (rw.crust - 6, q.fy);
+        let rw = cx.rw; let Some(q) = rw.room(R::Web) else { return }; let (xa, xb) = (q.x1 - 8, q.x1 - 5); let (ytop, ybot) = (rw.crust - 6, q.fy); let k = self.k as f32;
         // (the tubes are the periscope room's: rw_room_static)
-        let (o, i) = (cx.m.net, cx.m.net_in);
-        for (x, rate, up) in [(xa, o, true), (xb, i, false)] { if rate < 0.02 { continue; } let sz = ((rate.ln_1p() / 3.0).clamp(0.15, 1.0) * 3.0).round() as i32 + 1; let br = (rate.ln_1p() / 3.0).clamp(0.3, 1.0);
-            let span = (ybot - ytop) as f64; let mut j = 0.0; while j < span { let u = (j + self.t * 12.0).rem_euclid(span); let y = if up { ybot as f64 - u } else { ytop as f64 + u } as i32;
-                self.r(x, y, x + 1, y + sz, mix(COPPER[1], COPPER[3], br)); j += 9.0; } }
-        let s = format!("net ↑{:.1} ↓{:.1}MB/s", o, i); let lx = (xa - 6 - 2 * s.chars().count() as i32) / 2 * 2; self.soil_plate(lx, rw.crust, &s, SEC);
+        for (x, rate, up) in [(xa, cx.m.net, true), (xb, cx.m.net_in, false)] { if rate < 0.02 { continue; } let br = (rate.ln_1p() / 3.0).clamp(0.2, 1.0); let len = (1.0 + 4.0 * br) * k; let (body, light) = if up { (hx(0xb04a90), hx(0xffb4e4)) } else { (hx(0x2c90b8), hx(0xb4f0ff)) };
+            let span = (ybot - ytop) as f64; let mut j = 0.0; while j < span { let u = (j + self.t * 12.0).rem_euclid(span); let y = (if up { ybot as f64 - u } else { ytop as f64 + u }) as f32 * k;
+                for i in 0..len as i32 { let head = if up { i == 0 } else { i == len as i32 - 1 }; for w in 0..self.k { let yy = y as i32 + i; if yy < ybot * self.k { self.cv.set(x * self.k + w, yy, if head { light } else if w == 0 { mix(body, light, 0.4) } else { body }); } } } j += 9.0; } }
+        let s = net_words(cx.m); let lx = (xa - 6 - 2 * s.chars().count() as i32) / 2 * 2; self.soil_plate(lx, rw.crust, &s, SEC);
+        // (each way in the colour of its capsules)
+        let ly = Self::vein_y(rw); let up = format!("↑{:.1}", cx.m.net); self.tp(lx, ly, &up, hx(0xffa8dc), 0.0); self.tp(lx + 2 * up.chars().count() as i32 + 2, ly, &format!("↓{:.1}", cx.m.net_in), hx(0x98e4ff), 0.0);
     }
     /// A label on a riveted plate set in the soil band, on the first text row clear of the turf
     /// below `crust` (never on the grass): returns the row's y.
@@ -127,25 +174,6 @@ impl Sc {
         self.r(a, ly - 1, b, ly + 5, hx(0x2a2622)); self.r(a, ly - 1, b, ly, hx(0x4a443c)); self.r(a, ly + 4, b, ly + 5, hx(0x1a1714));
         for x in [a, b - 1] { self.p1(x, ly + 1, STEEL[2]); }
         self.tp(lx, ly, s, c, 0.0); ly
-    }
-    // ------------------------------------------------------------ the flask: today's tokens, fed by the vault
-    fn rw_flask(&mut self, cx: &Cx) {
-        let rw = cx.rw; let (x0, y0, x1, y1) = (rw.gx, rw.boil.1, rw.vault.2, rw.boil.3); let m = cx.m;
-        let (fx, fy, r) = (x1 - 26, y1 - 11, 9.0f32); let neck = (x1 - 4) as f32;
-        self.r(fx - 2, y0 - 2, fx + 3, (fy as f32 - r) as i32 + 1, mix(GLASS_IN, INK, 0.1)); self.r(fx - 2, y0 - 2, fx - 1, (fy as f32 - r) as i32 + 1, GLASS_MID);
-        self.r(fx - 2, y0 - 3, neck as i32, y0 - 1, ROOT[1]);
-        let f = m.tok_f; let lvl = 1.0 - 2.0 * f;
-        self.ell(fx as f32 + 0.5, fy as f32, r, r * 0.9, &|nx, ny, d, _, _| Some(if d > 0.86 { GLASS_MID } else if ny > lvl { if nx + ny < -0.4 { hx(0x9ae0bc) } else if ny > 0.55 { hx(0x2a6a5a) } else if ny > 0.15 { hx(0x4a9a7a) } else { hx(0x7ac8a0) } } else if nx < -0.4 && ny < -0.2 { mix(GLASS_IN, WHITE, 0.2) } else { GLASS_IN }));
-        if f > 0.0 { self.glow(fx as f32 + 0.5, fy as f32 + 2.0, 14.0, hx(0x7ac8a0), 0.10 + 0.08 * f); }
-        // today: the total, then each project's share
-        let y_t = ((y0 + 6) / 4) * 4; let mut xx = self.pt_px(x0 + 4, y_t, &m.tok, TXT); xx = self.pt_px(xx + 2, y_t, "tokens", DIM_T); xx = self.pt_px(xx + 2, y_t, &m.usd, SEC); self.pt_px(xx + 2, y_t, "today", FAINT);
-        let total: f32 = m.usd.trim_start_matches(|c: char| !c.is_ascii_digit()).parse().unwrap_or(0.0);
-        let mut projs: Vec<(&str, f32)> = vec![]; for a in cx.ags { if let Some(p) = projs.iter_mut().find(|p| p.0 == a.s.project) { p.1 += a.cost; } else { projs.push((a.s.project, a.cost)); } }
-        let sum: f32 = projs.iter().map(|p| p.1).sum();
-        let side = if rwz_mid() { 1 } else { 2 }; projs.sort_by(|a, b| if rwz_mid() { b.1.total_cmp(&a.1) } else { std::cmp::Ordering::Equal });
-        if sum > 0.0 && total > 0.0 && !rwz_mid() { for (j, (p, c)) in projs.iter().enumerate().take(2 * side) { let (col, row) = (j % side, j / side); let px = x0 + 4 + col as i32 * 36; let py = y_t + 4 + row as i32 * 4;
-            let c = c / sum * total; let v = if c >= 10.0 { format!("${c:.0}") } else { format!("${c:.2}") }; let room = 15usize.saturating_sub(v.chars().count()).max(3); let p: String = if p.chars().count() > room { p.chars().take(room - 1).chain(['…']).collect() } else { p.to_string() };
-            let e = self.pt_px(px, py, &p, DIM_T); self.pt_px(e + 2, py, &v, SEC); } }
     }
     // ------------------------------------------------------------ the garden's share: the periscope's head, the vent, the bees
     fn rw_surface(&mut self, cx: &Cx) {
@@ -180,6 +208,8 @@ thread_local! { static RWZ: std::cell::Cell<bool> = const { std::cell::Cell::new
 /// whether the machine's part is drawn small (the narrower windows)
 fn small(rw: &Rw) -> bool { rw.z == Sz4::Mid && rw.w < WIDE }
 fn rwz_mid() -> bool { RWZ.with(|z| z.get()) }
+/// the network, in words
+fn net_words(m: &Mach) -> String { format!("↑{:.1} ↓{:.1} MB/s", m.net, m.net_in) }
 fn bead_sz(rate: f32) -> f32 { (rate / 24000.0).sqrt().clamp(0.15, 1.0) }
 
 impl Sc {

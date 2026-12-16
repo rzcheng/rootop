@@ -9,7 +9,7 @@ struct Ag { s: Ses, wk: Wk, age0: f64, /** live: waiting since (frame clock), Na
 enum Prob { No, Stall(f32), Crash(f32), Limit(&'static str), Compact }
 /// the machine
 #[derive(Clone)]
-struct Mach { cores: Vec<(bool, f32)>, cpu: f32, load: f32, mem: f32, mem_tot: f32, parts: [f32; 4], press: u8, swap: f32, swap_tot: f32, swapping: f32, gpu: f32, net: f32, net_in: f32, heat: f32, procs: u32, tok: String, usd: String, tok_f: f32 }
+struct Mach { cores: Vec<(bool, f32)>, cpu: f32, load: f32, mem: f32, mem_tot: f32, parts: [f32; 4], press: u8, swap: f32, swap_tot: f32, swapping: f32, gpu: f32, net: f32, net_in: f32, heat: f32, procs: u32, tok: String, usd: String, tok_f: f32, /** memory pressure, gliding between its steps (0..2) */ squeeze: f32, /** what has dripped from the still so far */ drip: f64, day: LiveDay }
 fn mach_lerp(a: &Mach, b: &Mach, u: f32) -> Mach {
     let l = |x: f32, y: f32| x + (y - x) * u; let mut m = a.clone();
     for (c, d) in m.cores.iter_mut().zip(&b.cores) { c.1 = l(c.1, d.1); }
@@ -17,17 +17,25 @@ fn mach_lerp(a: &Mach, b: &Mach, u: f32) -> Mach {
     m.press = if u > 0.85 { b.press } else if u > 0.5 { a.press.max(1).min(b.press.max(a.press)) } else { a.press }; m.swap = l(a.swap, b.swap); m.swapping = l(a.swapping, b.swapping); m.gpu = l(a.gpu, b.gpu); m.net = l(a.net, b.net); m.net_in = l(a.net_in, b.net_in); m.heat = l(a.heat, b.heat); m.procs = l(a.procs as f32, b.procs as f32) as u32;
     m
 }
+impl Mach {
+    /// the numbers that glide from one reading to the next, the cores' first
+    fn glides(&mut self) -> Vec<&mut f32> {
+        let mut v: Vec<&mut f32> = self.cores.iter_mut().map(|c| &mut c.1).collect();
+        v.extend(self.parts.iter_mut()); v.extend(self.day.hours.iter_mut());
+        v.extend([&mut self.swap, &mut self.gpu, &mut self.net, &mut self.net_in, &mut self.tok_f, &mut self.squeeze, &mut self.day.rate]); v
+    }
+}
 fn mach_calm() -> Mach {
     Mach { cores: vec![(true, 0.62), (true, 0.48), (true, 0.71), (true, 0.35), (true, 0.55), (true, 0.22), (true, 0.40), (true, 0.30), (false, 0.18), (false, 0.26), (false, 0.12), (false, 0.20)],
-        cpu: 0.47, load: 5.2, mem: 24.1, mem_tot: 36.0, parts: [13.2, 4.1, 3.4, 3.4], press: 0, swap: 1.2, swap_tot: 4.0, swapping: 0.0, gpu: 0.31, net: 1.4, net_in: 3.8, heat: 1.0, procs: 612, tok: "2.2M".into(), usd: "≈$14.75".into(), tok_f: 0.62 }
+        cpu: 0.47, load: 5.2, mem: 24.1, mem_tot: 36.0, parts: [13.2, 4.1, 3.4, 3.4], press: 0, swap: 1.2, swap_tot: 4.0, swapping: 0.0, gpu: 0.31, net: 1.4, net_in: 3.8, heat: 1.0, procs: 612, tok: "2.2M".into(), usd: "≈$14.75".into(), tok_f: 0.62, squeeze: 0.0, drip: 0.0, day: LiveDay::default() }
 }
 fn mach_hot() -> Mach {
     Mach { cores: vec![(true, 0.99), (true, 0.97), (true, 1.0), (true, 0.98), (true, 0.96), (true, 0.99), (true, 0.95), (true, 0.98), (false, 0.93), (false, 0.97), (false, 0.91), (false, 0.95)],
-        cpu: 0.97, load: 17.8, mem: 33.9, mem_tot: 36.0, parts: [21.0, 5.2, 6.1, 1.6], press: 2, swap: 3.6, swap_tot: 4.0, swapping: 1.0, gpu: 0.88, net: 6.2, net_in: 11.5, heat: 3.0, procs: 811, tok: "3.9M".into(), usd: "≈$26.10".into(), tok_f: 0.9 }
+        cpu: 0.97, load: 17.8, mem: 33.9, mem_tot: 36.0, parts: [21.0, 5.2, 6.1, 1.6], press: 2, swap: 3.6, swap_tot: 4.0, swapping: 1.0, gpu: 0.88, net: 6.2, net_in: 11.5, heat: 3.0, procs: 811, tok: "3.9M".into(), usd: "≈$26.10".into(), tok_f: 0.9, squeeze: 0.0, drip: 0.0, day: LiveDay::default() }
 }
 fn mach_idle() -> Mach {
     Mach { cores: vec![(true, 0.06), (true, 0.03), (true, 0.08), (true, 0.02), (true, 0.04), (true, 0.02), (true, 0.05), (true, 0.01), (false, 0.10), (false, 0.07), (false, 0.04), (false, 0.06)],
-        cpu: 0.05, load: 0.9, mem: 14.2, mem_tot: 36.0, parts: [6.0, 3.1, 1.2, 3.9], press: 0, swap: 0.3, swap_tot: 4.0, swapping: 0.0, gpu: 0.02, net: 0.05, net_in: 0.1, heat: 0.0, procs: 488, tok: "0".into(), usd: "$0.00".into(), tok_f: 0.0 }
+        cpu: 0.05, load: 0.9, mem: 14.2, mem_tot: 36.0, parts: [6.0, 3.1, 1.2, 3.9], press: 0, swap: 0.3, swap_tot: 4.0, swapping: 0.0, gpu: 0.02, net: 0.05, net_in: 0.1, heat: 0.0, procs: 488, tok: "0".into(), usd: "$0.00".into(), tok_f: 0.0, squeeze: 0.0, drip: 0.0, day: LiveDay::default() }
 }
 
 /// the thirty: (id, agent, project, model, ctx, rate, sub, procs)
@@ -220,13 +228,13 @@ fn open_seats(r: R, w: i32, dorm: bool) -> Vec<(i32, i32, Seat, i8)> {
 /// From this width (std px; 200 columns) two floors hold all nine rooms.
 const WIDE: i32 = 400;
 /// Rooms across the whole underground: `n` floors (2 or 3) in a scene `w` × `h` std px, under the
-/// turf at `crust`. Three floors, or two wide ones, hold all nine rooms, each with its own
+/// turf at `crust`, over a machine `band` px high. Three floors, or two wide ones, hold all nine rooms, each with its own
 /// furniture; two narrow ones hold seven. Their places depend on the window alone, never on who
 /// is here.
-fn rw_open(w: i32, h: i32, crust: i32, n: i32) -> Rw {
+fn rw_open(w: i32, h: i32, crust: i32, n: i32, band: i32) -> Rw {
     const TH: i32 = 32;
-    let boil = (0, h - 20, w, h);
-    let tiers: Vec<(i32, i32)> = (0..n).map(|i| { let f = h - 25 - (n - 1 - i) * (TH + 5); (f - TH, f) }).collect();
+    let boil = (0, h - band, w, h);
+    let tiers: Vec<(i32, i32)> = (0..n).map(|i| { let f = h - band - 5 - (n - 1 - i) * (TH + 5); (f - TH, f) }).collect();
     let e = w - 240;
     let wide = w >= WIDE;
     let (plan, shafts): (Vec<Vec<(R, &'static str, i32)>>, Vec<(i32, Ek)>) = if wide {
@@ -255,7 +263,7 @@ fn rw_open(w: i32, h: i32, crust: i32, n: i32) -> Rw {
             rooms.push(rm4(r, name, x0, x1, tiers[ti], &seats)); x0 = x1;
         } }
     let shafts = shafts.iter().enumerate().map(|(i, &(x, k))| Shaft { x, top: tiers[i].1, bot: tiers[i + 1].1, k }).collect();
-    Rw { w, h, crust, gy: crust + 4, tiers, rooms, vault: (w - 6, crust, w, crust), boil, shafts, hatch: 12, trunk: w - 26, vent: 0, scope, z: Sz4::Mid, open: true, gx: if wide { w * 73 / 100 } else { 152 + e / 4 } }
+    Rw { w, h, crust, gy: crust + 4, tiers, rooms, vault: (w - 6, crust, w, crust), boil, shafts, hatch: 12, trunk: w - 26, vent: 0, scope, z: Sz4::Mid, open: true, gx: if wide { w * 13 / 20 / 2 * 2 } else { (152 + e / 4) / 2 * 2 } }
 }
 /// where a room's work goes when the layout has merged it
 fn rmap(z: Sz4, r: R) -> R { match z { Sz4::Full => r, Sz4::Mid => match r { R::Press | R::Engine | R::Meet | R::Shop => R::Shop, R::Web | R::Study => R::Study, R::Dorm | R::Lounge => R::Lounge, x => x } } }
