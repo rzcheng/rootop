@@ -1,6 +1,5 @@
 //! AI token usage per project, read from coding agents' local logs (Claude Code, Codex CLI,
-//! Gemini CLI). Read-only, offline, no subprocesses. Design and measurements:
-//! docs/research/token-usage.md.
+//! Gemini CLI). Read-only, offline, no subprocesses. See docs/tokens.md.
 //!
 //! A background thread finds the agents' log files, reads only what was appended since last time
 //! (byte offset + a fingerprint of the file's start), drops repeated and copied rows, and keeps

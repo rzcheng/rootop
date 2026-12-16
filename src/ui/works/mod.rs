@@ -1,5 +1,5 @@
 //! 8 · The Rootworks: for someone running 10–30 coding agents at once, "who needs me, about
-//! what, and where", at a glance (docs/design.md, "The Rootworks").
+//! what, and where", at a glance (docs/works.md).
 //!
 //! In a graphics terminal of 120x38 or more (the scene, `lab::rw`):
 //! - **the top line:** how many need you, the oldest wait, how many ask, the quiet problems,
