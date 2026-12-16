@@ -89,7 +89,7 @@ pub struct Disk {
     /// the tree close-up (drawn by `draw_view`; shown as an image in graphics terminals)
     pub tower: crate::ui::canvas::Canvas,
     pub tower_rect: Option<Rect>,
-    /// HD (beta): the tree panel's own Sky Garden (its world layer is cached apart from the
+    /// HD: the tree panel's own Sky Garden (its world layer is cached apart from the
     /// garden strip's)
     pub hd: Box<crate::ui::hd::Hd>,
     /// the tree panel's interior and the whole screen from the last full draw of this view:
@@ -1221,7 +1221,7 @@ impl Disk {
 /// The tree panel's scene, drawn into its interior `ti` (and kept for the kitty image).
 fn tree_scene(buf: &mut Buffer, ti: Rect, app: &mut App) {
     let graphics = app.graphics();
-    // HD (beta): the Sky Garden's Guardian at 4×8 px a cell, as the garden strip draws it
+    // HD: the Sky Garden's Guardian at 4×8 px a cell, as the garden strip draws it
     let hd = app.hd();
     let (pxc, pyr) = if hd {
         (4, 8)

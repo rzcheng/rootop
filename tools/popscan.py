@@ -7,7 +7,7 @@ usage: tools/popscan.py DIR [--cols 120] [--rows 30] [--hires | --hd] [--y0 1] [
 DIR holds fNNNN.mvg from --record; they are rendered with ImageMagick (`magick`) once and
 cached as fNNNN.rgb. Prints one line per pop: frame pair, appear/vanish, size, bbox (scene px).
 Text rows (HUD pills) are skipped with --mask x0,y0,x1,y1 (cells, repeatable).
---hd (HD beta, 4x8 scene px per cell) reads the garden's exact pixels, the cNNNN.ppm files that
+--hd (4x8 scene px per cell) reads the garden's exact pixels, the cNNNN.ppm files that
 `ROOTOP_DUMP_CANVAS=1 rootop --record DIR --hires --hd` writes; rows are then garden rows
 (--y0 0 by default).
 """

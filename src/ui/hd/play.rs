@@ -1,4 +1,4 @@
-//! The Sky Garden's characters and what they do, and why (round 5, "Fun things happening").
+//! The Sky Garden's characters and what they do, and why.
 //!
 //! Every behaviour is a pure function of time (looping paths, eased segments, poses held at
 //! least 0.2 s of real time) and of stable hashes of run ids; nothing is random frame to frame.

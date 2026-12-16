@@ -5,7 +5,7 @@ Prints total bytes written to the terminal. Used for CPU measurements independen
 PTY_KITTY=1 emulates a kitty-graphics terminal: it answers rootop's startup probe (graphics OK,
 8x17-pixel cells) and removes each shared-memory image rootop hands over, as a terminal would
 after reading it, so the graphics path can be measured without a GUI terminal.
-PTY_CELL=14x34 answers with another cell size (device px), e.g. a Retina cell for HD (beta)."""
+PTY_CELL=14x34 answers with another cell size (device px), e.g. a Retina cell for HD."""
 import os, pty, re, sys, time, fcntl, termios, struct, select, signal, base64
 
 cols, rows, secs = int(sys.argv[1]), int(sys.argv[2]), float(sys.argv[3])

@@ -102,7 +102,7 @@ fn run_case(cols: u16, rows: u16, graphics: bool, view: usize, hour: f64, out: &
     run_case_hd(cols, rows, graphics, false, view, hour, out, png);
 }
 
-/// HD (beta): a case drawn as the Sky Garden (a Retina-sized cell, `garden_density = "hd"`).
+/// HD: a case drawn as the Sky Garden (a Retina-sized cell, `garden_density = "hd"`).
 #[allow(clippy::too_many_arguments)]
 fn run_case_hd(cols: u16, rows: u16, graphics: bool, hd: bool, view: usize, hour: f64, out: &mut String, png: Option<(&str, &[usize])>) {
     DEMO.store(true, std::sync::atomic::Ordering::Relaxed);
@@ -167,7 +167,7 @@ fn run_case_hd(cols: u16, rows: u16, graphics: bool, hd: bool, view: usize, hour
     eprintln!("{name}: {n} frames, digest {agg:016x}");
 }
 
-/// HD (beta): the Disk view's tree panel is the Sky Garden's Guardian at 4×8 px a cell (the
+/// HD: the Disk view's tree panel is the Sky Garden's Guardian at 4×8 px a cell (the
 /// standard look keeps its own close-up): it draws, fills the panel, keeps its world apart from
 /// the garden strip's, and reads at every hour and strain. `DISK_PNG=dir` writes the views.
 #[test]
@@ -235,7 +235,7 @@ fn golden_frames() {
     for graphics in [false, true] {
         run_case(100, 70, graphics, 3, 13.0, &mut out, png_dir.as_deref().map(|d| (d, frames.as_slice())));
     }
-    // HD (beta): the Sky Garden at 240×60 on a Retina-sized cell, by day, at dusk and at night
+    // HD: the Sky Garden at 240×60 on a Retina-sized cell, by day, at dusk and at night
     for hour in [13.0, 18.4, 23.0] {
         run_case_hd(240, 60, true, true, 3, hour, &mut out, png_dir.as_deref().map(|d| (d, frames.as_slice())));
     }
@@ -363,7 +363,7 @@ fn add(name: &'static str, dt: f64) {
 #[test]
 #[ignore]
 fn profile() {
-    // (HD (beta): 240×60 on a Retina-sized cell, standard and HD paired)
+    // (HD: 240×60 on a Retina-sized cell, standard and HD paired)
     for &(cols, rows, graphics, hd) in &[
         (80u16, 24u16, false, false),
         (120, 40, false, false),

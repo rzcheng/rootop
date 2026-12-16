@@ -4,7 +4,7 @@
 //! the weather or the data change, so it is built in slices on idle frames (`Builder::step`)
 //! and crossfaded in. Ported from the concept's `hd5.py` (and `hd2.py` / `hd3.py`).
 //!
-//! Style rule (round 5): crisp pixel shapes, stepped light, hand-placed anti-aliasing (one
+//! Style rule: crisp pixel shapes, stepped light, hand-placed anti-aliasing (one
 //! 50% pixel on a silhouette's stair steps); no blur, no alpha-faded edges.
 use super::px::*;
 use super::rig::grade_at;
@@ -414,7 +414,7 @@ fn sun_disc<P: Paint>(cv: &mut P, l: &Light) {
     cv.disc(sx, sy, 6.0, mix(m.key, WHITE, 0.85), 1.0);
 }
 
-/// Flat-bottomed cumulus from a lobe field (round 5's crisp clouds). `n_scale`/`size_k` set the
+/// Flat-bottomed cumulus from a lobe field (crisp clouds). `n_scale`/`size_k` set the
 /// weather: calm skies keep a few small clouds, busy ones build.
 fn clouds<P: Paint>(cv: &mut P, l: &Light, horizon: i32, n_scale: f32, size_k: f32) {
     let m = &l.m;

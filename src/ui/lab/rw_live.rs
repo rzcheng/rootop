@@ -1,5 +1,5 @@
 // ================================================================ LIVE: the Rootworks on real sessions (view 8)
-// The round-5 scene (its cutaway, rooms, light, kilns and walking world) fed by the token reader
+// The scene (its cutaway, rooms, light, kilns and walking world) fed by the token reader
 // and the collector: each change in what an agent does becomes an event in the walking world,
 // paced as in the mock (a move at once when what it does changes room; while working, a move to
 // the room it used most in the last 30 s, at most every 12 s).

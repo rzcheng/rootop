@@ -1,4 +1,4 @@
-// ================================================================ ROUND 5: the ticket rail and the seed cabinet
+// ================================================================ the ticket rail and the seed cabinet
 // The right column is the board: the rail (who needs you, sorted) over the cabinet (everyone, never re-sorted).
 const SAP: [Rgb; 3] = [hx(0x2f6a4a), hx(0x4f9a6a), hx(0x9ad8a8)];
 const CTX_HI: Rgb = hx(0xd8c060);

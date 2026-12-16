@@ -1,10 +1,10 @@
-// ================================================================ ROUND 4: the Rootworks — data, layout, the walking world
+// ================================================================ the Rootworks — data, layout, the walking world
 #[derive(Clone, Copy, PartialEq, Debug)]
 enum Wk { Ask, Turn }
 /// one agent session, as the Rootworks shows it
 #[derive(Clone)]
 struct Ag { s: Ses, wk: Wk, age0: f64, /** live: waiting since (frame clock), NaN in the mock */ wt: f64, procs: u8, name: &'static str, ask: &'static str, prob: Prob, cost: f32, /** its project's colours (body, light) */ hue: (Rgb, Rgb) }
-/// the quiet problems (round 5): none of them is loud; waiting on you stays the only loud thing
+/// the quiet problems: none of them is loud; waiting on you stays the only loud thing
 #[derive(Clone, Copy, PartialEq, Debug)]
 enum Prob { No, Stall(f32), Crash(f32), Limit(&'static str), Compact }
 /// the machine

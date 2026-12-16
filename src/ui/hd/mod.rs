@@ -1,4 +1,4 @@
-//! HD (beta): the Sky Garden, drawn at 4×8 scene px per cell (twice the kitty density) for
+//! HD: the Sky Garden, drawn at 4×8 scene px per cell (twice the kitty density) for
 //! graphics terminals with big cells. On by default; `--sd` (or `garden_density = "sd"`) picks the standard look.
 //! The app keeps its layout in standard kitty px (2×4 a cell); this scene draws it at 2×.
 //!

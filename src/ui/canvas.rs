@@ -41,7 +41,7 @@ pub struct Canvas {
     /// scene density: scene px per today-px (1; an HD look would draw at 2). The scene's
     /// constants are written in today's px times this (see `kitty::Caps::density`).
     pub density: i32,
-    /// HD (beta): while set, the standard look's lanterns and its waiting and working bees
+    /// HD: while set, the standard look's lanterns and its waiting and working bees
     /// describe themselves here instead of painting (the Sky Garden draws them its own way).
     pub actors: Option<Vec<Actor>>,
 }
@@ -94,7 +94,7 @@ impl Canvas {
             actors: None,
         }
     }
-    /// HD (beta): describe `a` instead of painting it, while actors are being collected. True
+    /// HD: describe `a` instead of painting it, while actors are being collected. True
     /// when it was (the caller paints nothing).
     pub fn record(&mut self, a: impl FnOnce() -> Actor) -> bool {
         match self.actors.as_mut() {

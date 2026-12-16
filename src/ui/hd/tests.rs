@@ -1,4 +1,4 @@
-//! HD (beta) motion-test scenarios: one per behaviour. Each drives the real Sky Garden scene
+//! HD motion-test scenarios: one per behaviour. Each drives the real Sky Garden scene
 //! (`Hd` over a `Garden`) through a script of bed states at 16, 24, 30 and 60 fps and checks:
 //! - no sprout steps more than 1 HD px a frame (every drawn position, frame to frame);
 //! - nothing pops: no cluster of pixels appears or vanishes with nothing alike within 2 px

@@ -1,4 +1,4 @@
-//! HD (beta) Seedwyrm: the five looks (round 6), ported from `wyrm5.py`.
+//! HD Seedwyrm: the five looks, ported from `wyrm5.py`.
 //!
 //! Mochi, Noodle, Acornling, Ginkgo Kite and Puffwisp, each in a full and a compact form, drawn the
 //! way the sprouts are: a builder paints the look from simple volumes (ellipsoids, tapered tubes,

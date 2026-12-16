@@ -32,7 +32,7 @@ pub fn dusk() -> Mood {
     }
 }
 
-/// Morning: the golden rig's cooler, gentler sister (round 1's morning mist light), the sun
+/// Morning: the golden rig's cooler, gentler sister (a morning mist light), the sun
 /// low on the other side of the sky.
 pub fn dawn() -> Mood {
     Mood {

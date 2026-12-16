@@ -1,4 +1,4 @@
-// ---------------------------------------------------------------- round 3: the world, and who walks where when
+// ---------------------------------------------------------------- the world, and who walks where when
 #[derive(Clone, Copy, PartialEq, Debug)]
 enum Ek { Walk, Climb, Pole, Zip }
 #[derive(Clone, Copy, PartialEq, Eq, Debug, Hash, PartialOrd, Ord)]

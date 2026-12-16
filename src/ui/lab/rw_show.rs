@@ -1,4 +1,4 @@
-// ================================================================ ROUND 4: the Rootworks — scenes, frames, checks
+// ================================================================ the Rootworks — scenes, frames, checks
 /// (act, ac, wait kind, minutes already waiting) for each of the thirty, in the busy afternoon
 const BUSY: [(Act, Ac, Wk, f64); 30] = [
     (Act::Work, Ac::Write, Wk::Turn, 0.0), (Act::Work, Ac::Deleg, Wk::Turn, 0.0), (Act::Nap, Ac::None, Wk::Turn, 0.0), (Act::Work, Ac::Run, Wk::Turn, 0.0), (Act::Work, Ac::None, Wk::Turn, 0.0),

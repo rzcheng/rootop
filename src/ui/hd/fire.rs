@@ -1,4 +1,4 @@
-//! HD (beta) on fire: the Sky Garden's hellscape at the top strain level.
+//! HD on fire: the Sky Garden's hellscape at the top strain level.
 //!
 //! The fire layer (`world::Builder` at strain level 3) is built and crossfaded like any other:
 //! a plum-black to crimson sky, a big distant volcano poking up out of the cloud sea (its cone

@@ -768,7 +768,7 @@ fn fit_key(f: Option<Fit>) -> [i32; 3] {
 /// A limb in scene px: its path, and its widths at the trunk and at the tip.
 pub type Limb2 = (Vec<(f32, f32)>, f32, f32);
 
-/// HD (beta): a tree's skeleton in scene px (see `Tree::skeleton`).
+/// HD: a tree's skeleton in scene px (see `Tree::skeleton`).
 #[derive(Clone, Debug, Default)]
 pub struct Skeleton {
     pub gy: i32,
@@ -976,7 +976,7 @@ impl Tree {
     pub fn crown_bottom(&self, x: i32) -> Option<i32> {
         self.geo.as_ref().and_then(|g| g.bottom.get(&x).copied())
     }
-    /// HD (beta): the tree's skeleton in scene px (the Sky Garden draws the same tree at 2×,
+    /// HD: the tree's skeleton in scene px (the Sky Garden draws the same tree at 2×,
     /// with leaf strokes): trunk centre line, limbs, the front leaf balls, the knoll.
     pub fn skeleton(&self) -> Option<Skeleton> {
         let g = self.geo.as_ref()?;

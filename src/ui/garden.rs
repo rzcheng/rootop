@@ -194,7 +194,7 @@ pub struct Garden {
     /// motion: the hell eclipse's glide, and the weeds' eased heights (and when)
     eclipse: super::motion::Glide,
     weed_h: ([f32; 3], f64),
-    /// HD (beta): drawing only the standard overlays the Sky Garden borrows
+    /// HD: drawing only the standard overlays the Sky Garden borrows
     hd_overlay: bool,
     /// the soil dive: a bed's finished runs stack up and the top one dives into the soil
     dive: dive::Dive,
@@ -535,7 +535,7 @@ impl Dock {
     }
 }
 
-/// HD (beta): what the standard garden hands the Sky Garden each frame (see `Garden::hd_frame`).
+/// HD: what the standard garden hands the Sky Garden each frame (see `Garden::hd_frame`).
 pub struct HdFrame {
     pub gy: i32,
     pub skel: super::tree::Skeleton,
@@ -986,7 +986,7 @@ impl Garden {
         prof.mark("fade");
     }
 
-    /// HD (beta): the standard layout the Sky Garden draws at 2× (`w`×`h` standard kitty px):
+    /// HD: the standard layout the Sky Garden draws at 2× (`w`×`h` standard kitty px):
     /// the ground line, the tree's skeleton, and the Seedwyrm's flight this frame (progress,
     /// length, look, visibility, the beds it seeds).
     /// `wyrm_dur(tree)`: how long the HD flight takes from this tree's crown (s).
@@ -1012,7 +1012,7 @@ impl Garden {
         HdFrame { gy, skel, flight }
     }
 
-    /// HD (beta): the Disk view's tree panel at `w`×`h` (standard px): the close-up tree fitted
+    /// HD: the Disk view's tree panel at `w`×`h` (standard px): the close-up tree fitted
     /// to the panel above the island's underside (a quarter of the height, for its roots).
     pub fn hd_panel_frame(&mut self, w: i32, h: i32, low: bool) -> HdFrame {
         let ground = h - ((h as f32 * 0.24).round() as i32).max(8);
@@ -1024,7 +1024,7 @@ impl Garden {
         HdFrame { gy, skel, flight: None }
     }
 
-    /// HD (beta): the signals the Sky Garden borrows from the standard look, drawn at standard
+    /// HD: the signals the Sky Garden borrows from the standard look, drawn at standard
     /// density into `cv` (the scene scales them up): the Lantern (what needs you), and the bees
     /// of sessions that wait for you or fly their work.
     pub fn hd_overlay(&mut self, cv: &mut Canvas, si: &SceneIn) {
@@ -1901,7 +1901,7 @@ impl Garden {
             // slots 0.. fly, the rest rest; a resting bee keeps its spot whatever flies (slot
             // n-1 sits on spot 0)
             if self.hd_overlay {
-                continue; // HD (beta): the Sky Garden draws the ordinary bees its own way
+                continue; // HD: the Sky Garden draws the ordinary bees its own way
             }
             let (fl, rs) = (flying.min(3), resting.min(4));
             let n = fl + rs;

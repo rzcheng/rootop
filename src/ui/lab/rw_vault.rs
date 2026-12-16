@@ -1,4 +1,4 @@
-// ================================================================ ROUND 4: the Rootworks — the vault (roster), the machine
+// ================================================================ the Rootworks — the vault (roster), the machine
 fn age_s(a: f64) -> String { if a < 60.0 { format!("{}s", a.max(1.0) as i32) } else if a < 3600.0 { format!("{}m", (a / 60.0) as i32) } else { format!("{}h", (a / 3600.0) as i32) } }
 /// a wait warms with age: amber, then orange, then red-orange (0–10 min)
 /// the machine's alerts (hot CPU, swapping, memory pressure): rose, cool of the waiting's amber

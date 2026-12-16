@@ -1,4 +1,4 @@
-// ---------------------------------------------------------------- round 3: the Great Pine (F) and the Courtyard (G), at three sizes
+// ---------------------------------------------------------------- the Great Pine (F) and the Courtyard (G), at three sizes
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 enum Lw { F, G }
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
