@@ -20,6 +20,7 @@
 pub mod board;
 pub mod demo;
 mod draw;
+pub mod hues;
 pub mod layout;
 mod rooms;
 mod text;
@@ -151,6 +152,7 @@ fn live_agents(b: &Board, f: &Feed, now: f64, t: f64) -> Vec<rw::LiveAg> {
                 id: a.id.clone(),
                 provider: a.provider.clone(),
                 project: a.project.clone(),
+                hue: hues::pair(a.hue),
                 model: a.model.clone(),
                 work: match a.doing {
                     Doing::Work(x) => Some(x),

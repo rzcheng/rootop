@@ -71,6 +71,8 @@ pub struct Agent {
     /// "claude", "codex", "gemini" …
     pub provider: String,
     pub project: String,
+    /// its project's colour ([`super::hues::pair`])
+    pub hue: u8,
     /// short model name ("opus-5.5"), or the family when the page doesn't list the session
     pub model: String,
     /// the task's name; until it is known its project and kind ("web-app Codex 2", see [`stand_in`])
@@ -112,6 +114,8 @@ impl Agent {
 #[derive(Clone, Debug, PartialEq)]
 pub struct Group {
     pub name: String,
+    /// its colour ([`super::hues::pair`])
+    pub hue: u8,
     pub n: usize,
     pub waiting: usize,
     /// ≈$ today
@@ -156,6 +160,7 @@ impl Board {
 /// The cabinet's memory: projects and sessions in the order they first came.
 #[derive(Default, Debug, Clone)]
 pub struct Order {
+    hues: super::hues::Hues,
     projects: Vec<String>,
     ids: Vec<String>,
     /// the numbers of the sessions with a stand-in for a name: (session, stand-in, number), kept
@@ -220,6 +225,7 @@ fn agent_of(s: &SessTok, sess: Option<&Sess>, now: f64) -> Agent {
         provider: s.agent.clone(),
         project: if s.project.is_empty() { "(no project)".into() } else { s.project.clone() },
         model: sess.map(|x| x.model.clone()).filter(|m| !m.is_empty()).unwrap_or_else(|| s.model.clone()),
+        hue: 0,
         titled: pk.is_some_and(|p| p.title.is_some()),
         name: pk.and_then(|p| p.title.clone()).or_else(|| stand_in(s)).unwrap_or_else(|| short_id(&s.id)),
         doing,
@@ -286,6 +292,10 @@ pub fn build(f: &Feed, order: &mut Order) -> Board {
             order.projects.push(p.clone());
         }
     }
+    order.hues.keep(&order.projects);
+    for a in &mut present {
+        a.hue = order.hues.of(&a.project);
+    }
     let rank: HashMap<&str, usize> = order.ids.iter().enumerate().map(|(i, id)| (id.as_str(), i)).collect();
     let prank: HashMap<&str, usize> = order.projects.iter().enumerate().map(|(i, p)| (p.as_str(), i)).collect();
     present.sort_by_key(|a| (prank[a.project.as_str()], rank[a.id.as_str()]));
@@ -296,6 +306,7 @@ pub fn build(f: &Feed, order: &mut Order) -> Board {
             let mine = present.iter().filter(|a| &a.project == p);
             Group {
                 name: p.clone(),
+                hue: order.hues.of(p),
                 n: mine.clone().count(),
                 waiting: mine.filter(|a| a.waiting().is_some()).count(),
                 cost: f.projects.get(p).map(|t| t.cost_today).filter(|c| *c > 0.0),
