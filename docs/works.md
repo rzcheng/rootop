@@ -136,10 +136,32 @@ Drawers take one line from about 120x40 and two from about 180x52. Smaller windo
 | `Tab`, `Shift-Tab` | in the picture, down and up the list while someone is picked; otherwise the next or previous view |
 | click | pick a worker, its name, its line or its drawer |
 | `o` | open or close the whole list |
-| `⏎` | the picked session's details on the Tokens page |
+| `⏎`, or a second click | zoom in on the picked agent: [its own page](#an-agents-own-page) |
 | `Esc` | let go |
 
 The digits pick tickets here, so use `Tab` to leave the view.
+
+## An agent's own page
+
+`⏎` zooms from the Works into the den of the picked agent. The room is its kind's (Claude, Codex, Gemini and ChatGPT each have their own), the textiles are in its project's colour, the window shows the sky of the hour, and the light tells its state: warm only while it waits for you, cool and bright at work, moonlit asleep, cold after a crash or at a limit. The agent sits at its desk and acts out what it does.
+
+- **Now** (upper right): what it asks of you, in full, with the answers it offers; or what it is on, how long, what you asked of it, and whether it gets anywhere (its steps and changed files of the last 5 minutes).
+- **The tapestry** (top): the last 10 to 90 minutes, a lane each for reads, edits, runs, web and helpers. A cream thread is a prompt of yours, a red end a step that failed, unlit cloth a time it waited for you.
+- **What it did:** every step, the newest first. `j` `k` or the wheel go through it, and the needle on the tapestry follows.
+- **To do:** its own list, where it keeps one.
+- **Along the front:** how full its context is and with what, its plan's limits (Codex) and its cost; the files it changed; the processes it started on this Mac ([only Claude Code marks them by default](agent-attribution.md)); its helpers; and who else is on its project.
+
+| Key | Does |
+|---|---|
+| `Esc`, `⏎` | back to the Works |
+| `←` `→` | the agent before or after it, in the list's order |
+| `n` | the next who needs you |
+| `1`–`9` | that ticket's agent |
+| `j` `k`, `↑` `↓`, `PgUp` `PgDn`, the wheel | through what it did |
+| `y` | copy the command that resumes it |
+| `t` | its details on the Tokens page |
+
+Where an agent's log doesn't hold something, the page says "not reported". Without graphics, or under about 120x38, the page is the same words on plain grounds.
 
 ## How it stays affordable
 

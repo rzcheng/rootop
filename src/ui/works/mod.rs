@@ -10,7 +10,8 @@
 //!   in two or three words;
 //! - **the focus card:** the arrows, `1`–`9`, `n` (the next who needs you) or a click pick an agent:
 //!   the branch, what it asks in full or what it does, its last message, context, spend and time.
-//!   `⏎` opens its details on the Tokens page, `y` copies the command that resumes it ([`resume`]);
+//!   `⏎` or a second click zooms in on its own page ([`den`]), `y` copies the command that resumes
+//!   it ([`resume`]);
 //! - **one project:** `f` brings the projects into focus one by one, the others step back;
 //! - **while you were away** ([`away`]): back after some minutes, a short note of what changed.
 //!
@@ -22,6 +23,7 @@
 mod away;
 pub mod board;
 pub mod demo;
+pub mod den;
 mod draw;
 pub mod hues;
 pub mod layout;
@@ -89,6 +91,8 @@ pub struct View {
     away: away::Away,
     /// the Rootworks scene, between frames
     live: rw::Live,
+    /// the picked agent's own page
+    pub den: den::Den,
     /// the bare scene stays in `live.cv` after a frame, for a test that looks at it
     #[cfg(test)]
     keep: bool,
@@ -123,6 +127,7 @@ impl Default for View {
             copied: None,
             away: Default::default(),
             live: rw::Live::default(),
+            den: Default::default(),
             #[cfg(test)]
             keep: false,
         }
@@ -403,6 +408,10 @@ pub fn draw(p: &mut Pen, inp: &Inputs, v: &mut View) {
     let focus = v.in_focus().map(String::from);
     let focus = focus.as_deref();
     v.away.look(&b, now, inp.t);
+    // zoomed in on one: its own page, nothing of the rest
+    if v.den.whose().is_some() && den::draw(p, inp, v, &b) {
+        return;
+    }
     let copied = sel.is_some_and(|i| v.copied.as_ref().is_some_and(|(id, at)| id == &b.agents[i].id && inp.t - at < COPIED));
     let lamp_cols = lamps(v, &b, now, inp.t, inp.calm);
     let fading = !inp.calm && v.lamps.values().any(|l| inp.t - l.t0 < LAMP_FADE);
@@ -570,6 +579,7 @@ pub fn draw(p: &mut Pen, inp: &Inputs, v: &mut View) {
     if scene.is_some() {
         v.spots = b.agents.iter().filter_map(|a| v.live.sprite(&a.id, inp.t).map(|(x, _, top)| (a.id.clone(), top, x))).collect();
     }
+    den::closing(p, inp, v);
 }
 
 /// The note of what changed while you were away, where there is no picture: a line under the top one.
@@ -603,9 +613,13 @@ fn machine_line(app: &App) -> String {
 
 /// The page, in the body area of view 8.
 pub fn draw_view(buf: &mut Buffer, area: Rect, app: &mut App, fade: f32) {
+    if app.script.is_none() {
+        app.works.den.mind(&app.tok.sessions, app.m.snap.when);
+    }
+    let inside = app.works.den.whose().map(String::from);
     // with the rooms, the Sky Garden is drawn first, as wide as the scene, and pasted into it
     let ground = (app.hd(), if app.hd() { 2 } else { app.caps.density().max(1) });
-    let z = if app.graphics() { scene_size(area.width, area.height, Some(ground)) } else { None };
+    let z = if app.graphics() && inside.is_none() { scene_size(area.width, area.height, Some(ground)) } else { None };
     app.works.garden_on = z.is_some();
     if let Some(z) = z {
         let (cols, _) = z.cells();
@@ -617,7 +631,7 @@ pub fn draw_view(buf: &mut Buffer, area: Rect, app: &mut App, fade: f32) {
     // ROOTOP_DEMO_WAITERS=n: exactly n of them wait on you
     let now = if app.script.is_some() { demo_now(app.m.snap.when) } else { app.m.snap.when };
     let hour = crate::ui::skyclock::hour_at(app.m.snap.when.max(1.0));
-    let crowd = app.script.as_ref().map(|_| {
+    let mut crowd = app.script.as_ref().map(|_| {
         let mut c = demo::crowd(now);
         if let Some(n) = std::env::var("ROOTOP_DEMO_AGENTS").ok().and_then(|v| v.parse().ok()) {
             demo::set_agents(&mut c, n);
@@ -630,6 +644,12 @@ pub fn draw_view(buf: &mut Buffer, area: Rect, app: &mut App, fade: f32) {
         demo::day(&mut c.1, &c.3, now, hour as u8);
         c
     });
+    if let Some(id) = inside {
+        app.works.den.procs = match &mut crowd {
+            Some(c) => den::demo::enrich(&mut c.0, &id, &std::env::var("ROOTOP_DEMO_DEN").unwrap_or_default(), now),
+            None => den::procs_of(app, &id),
+        };
+    }
     let tok = &app.tok;
     let feed = match &crowd {
         Some((s, p, m, t)) => Feed { sessions: s, page: p, projects: m, total: t, now },
@@ -721,6 +741,9 @@ fn next_project(v: &mut View) -> Key {
 }
 
 pub fn key(v: &mut View, code: KeyCode) -> Key {
+    if v.den.whose().is_some() {
+        return den::key(v, code);
+    }
     match code {
         KeyCode::Char('o') if !v.spots.is_empty() || v.all => {
             v.all = !v.all;
@@ -790,7 +813,10 @@ pub fn key(v: &mut View, code: KeyCode) -> Key {
             Key::Done
         }
         KeyCode::Enter => match &v.sel {
-            Some(id) => Key::Details(id.clone()),
+            Some(id) => {
+                den::enter(v, id.clone());
+                Key::Done
+            }
             None => Key::Flash("pick an agent first (arrows, 1-9 or a click)".into()),
         },
         _ => Key::Pass,
@@ -815,6 +841,9 @@ fn step(v: &mut View, d: i32) {
 /// A mouse click at an absolute cell: picks what is there (a ticket or a drawer), or clears the
 /// pick on empty board. True when it changed something.
 pub fn click(v: &mut View, col: u16, row: u16) -> bool {
+    if v.den.whose().is_some() {
+        return den::click(v, col, row);
+    }
     // a project in the top line: into focus, or out of it
     if let Some((_, p)) = v.chips.iter().find(|(r, _)| row == r.y && col >= r.x && col < r.x + r.width).cloned() {
         let on = v.focus.as_ref() == Some(&p);
@@ -830,10 +859,14 @@ pub fn click(v: &mut View, col: u16, row: u16) -> bool {
         }
         // (out of the open list: to that worker)
         Some(id) => {
-            let new = v.sel.as_ref() != Some(&id) || v.all;
-            v.sel = Some(id);
-            v.all = false;
-            new
+            // (a second click on the picked one goes in)
+            if v.sel.as_ref() == Some(&id) && !v.all {
+                den::enter(v, id);
+            } else {
+                v.sel = Some(id);
+                v.all = false;
+            }
+            true
         }
         None if v.all => {
             v.all = false;
@@ -843,17 +876,30 @@ pub fn click(v: &mut View, col: u16, row: u16) -> bool {
     }
 }
 
+/// The wheel goes through the journal of an agent's page. True when it did.
+pub fn wheel(v: &mut View, m: ratatui::crossterm::event::MouseEventKind) -> bool {
+    use ratatui::crossterm::event::MouseEventKind::{ScrollDown, ScrollUp};
+    let d = match m {
+        ScrollDown => 2,
+        ScrollUp => -2,
+        _ => return false,
+    };
+    v.den.whose().is_some() && den::scroll(v, d) == Key::Done
+}
+
 /// The footer's keys: the most useful first (a narrow one drops from the end).
 pub fn hints(v: &View) -> &'static str {
-    if v.cabinet.is_empty() {
+    if v.den.whose().is_some() {
+        den::HINTS
+    } else if v.cabinet.is_empty() {
         "tab views"
     } else if v.all {
         "↑↓ pick · n next · y copy resume · f project · o or esc close the list"
     } else if v.sel.is_some() {
         if v.spots.is_empty() {
-            "n next · y copy resume · ⏎ details · esc close · ↑↓ pick · f project"
+            "n next · y copy resume · ⏎ its page · esc close · ↑↓ pick · f project"
         } else {
-            "n next · y copy resume · ⏎ details · esc close · ←↑↓→ move · f project · o list"
+            "n next · y copy resume · ⏎ its page · esc close · ←↑↓→ move · f project · o list"
         }
     } else if v.spots.is_empty() {
         "n who needs you · ↑↓ pick · 1-9 ticket · f project · tab views"
@@ -863,7 +909,7 @@ pub fn hints(v: &View) -> &'static str {
 }
 
 /// Script keys for snapshots and tests: digits pick tickets, `d` ↓, `u` ↑, `A`: back after 42
-/// minutes away.
+/// minutes away, `z`: into the picked one's page (at rest there: no zoom).
 pub fn script(v: &mut View, keys: &str) {
     for c in keys.chars() {
         if c == 'A' {
@@ -877,10 +923,12 @@ pub fn script(v: &mut View, keys: &str) {
             'l' => KeyCode::Left,
             'r' => KeyCode::Right,
             't' => KeyCode::Tab,
+            'z' => KeyCode::Enter,
             c => KeyCode::Char(c),
         };
         let _ = key(v, code);
     }
+    v.den.settle();
 }
 
 #[cfg(test)]
