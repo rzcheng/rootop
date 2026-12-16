@@ -118,6 +118,8 @@ impl Sc {
         }
     }
 
+    /// the row (std px) of the porch's sign's words: under the memory vein and its words, over the back row's heads
+    fn sign_y(rw: &Rw, q: &Rm4) -> i32 { ((q.ceil - 2 + 3).div_euclid(4) * 4).max(Self::vein_y(rw) + 8) }
     /// The porch's sign, on the beam over its line: how many need you and the oldest wait. Lit, with the light of
     /// it on the wood and the earth round it, while anyone waits (the one place in the view that shines amber); a
     /// plain dark board that says "all clear" when nobody does. In front of everything: nobody's letter covers it.
@@ -125,8 +127,7 @@ impl Sc {
         let Some(q) = rw.room(R::Front) else { return };
         let (long, lx) = (q.x1 - porch_line_x(rw, q) >= 56, porch_line_x(rw, q));
         let cells = if long { 24 } else { 16 };
-        // (under the memory vein and its words, over the back row's heads)
-        let ly = ((q.ceil - 2 + 3).div_euclid(4) * 4).max(Self::vein_y(rw) + 8);
+        let ly = Self::sign_y(rw, q);
         let on = if n > 0 { on.max(0.35) } else { on };
         let say = if n == 0 { "all clear".to_string() } else { let who = crate::attention::need_you(n); if long { format!("{who} · oldest {}", age_s(oldest)) } else { format!("{who} · {}", age_s(oldest)) } };
         let len = say.chars().count() as i32; let cells = cells.max(len);
