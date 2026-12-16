@@ -1,7 +1,8 @@
 //! Disk view: one paced background scan of ~ (blocks actually used, low CPU and I/O priority),
 //! cached in ~/.cache/rootop/disk.json. Afterwards only changed folders are re-read: macOS names
 //! them through FSEvents and lists big recent files with a live Spotlight query; Linux re-walks
-//! the top-level folders every 30 minutes and finds big recent files during the walks.
+//! the top-level folders every 30 minutes and finds big recent files during the walks. A full
+//! recheck walks ~ again once a week (or within a day if the totals outgrow the disk).
 //! rootop never deletes anything.
 
 #[cfg(target_os = "linux")]
@@ -139,6 +140,17 @@ impl Shared {
             self.note_base(&k);
         }
         self.sizes.insert(k, v);
+    }
+    /// Swap in the sizes of a full recheck. A recheck corrects drift, it is not growth: today's
+    /// baselines move by the same amount, and the recent-growth history starts over.
+    fn replace_sizes(&mut self, fresh: HashMap<String, u64>) {
+        for (k, new) in &fresh {
+            if let (Some(b), Some(old)) = (self.baseline.get_mut(&fnv(k)), self.sizes.get(k)) {
+                *b = (*b as i64 + *new as i64 - *old as i64).max(0) as u64;
+            }
+        }
+        self.sizes = fresh;
+        self.hist.clear();
     }
     fn snapshot(&self, home: &str) -> HashMap<u64, u64> {
         self.sizes.iter().filter(|(k, _)| depth_of(home, k) <= 2).map(|(k, v)| (fnv(k), *v)).collect()
@@ -457,6 +469,7 @@ const GONE: u32 = u32::MAX;
 /// Folders not in the file yet go to a small in-memory overlay that is merged on compaction.
 /// The file's size follows the number of folders in ~ (≈1.6 MB here) and never accumulates.
 struct OwnFile {
+    path: PathBuf,
     fd: c_int,
     map: *const u8,
     n: usize,
@@ -469,8 +482,8 @@ fn own_path() -> PathBuf {
     expand("~/.cache/rootop/dirs.bin")
 }
 impl OwnFile {
-    fn open() -> Option<OwnFile> {
-        let c = CString::new(own_path().to_string_lossy().as_bytes()).ok()?;
+    fn open_at(path: &std::path::Path) -> Option<OwnFile> {
+        let c = CString::new(path.to_string_lossy().as_bytes()).ok()?;
         let fd = unsafe { libc::open(c.as_ptr(), libc::O_RDWR | libc::O_CLOEXEC) };
         if fd < 0 {
             return None;
@@ -487,10 +500,10 @@ impl OwnFile {
             unsafe { libc::close(fd) };
             return None;
         }
-        Some(OwnFile { fd, map: map as *const u8, n: len / 12, extra: HashMap::new(), pending: HashMap::new() })
+        Some(OwnFile { path: path.to_path_buf(), fd, map: map as *const u8, n: len / 12, extra: HashMap::new(), pending: HashMap::new() })
     }
-    /// Write a fresh file from records (sorted, deduped), then map it.
-    fn create(mut recs: Vec<(u64, u32)>) -> Option<OwnFile> {
+    /// Write a fresh file at `p` from records (sorted, deduped), then map it.
+    fn create_at(p: &std::path::Path, mut recs: Vec<(u64, u32)>) -> Option<OwnFile> {
         recs.sort_by_key(|r| r.0); // stable: for duplicate keys the first record wins
         recs.dedup_by_key(|r| r.0);
         let mut v = Vec::with_capacity(recs.len() * 12);
@@ -499,12 +512,11 @@ impl OwnFile {
             v.extend_from_slice(&x.to_le_bytes());
         }
         drop(recs);
-        let p = own_path();
         let _ = std::fs::create_dir_all(p.parent()?);
         let tmp = p.with_extension("bin.tmp");
         std::fs::write(&tmp, &v).ok()?;
-        std::fs::rename(&tmp, &p).ok()?;
-        OwnFile::open()
+        std::fs::rename(&tmp, p).ok()?;
+        OwnFile::open_at(p)
     }
     fn key_at(&self, i: usize) -> u64 {
         let mut b = [0u8; 8];
@@ -595,8 +607,9 @@ impl OwnFile {
         // overlay wins: put it last and dedup keeping the last
         recs.reverse();
         recs.sort_by_key(|r| r.0);
+        let path = self.path.clone();
         drop(self);
-        OwnFile::create(recs).unwrap_or(OwnFile { fd: -1, map: std::ptr::null(), n: 0, extra: HashMap::new(), pending: HashMap::new() })
+        OwnFile::create_at(&path, recs).unwrap_or(OwnFile { path, fd: -1, map: std::ptr::null(), n: 0, extra: HashMap::new(), pending: HashMap::new() })
     }
 }
 impl Drop for OwnFile {
@@ -629,64 +642,318 @@ fn apply_part(sh: &Arc<Mutex<Shared>>, part: HashMap<String, u64>) {
     }
 }
 
-fn scanner(sh: Arc<Mutex<Shared>>, home: String, skip: Vec<String>, rx: Receiver<Vec<(String, u32)>>, full: bool) {
-    plat::background(true);
-    let mut table = if full { None } else { OwnFile::open() };
-    if table.is_none() {
-        // one paced pass (≈15% of one core while it runs, once): sizes fill in folder by folder
+/// A full recheck re-walks the whole home folder this often, so sizes can never drift for long.
+const RECHECK_EVERY: f64 = 7.0 * 86400.0;
+
+/// One paced walk of every folder in `home`. The first scan fills sizes in as it goes (≈15% of
+/// one core, once); a recheck (≈5%) builds fresh sizes aside and swaps them in at the end, so the
+/// view never shows a half-walked total. Writes a fresh folder table at `table_path`.
+fn full_scan(sh: &Arc<Mutex<Shared>>, home: &str, skip: &[String], first: bool, table_path: &std::path::Path) -> Option<OwnFile> {
+    let mut pacer = Pacer::new(if first { 0.15 } else { 0.05 });
+    if first {
         sh.lock().unwrap().scanning = true;
-        let mut pacer = Pacer::new(0.15);
-        let mut recs: Vec<(u64, u32)> = Vec::new();
-        let mut tops: Vec<String> = std::fs::read_dir(&home)
-            .map(|rd| {
-                rd.flatten()
-                    .filter(|e| e.file_type().map(|t| t.is_dir() && !t.is_symlink()).unwrap_or(false))
-                    .map(|e| e.path().to_string_lossy().to_string())
-                    .collect()
-            })
-            .unwrap_or_default();
-        tops.sort();
-        let mut home_total = 0u64;
-        for top in tops {
-            if skip.contains(&top) {
-                continue;
-            }
-            let mut part = HashMap::new();
-            let (tot, dirs, reads) = scan_path(&top, &skip, 1, &mut part, &mut pacer, &mut recs);
-            home_total += tot;
-            let mut g = sh.lock().unwrap();
+    }
+    let mut recs: Vec<(u64, u32)> = Vec::new();
+    let mut tops: Vec<String> = std::fs::read_dir(home)
+        .map(|rd| {
+            rd.flatten()
+                .filter(|e| e.file_type().map(|t| t.is_dir() && !t.is_symlink()).unwrap_or(false))
+                .map(|e| e.path().to_string_lossy().to_string())
+                .collect()
+        })
+        .unwrap_or_default();
+    tops.sort();
+    let mut fresh: HashMap<String, u64> = HashMap::new();
+    let mut home_total = 0u64;
+    for top in tops {
+        if skip.contains(&top) {
+            continue;
+        }
+        let mut part = HashMap::new();
+        let (tot, dirs, reads) = scan_path(&top, skip, 1, &mut part, &mut pacer, &mut recs);
+        home_total += tot;
+        let mut g = sh.lock().unwrap();
+        if first {
             g.scanned_dirs += dirs;
-            g.reads.push_back((now(), reads));
+        }
+        g.reads.push_back((now(), reads));
+        if first {
             for (k, v) in part {
                 g.sizes.insert(k, v);
             }
+        } else {
+            fresh.extend(part);
         }
-        let mut apps = HashMap::new();
-        let (atot, _, _) = scan_path(plat::APPS, &[], 99, &mut apps, &mut pacer, &mut Vec::new());
-        table = OwnFile::create(recs);
+    }
+    let atot = if cfg!(test) { 0 } else { scan_path(plat::APPS, &[], 99, &mut HashMap::new(), &mut pacer, &mut Vec::new()).0 };
+    let table = OwnFile::create_at(table_path, recs);
+    let mut g = sh.lock().unwrap();
+    if first {
+        g.sizes.insert(home.to_string(), home_total);
+    } else {
+        fresh.insert(home.to_string(), home_total);
+        g.replace_sizes(fresh);
+    }
+    g.apps = atot;
+    g.scanning = false;
+    g.scanned_at = now();
+    g.dirty = true;
+    let snap = g.snapshot(home);
+    g.hist.push_back((now(), snap));
+    table
+}
+
+/// Bytes the volume holding `p` can hold (0 if unknown).
+fn volume_bytes(p: &str) -> u64 {
+    let Ok(c) = CString::new(p) else { return 0 };
+    let mut st: libc::statvfs = unsafe { std::mem::zeroed() };
+    if unsafe { libc::statvfs(c.as_ptr(), &mut st) } != 0 {
+        return 0;
+    }
+    st.f_blocks as u64 * st.f_frsize as u64
+}
+
+fn is_dir(p: &str) -> bool {
+    std::fs::symlink_metadata(p).map(|m| m.is_dir()).unwrap_or(false)
+}
+
+/// `p` cut back to `depth` folders below `home`.
+fn ancestor_at(home: &str, p: &str, depth: usize) -> String {
+    let rest = p.strip_prefix(home).unwrap_or("");
+    let parts: Vec<&str> = rest.split('/').filter(|x| !x.is_empty()).take(depth).collect();
+    format!("{home}/{}", parts.join("/"))
+}
+
+/// The incremental side of the scanner: turns FSEvents folders into size changes.
+struct Inc {
+    home: String,
+    skip: Vec<String>,
+    table: OwnFile,
+    pacer: Pacer,
+    buf: Vec<u8>,
+    next_ok: HashMap<u64, f64>,
+    deferred: HashMap<String, u32>,
+    dlog: bool,
+}
+
+/// What one batch did: directory reads, whether any size changed, whether a change was big.
+#[derive(Default)]
+struct BatchOut {
+    reads: u64,
+    changed: bool,
+    big: bool,
+}
+
+impl Inc {
+    /// Where an event is handled. A removal is handled at the topmost folder that is gone (the
+    /// one whose parent is still there): when that is deeper than the tracked depth, or the event
+    /// was coalesced there, its tracked ancestor is walked again; subtracting only the reported
+    /// folder's own files left everything below it counted forever (how a deleted worktree's
+    /// `target/` stayed in the totals). A folder under a tracked folder with no size yet (just
+    /// made, or made again) is handled by walking the topmost such folder whole, so stale records
+    /// of what used to be there are never trusted.
+    fn target(&mut self, sh: &Arc<Mutex<Shared>>, p: String, flags: u32) -> (String, u32, bool) {
+        let home_len = self.home.len();
+        let parent = |q: &str| q.rfind('/').map(|i| q[..i].to_string()).unwrap_or_default();
+        if !is_dir(&p) {
+            let mut q = p;
+            self.table.remove(fnv(&q));
+            loop {
+                let up = parent(&q);
+                if up.len() <= home_len || is_dir(&up) {
+                    break;
+                }
+                q = up;
+                self.table.remove(fnv(&q));
+            }
+            if depth_of(&self.home, &q) > DEPTH {
+                return (ancestor_at(&self.home, &q, DEPTH), 0x1, false);
+            }
+            return (q, flags, true);
+        }
+        let depth = depth_of(&self.home, &p);
+        {
+            let g = sh.lock().unwrap();
+            for i in 1..=depth.min(DEPTH) {
+                let a = ancestor_at(&self.home, &p, i);
+                if !g.sizes.contains_key(&a) {
+                    return (a, 0x1, false);
+                }
+            }
+        }
+        if depth > DEPTH && flags & 0x7 != 0 {
+            return (ancestor_at(&self.home, &p, DEPTH), 0x1, false);
+        }
+        (p, flags, false)
+    }
+
+    /// A tracked folder is gone: take its whole size off its ancestors (or, untracked, its own
+    /// files). Its table record goes too, so a later event for it subtracts nothing twice.
+    fn forget(&mut self, sh: &Arc<Mutex<Shared>>, p: &str, out: &mut BatchOut) {
+        let own = self.table.remove(fnv(p)).unwrap_or(0);
         let mut g = sh.lock().unwrap();
-        g.sizes.insert(home.clone(), home_total);
-        g.apps = atot;
-        g.scanning = false;
-        g.scanned_at = now();
-        g.dirty = true;
-        let snap = g.snapshot(&home);
-        g.hist.push_back((now(), snap));
+        let prefix = format!("{p}/");
+        let (from, d) = match g.sizes.remove(p) {
+            Some(w) => (p.rfind('/').map(|i| p[..i].to_string()).unwrap_or_default(), -(w as i64)),
+            None => (p.to_string(), -(own as i64)),
+        };
+        g.sizes.retain(|k, _| !k.starts_with(&prefix));
+        if d != 0 {
+            g.add_up(&self.home, &from, d);
+            out.changed = true;
+            out.big |= d.abs() > 400_000_000;
+        }
+    }
+
+    /// Walk tracked folder `p` again: its new size replaces the old and its ancestors move by the difference.
+    fn rewalk(&mut self, sh: &Arc<Mutex<Shared>>, p: &str, out: &mut BatchOut) {
+        // what the totals hold for `p` now; with no size of its own yet (just made), that is its
+        // own files plus the tracked subfolders already counted, which the walk replaces
+        let old = {
+            let g = sh.lock().unwrap();
+            g.sizes.get(p).copied().unwrap_or_else(|| {
+                let prefix = format!("{p}/");
+                let subs: u64 = g.sizes.iter().filter(|(k, _)| k.strip_prefix(&prefix).map(|r| !r.contains('/')).unwrap_or(false)).map(|(_, v)| *v).sum();
+                self.table.get(fnv(p)).unwrap_or(0) + subs
+            })
+        };
+        let mut part = HashMap::new();
+        let mut recs = Vec::new();
+        let (tot, _, r) = scan_path(p, &self.skip, depth_of(&self.home, p), &mut part, &mut self.pacer, &mut recs);
+        out.reads += r;
+        for (k, v) in recs {
+            self.table.set_raw(k, v);
+        }
+        let mut g = sh.lock().unwrap();
+        let prefix = format!("{p}/");
+        g.sizes.retain(|k, _| !k.starts_with(&prefix));
+        // the walk set this folder's own size: its change goes to the ancestors only
+        let at = rescan_delta_at(&self.home, p, part.contains_key(p));
+        for (k, v) in part {
+            g.set_size(k, v);
+        }
+        let d = tot as i64 - old as i64;
+        if d != 0 {
+            g.add_up(&self.home, &at, d);
+            out.changed = true;
+            out.big |= d.abs() > 400_000_000;
+        }
+    }
+
+    /// One read of folder `p`: the change in its own files, plus any subfolder never seen before
+    /// (walked whole) and any tracked subfolder that is no longer there (forgotten whole).
+    fn reread(&mut self, sh: &Arc<Mutex<Shared>>, p: &str, out: &mut BatchOut) {
+        let key = fnv(p);
+        let old_own = self.table.get(key).unwrap_or(0);
+        let Some((new_own, subs, r)) = scan_own(p, &mut self.buf, &mut self.pacer) else {
+            self.forget(sh, p, out);
+            return;
+        };
+        out.reads += r;
+        let mut d = new_own as i64 - old_own as i64;
+        self.table.set(key, new_own);
+        let depth = depth_of(&self.home, p);
+        for sub in &subs {
+            let cp = format!("{p}/{sub}");
+            let known = self.table.get(fnv(&cp)).is_some() && (depth + 1 > DEPTH || sh.lock().unwrap().sizes.contains_key(&cp));
+            if known || self.skip.contains(&cp) {
+                continue;
+            }
+            let mut part = HashMap::new();
+            let mut recs = Vec::new();
+            let (tot, _, r) = scan_path(&cp, &self.skip, depth + 1, &mut part, &mut self.pacer, &mut recs);
+            out.reads += r;
+            for (k, v) in recs {
+                self.table.set_raw(k, v);
+            }
+            apply_part(sh, part);
+            d += tot as i64;
+        }
+        if d != 0 {
+            sh.lock().unwrap().add_up(&self.home, p, d);
+            out.changed = true;
+            out.big |= d.abs() > 400_000_000;
+        }
+        if depth < DEPTH {
+            let prefix = format!("{p}/");
+            let vanished: Vec<String> = {
+                let g = sh.lock().unwrap();
+                g.sizes.keys().filter(|k| k.strip_prefix(&prefix).map(|r| !r.contains('/') && !subs.iter().any(|s| s == r)).unwrap_or(false)).cloned().collect()
+            };
+            for c in vanished {
+                self.forget(sh, &c, out);
+            }
+        }
+    }
+
+    /// Handle one batch of FSEvents folders. Each change is applied at once, so a re-walk later
+    /// in the batch starts from sizes that already include it (nothing is counted twice).
+    fn batch(&mut self, sh: &Arc<Mutex<Shared>>, events: Vec<(String, u32)>, tnow: f64) -> BatchOut {
+        let mut out = BatchOut::default();
+        let mut seen: HashSet<String> = HashSet::new();
+        for (p, flags) in events {
+            if !p.starts_with(&self.home) || p.len() <= self.home.len() || self.skip.iter().any(|s| p == *s || p.starts_with(&format!("{s}/"))) {
+                continue;
+            }
+            let (p, flags, gone) = self.target(sh, p, flags);
+            if !seen.insert(p.clone()) {
+                continue;
+            }
+            let key = fnv(&p);
+            if self.next_ok.get(&key).map(|t| *t > tnow).unwrap_or(false) {
+                *self.deferred.entry(p.clone()).or_insert(0) |= flags;
+                continue;
+            }
+            let c0 = thread_cpu();
+            if gone {
+                self.forget(sh, &p, &mut out);
+            } else if flags & 0x7 != 0 && depth_of(&self.home, &p) <= DEPTH {
+                // FSEvents coalesced (MustScanSubDirs / dropped): walk this tracked folder again
+                self.rewalk(sh, &p, &mut out);
+            } else {
+                self.reread(sh, &p, &mut out);
+            }
+            let cost_ms = (thread_cpu() - c0) * 1000.0;
+            if cost_ms > 5.0 {
+                self.next_ok.insert(key, tnow + cost_ms.min(1800.0));
+            } else {
+                self.next_ok.remove(&key);
+            }
+            if self.dlog && cost_ms > 2.0 {
+                eprintln!("[disk] {p}: {cost_ms:.1} ms cpu");
+            }
+        }
+        out
+    }
+}
+
+fn scanner(sh: Arc<Mutex<Shared>>, home: String, skip: Vec<String>, rx: Receiver<Vec<(String, u32)>>, full: bool) {
+    plat::background(true);
+    let mut table = if full { None } else { OwnFile::open_at(&own_path()) };
+    if table.is_none() {
+        table = full_scan(&sh, &home, &skip, true, &own_path());
+        let g = sh.lock().unwrap();
         let c = cache_of(&g, &[], &home);
         drop(g);
         save(&c);
     }
-    let Some(mut table) = table else { return };
+    let Some(table) = table else { return };
     // incremental: each FSEvents folder = one paced directory read; the change in that folder's own
     // bytes is added to its tracked ancestors. Never-seen subfolders (moved in, unpacked) are walked
     // once. A folder whose read cost N ms waits N s before its next read (≈0.1% of a core at most).
-    let dlog = std::env::var("ROOTOP_DISKLOG").is_ok();
-    let mut pacer = Pacer::new(0.02);
-    let mut buf = vec![0u8; 32 * 1024];
-    let mut next_ok: HashMap<u64, f64> = HashMap::new();
-    let mut deferred: HashMap<String, u32> = HashMap::new();
+    let mut inc = Inc {
+        home: home.clone(),
+        skip: skip.clone(),
+        table,
+        pacer: Pacer::new(0.02),
+        buf: vec![0u8; 32 * 1024],
+        next_ok: HashMap::new(),
+        deferred: HashMap::new(),
+        dlog: std::env::var("ROOTOP_DISKLOG").is_ok(),
+    };
     let mut last_batch = now();
     let mut last_persist = now();
+    let mut last_recheck = 0.0;
     let mut spent: VecDeque<(f64, f64)> = VecDeque::new();
     loop {
         match rx.recv_timeout(std::time::Duration::from_secs(15)) {
@@ -697,7 +964,7 @@ fn scanner(sh: Arc<Mutex<Shared>>, home: String, skip: Vec<String>, rx: Receiver
                     }
                 }
                 for (p, f) in e {
-                    *deferred.entry(p).or_insert(0) |= f;
+                    *inc.deferred.entry(p).or_insert(0) |= f;
                 }
             }
             Err(std::sync::mpsc::RecvTimeoutError::Timeout) => {}
@@ -710,8 +977,12 @@ fn scanner(sh: Arc<Mutex<Shared>>, home: String, skip: Vec<String>, rx: Receiver
         // persist both files together every 5 minutes (consistent if rootop is killed)
         if tnow - last_persist >= 300.0 {
             last_persist = tnow;
-            if table.needs_compact() {
-                table = table.compact();
+            if inc.table.needs_compact() {
+                let t = std::mem::replace(
+                    &mut inc.table,
+                    OwnFile { path: own_path(), fd: -1, map: std::ptr::null(), n: 0, extra: HashMap::new(), pending: HashMap::new() },
+                );
+                inc.table = t.compact();
             }
             let mut g = sh.lock().unwrap();
             if g.dirty {
@@ -720,8 +991,34 @@ fn scanner(sh: Arc<Mutex<Shared>>, home: String, skip: Vec<String>, rx: Receiver
                 let c = cache_of(&g, &fh, &home);
                 drop(g);
                 save(&c);
-                table.flush();
+                inc.table.flush();
             }
+        }
+        // Recheck: a full walk once a week, or at most daily while the totals claim more than
+        // the disk can hold (they drifted). It replaces the sizes and the folder table outright.
+        let due = {
+            let g = sh.lock().unwrap();
+            let cap = volume_bytes(&home);
+            let over = cap > 0 && g.sizes.get(&home).copied().unwrap_or(0) > cap && tnow - last_recheck > 86400.0;
+            g.scanned_at > 0.0 && (tnow - g.scanned_at > RECHECK_EVERY || over)
+        };
+        if due {
+            last_recheck = tnow;
+            if inc.dlog {
+                eprintln!("[disk] full recheck");
+            }
+            if let Some(t) = full_scan(&sh, &home, &skip, false, &own_path()) {
+                inc.table = t;
+            }
+            // the walk saw everything that happened before it; events after it are still queued
+            inc.deferred.clear();
+            inc.next_ok.clear();
+            let g = sh.lock().unwrap();
+            let fh = g.free_hist.clone();
+            let c = cache_of(&g, &fh, &home);
+            drop(g);
+            save(&c);
+            continue;
         }
         if !visible && tnow - last_batch < 300.0 {
             continue;
@@ -746,107 +1043,23 @@ fn scanner(sh: Arc<Mutex<Shared>>, home: String, skip: Vec<String>, rx: Receiver
             }
         }
         let mut events: Vec<(String, u32)> = vec![];
-        let due: Vec<String> = deferred.keys().filter(|p| next_ok.get(&fnv(p)).map(|t| *t <= tnow).unwrap_or(true)).cloned().collect();
+        let due: Vec<String> = inc.deferred.keys().filter(|p| inc.next_ok.get(&fnv(p)).map(|t| *t <= tnow).unwrap_or(true)).cloned().collect();
         for p in due {
-            let f = deferred.remove(&p).unwrap_or(0);
+            let f = inc.deferred.remove(&p).unwrap_or(0);
             events.push((p, f));
         }
         if events.is_empty() {
             continue;
         }
-        let mut seen: HashSet<String> = HashSet::new();
-        let mut reads = 0u64;
-        let mut deltas: Vec<(String, i64)> = vec![];
-        for (p, flags) in events {
-            if !p.starts_with(&home) || p.len() <= home.len() || skip.iter().any(|s| p == *s || p.starts_with(&format!("{s}/"))) || !seen.insert(p.clone()) {
-                continue;
-            }
-            let key = fnv(&p);
-            if next_ok.get(&key).map(|t| *t > tnow).unwrap_or(false) {
-                *deferred.entry(p.clone()).or_insert(0) |= flags;
-                continue;
-            }
-            let c0 = thread_cpu();
-            if flags & 0x7 != 0 && depth_of(&home, &p) <= DEPTH {
-                // FSEvents coalesced (MustScanSubDirs / dropped): walk this tracked folder again
-                let old = sh.lock().unwrap().sizes.get(&p).copied().unwrap_or(0);
-                let mut part = HashMap::new();
-                let mut recs = Vec::new();
-                let (tot, _, r) = scan_path(&p, &skip, depth_of(&home, &p), &mut part, &mut pacer, &mut recs);
-                reads += r;
-                for (k, v) in recs {
-                    table.set_raw(k, v);
-                }
-                {
-                    let mut g = sh.lock().unwrap();
-                    let prefix = format!("{p}/");
-                    g.sizes.retain(|k, _| !k.starts_with(&prefix));
-                }
-                // the walk set this folder's own size: its change goes to the ancestors only
-                let at = rescan_delta_at(&home, &p, part.contains_key(&p));
-                apply_part(&sh, part);
-                deltas.push((at, tot as i64 - old as i64));
-            } else {
-                let old_own = table.get(key).unwrap_or(0);
-                match scan_own(&p, &mut buf, &mut pacer) {
-                    Some((new_own, subs, r)) => {
-                        reads += r;
-                        let mut d = new_own as i64 - old_own as i64;
-                        table.set(key, new_own);
-                        for sub in subs {
-                            let cp = format!("{p}/{sub}");
-                            if table.get(fnv(&cp)).is_some() || skip.contains(&cp) {
-                                continue;
-                            }
-                            let mut part = HashMap::new();
-                            let mut recs = Vec::new();
-                            let (tot, _, r) = scan_path(&cp, &skip, depth_of(&home, &cp), &mut part, &mut pacer, &mut recs);
-                            reads += r;
-                            for (k, v) in recs {
-                                table.set_raw(k, v);
-                            }
-                            apply_part(&sh, part);
-                            d += tot as i64;
-                        }
-                        if d != 0 {
-                            deltas.push((p.clone(), d));
-                        }
-                    }
-                    None => {
-                        // the folder is gone
-                        if let Some(o) = table.remove(key)
-                            && o > 0
-                        {
-                            deltas.push((p.clone(), -(o as i64)));
-                        }
-                        let mut g = sh.lock().unwrap();
-                        let prefix = format!("{p}/");
-                        g.sizes.remove(&p);
-                        g.sizes.retain(|k, _| !k.starts_with(&prefix));
-                    }
-                }
-            }
-            let cost_ms = (thread_cpu() - c0) * 1000.0;
-            if cost_ms > 5.0 {
-                next_ok.insert(key, tnow + cost_ms.min(1800.0));
-            } else {
-                next_ok.remove(&key);
-            }
-            if dlog && cost_ms > 2.0 {
-                eprintln!("[disk] {p}: {cost_ms:.1} ms cpu");
-            }
-        }
+        let out = inc.batch(&sh, events, tnow);
         let mut g = sh.lock().unwrap();
-        if reads > 0 {
-            g.reads.push_back((now(), reads));
+        if out.reads > 0 {
+            g.reads.push_back((now(), out.reads));
         }
-        for (p, d) in &deltas {
-            g.add_up(&home, p, *d);
-        }
-        if !deltas.is_empty() {
+        if out.changed {
             g.dirty = true;
         }
-        if deltas.iter().any(|(_, d)| d.abs() > 400_000_000) {
+        if out.big {
             g.big_at = now(); // something big appeared or vanished: refresh Recently added
         }
         spent.push_back((tnow, thread_cpu() - batch_c0));
@@ -859,8 +1072,8 @@ fn scanner(sh: Arc<Mutex<Shared>>, home: String, skip: Vec<String>, rx: Receiver
             g.hist.pop_front();
         }
         drop(g);
-        if next_ok.len() > 4000 {
-            next_ok.retain(|_, x| *x > t);
+        if inc.next_ok.len() > 4000 {
+            inc.next_ok.retain(|_, x| *x > t);
         }
     }
 }
@@ -1510,5 +1723,196 @@ mod rescan_tests {
         assert_eq!([g.sizes["/h"], g.sizes["/h/a"], g.sizes["/h/a/b/c"]], [107, 37, 12]);
         g.add_up("/h", "/h/a", -1000);
         assert_eq!([g.sizes["/h"], g.sizes["/h/a"]], [0, 0]);
+    }
+}
+
+#[cfg(test)]
+mod drift_tests {
+    use super::*;
+    use std::io::Write;
+
+    /// A scratch home folder with a lab of files, a folder table of its own and a full scan.
+    struct Lab {
+        home: String,
+        sh: Arc<Mutex<Shared>>,
+        inc: Inc,
+        t: f64,
+    }
+
+    fn file(p: &str, kib: usize) {
+        std::fs::create_dir_all(std::path::Path::new(p).parent().unwrap()).unwrap();
+        let mut f = std::fs::File::create(p).unwrap();
+        f.write_all(&vec![7u8; kib * 1024]).unwrap();
+        f.sync_all().unwrap();
+    }
+
+    impl Lab {
+        fn new(name: &str) -> Lab {
+            let root = std::env::temp_dir().join(format!("rootop-drift-{name}-{}", std::process::id()));
+            let _ = std::fs::remove_dir_all(&root);
+            let home = root.join("home").to_string_lossy().to_string();
+            for (p, k) in [
+                ("p/proj/src/main.rs", 16),
+                ("p/proj/.claude/worktrees/wt1/src/lib.rs", 12),
+                ("p/proj/.claude/worktrees/wt1/target/debug/deps/a.rlib", 96),
+                ("p/proj/.claude/worktrees/wt1/target/debug/deps/b.rlib", 64),
+                ("p/proj/.claude/worktrees/wt1/target/debug/incremental/s-1/q.bin", 40),
+                ("p/proj/.claude/worktrees/wt2/target/debug/c.rlib", 48),
+                ("a/b/notes.txt", 24),
+                ("a/b/c/d/deep.bin", 32),
+                ("a/top.txt", 8),
+            ] {
+                file(&format!("{home}/{p}"), k);
+            }
+            let sh = Arc::new(Mutex::new(Shared::default()));
+            let table = full_scan(&sh, &home, &[], true, &root.join("dirs.bin")).unwrap();
+            let inc = Inc {
+                home: home.clone(),
+                skip: vec![],
+                table,
+                pacer: Pacer::new(1.0),
+                buf: vec![0u8; 32 * 1024],
+                next_ok: HashMap::new(),
+                deferred: HashMap::new(),
+                dlog: false,
+            };
+            Lab { home, sh, inc, t: 1e9 }
+        }
+        fn at(&self, rel: &str) -> String {
+            if rel.is_empty() { self.home.clone() } else { format!("{}/{rel}", self.home) }
+        }
+        /// Feed one batch of FSEvents folders (paths relative to home).
+        fn events(&mut self, ev: &[(&str, u32)]) {
+            self.t += 10_000.0;
+            let ev = ev.iter().map(|(p, f)| (self.at(p), *f)).collect();
+            self.inc.batch(&self.sh, ev, self.t);
+        }
+        fn rm(&self, rel: &str) {
+            std::fs::remove_dir_all(self.at(rel)).unwrap();
+        }
+        /// The sizes after the events must be what a fresh full walk finds now.
+        fn check(&self, what: &str) {
+            let truth = Arc::new(Mutex::new(Shared::default()));
+            let tp = std::path::Path::new(&self.home).with_file_name(format!("truth-{}.bin", self.t));
+            full_scan(&truth, &self.home, &[], true, &tp).unwrap();
+            let got = &self.sh.lock().unwrap().sizes;
+            let want = &truth.lock().unwrap().sizes;
+            let mut keys: Vec<&String> = got.keys().chain(want.keys()).collect();
+            keys.sort();
+            keys.dedup();
+            for k in keys {
+                assert_eq!(got.get(k), want.get(k), "{what}: {k}");
+            }
+        }
+    }
+    impl Drop for Lab {
+        fn drop(&mut self) {
+            let _ = std::fs::remove_dir_all(std::path::Path::new(&self.home).parent().unwrap());
+        }
+    }
+
+    /// A deleted worktree comes off the totals whole, however FSEvents reports it: one event per
+    /// removed folder, only the deepest ones, or one coalesced event further up.
+    #[test]
+    fn a_deleted_worktree_leaves_no_size_behind() {
+        let wt = "p/proj/.claude/worktrees/wt1";
+        let every = [
+            "p/proj/.claude/worktrees/wt1/target/debug/deps",
+            "p/proj/.claude/worktrees/wt1/target/debug/incremental/s-1",
+            "p/proj/.claude/worktrees/wt1/target/debug/incremental",
+            "p/proj/.claude/worktrees/wt1/target/debug",
+            "p/proj/.claude/worktrees/wt1/target",
+            "p/proj/.claude/worktrees/wt1/src",
+            "p/proj/.claude/worktrees/wt1",
+            "p/proj/.claude/worktrees",
+        ];
+        let cases: Vec<(&str, Vec<(&str, u32)>)> = vec![
+            ("every folder", every.iter().map(|p| (*p, 0)).collect()),
+            ("every folder, top first", every.iter().rev().map(|p| (*p, 0)).collect()),
+            ("the removed folder alone", vec![(wt, 0)]),
+            ("one deep folder alone", vec![(every[0], 0)]),
+            ("coalesced on the parent", vec![("p/proj/.claude/worktrees", 0x1)]),
+            ("dropped events", vec![("p/proj/.claude", 0x2)]),
+        ];
+        for (what, ev) in cases {
+            let mut lab = Lab::new("wt");
+            lab.rm(wt);
+            lab.events(&ev);
+            lab.check(what);
+        }
+    }
+
+    /// A tracked folder removed and made again (a rebuilt `target/`) is counted once.
+    #[test]
+    fn a_removed_and_rebuilt_folder_is_counted_once() {
+        for order in [["a/b/c", "a/b", "a"], ["a", "a/b", "a/b/c"]] {
+            let mut lab = Lab::new("rebuild");
+            lab.rm("a");
+            lab.events(&order.map(|p| (p, 0)));
+            lab.check("removed");
+            file(&lab.at("a/b/c/d/new.bin"), 20);
+            file(&lab.at("a/b/fresh.txt"), 12);
+            lab.events(&["a/b/c/d", "a/b/c", "a/b", "a"].map(|p| (p, 0)));
+            lab.check("rebuilt");
+            lab.events(&order.map(|p| (p, 0)));
+            lab.check("rebuilt, events again");
+        }
+    }
+
+    /// Build churn deep inside: folders come and go many times, sizes keep matching the disk.
+    #[test]
+    fn churn_deep_inside_target_does_not_drift() {
+        let mut lab = Lab::new("churn");
+        let inc = "p/proj/.claude/worktrees/wt2/target/debug/incremental";
+        for round in 0..6 {
+            file(&lab.at(&format!("{inc}/s-{round}/work/x.bin")), 16 + round);
+            lab.events(&[(&format!("{inc}/s-{round}/work"), 0), (&format!("{inc}/s-{round}"), 0), (inc, 0)]);
+            if round > 0 {
+                lab.rm(&format!("{inc}/s-{}", round - 1));
+                lab.events(&[(&format!("{inc}/s-{}/work", round - 1), 0), (inc, 0)]);
+            }
+            lab.check(&format!("round {round}"));
+        }
+        // the same name made again after it was removed
+        file(&lab.at(&format!("{inc}/s-0/work/again.bin")), 28);
+        lab.events(&[(&format!("{inc}/s-0/work"), 0), (&format!("{inc}/s-0"), 0), (inc, 0)]);
+        lab.check("a name used again");
+    }
+
+    /// A tracked subfolder that vanished without an event of its own still comes off.
+    #[test]
+    fn a_vanished_subfolder_is_noticed_from_its_parent() {
+        let mut lab = Lab::new("vanish");
+        lab.rm("a/b");
+        lab.events(&[("a", 0)]);
+        lab.check("parent event only");
+    }
+
+    /// The weekly recheck puts drifted totals (a home folder bigger than its disk) right.
+    #[test]
+    fn a_recheck_repairs_drifted_totals() {
+        let lab = Lab::new("recheck");
+        {
+            let mut g = lab.sh.lock().unwrap();
+            let h = lab.home.clone();
+            *g.sizes.get_mut(&h).unwrap() += 236 << 30;
+            g.sizes.insert(lab.at("p/proj/.claude"), 217 << 30);
+            g.sizes.insert(lab.at("p/gone-long-ago"), 5 << 30);
+        }
+        let tp = std::path::Path::new(&lab.home).with_file_name("recheck.bin");
+        full_scan(&lab.sh, &lab.home, &[], false, &tp).unwrap();
+        lab.check("after the recheck");
+    }
+
+    /// A full recheck replaces drifted sizes without reporting the correction as growth today.
+    #[test]
+    fn a_recheck_is_not_growth() {
+        let mut g = Shared::default();
+        g.sizes.insert("/h".into(), 900);
+        g.sizes.insert("/h/a".into(), 700);
+        g.baseline.insert(fnv("/h/a"), 650); // grew 50 today
+        g.replace_sizes([("/h".to_string(), 300), ("/h/a".to_string(), 100)].into());
+        assert_eq!(g.sizes["/h/a"], 100);
+        assert_eq!(100 - g.baseline[&fnv("/h/a")] as i64, 50);
     }
 }
