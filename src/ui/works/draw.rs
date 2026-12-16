@@ -246,7 +246,7 @@ pub fn top_line(p: &mut Pen, b: &Board, show_cost: bool, focus: Option<&str>, y:
     let mut need: Vec<(String, Rgb, bool)> = vec![];
     if tp.need > 0 {
         need.push((format!("● {} need you", tp.need), AMBER, true));
-        need.push((format!("longest {}", board::age(tp.oldest)), age_c(tp.oldest), false));
+        need.push((format!("oldest {}", board::age(tp.oldest)), age_c(tp.oldest), false));
         if tp.asking > 0 {
             need.push((format!("{} ask", tp.asking), SEC, false));
         }
