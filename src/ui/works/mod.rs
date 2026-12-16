@@ -970,7 +970,7 @@ pub fn wheel(v: &mut View, m: ratatui::crossterm::event::MouseEventKind) -> bool
 
 /// The pointer moved to an absolute cell. True: what is under it has something to say.
 pub fn hover(v: &mut View, col: u16, row: u16) -> bool {
-    play::hover(v, col, row)
+    v.den.whose().is_none() && play::hover(v, col, row)
 }
 
 /// The footer's keys: the most useful first (a narrow one drops from the end).

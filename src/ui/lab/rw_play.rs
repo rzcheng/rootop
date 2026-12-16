@@ -100,14 +100,14 @@ impl Sc {
                 let v = swell(s, Play::WAVE, 0.3, 0.4);
                 // (its left arm: the right one has the bell or the letter)
                 let to = 270.0 + 24.0 * (s * 9.0).sin(); let la = pz.la as f32 + (to - pz.la as f32) * v; pz.la = (la / 8.0).round() as i16 * 8;
-                if v > 0.4 { pz.up = true; pz.shut = false; pz.mo = 1; pz.gaze = 0; }
+                if v > 0.4 { (pz.up, pz.shut, pz.dn) = (true, false, false); (pz.lid, pz.mo, pz.gaze) = (3, 3, 0); }
                 let h = s / 0.42; if h < 1.0 { dy -= 2.0 * 4.0 * h * (1.0 - h); }
             }
             Some(Bit::Pat(s)) if (0.0..Play::PAT).contains(&s) => {
                 let down = pat_down(s); if down > 0.55 { pz.sq = 1; }
-                if (0.3..Play::PAT - 0.2).contains(&s) { pz.shut = true; pz.mo = 1; pz.up = false; pz.tip = if down > 0.5 { 0 } else { pz.tip }; }
+                if (0.3..Play::PAT - 0.2).contains(&s) { (pz.shut, pz.lid, pz.mo) = (false, 3, 3); (pz.up, pz.dn) = (false, false); if down > 0.5 { pz.tip = 0; } }
                 // after the last pat it looks up at whoever that was
-                if s > 1.55 { pz.shut = false; pz.up = true; }
+                if s > 1.55 { pz.lid = 0; pz.up = true; }
             }
             _ => {}
         }
@@ -268,7 +268,7 @@ impl Live {
         for (i, q) in rw.rooms.iter().enumerate() {
             for (x, y, _) in lamps(q) { v.push((Thing::Lamp(i), (x - 4, y - 2, x + 5, y + 4))); }
             match q.r { R::Front => for x in porch_lamps(q) { v.push((Thing::Lamp(i), (x - 3, q.ceil + 4, x + 4, q.ceil + 10))); }, R::Engine => for x in engine_lamps(q) { v.push((Thing::Lamp(i), (x - 3, q.ceil + 3, x + 4, q.ceil + 10))); }, R::Lounge => v.push((Thing::Lamp(i), (q.x0 + 5, q.ceil + 8, q.x0 + 12, q.ceil + 16))), _ => {} }
-            let ly = ((q.ceil + 5) / 4) * 4; if q.r != R::Front { v.push((Thing::Room(i), (q.x0 + 4, ly, q.x0 + 14 + 2 * q.name.chars().count() as i32, ly + 4))); }
+            if let Some((b, _)) = self.ground.boards.iter().find(|b| b.0.r == q.r) { let [x0, y0, x1, y1] = b.rect(); v.push((Thing::Room(i), (x0, y0, x1, y1))); }
             if q.r == R::Lounge { v.push((Thing::Spring, (q.x0 + 3, q.fy + WATER.0, q.x1 - 3, q.fy + WATER.2 + 1))); }
         }
         for (i, kn) in kilns(rw, self.cores.iter().copied()).iter().enumerate() { v.push((Thing::Kiln(i), (kn.x, kn.top, kn.x + kn.w, kn.foot + 5))); }

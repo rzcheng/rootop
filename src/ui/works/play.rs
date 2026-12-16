@@ -542,7 +542,8 @@ pub(super) fn step(v: &mut View, b: &Board, inp: &Inputs) {
 /// then the rest as the list has them; while you are doing something yourself it waits.
 fn tour(v: &mut View, b: &Board, t: f64) {
     let Some((at, t0)) = v.play.tour.clone() else { return };
-    if v.play.find.is_some() || v.play.touched.is_nan() && at.is_some() || t - v.play.touched < QUIET && at.is_some() {
+    // (and while one's own page is open)
+    if v.den.whose().is_some() || v.play.find.is_some() || v.play.touched.is_nan() && at.is_some() || t - v.play.touched < QUIET && at.is_some() {
         // (and goes on from whoever you left picked)
         v.play.tour = Some((v.sel.clone().or(at), t - VISIT));
         return;
