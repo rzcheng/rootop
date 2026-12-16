@@ -72,6 +72,6 @@ from rootop_progress import report
 report("lr 3e-4", step, total_steps, phase="adam", loss=float(loss))
 ```
 
-The plain views use about 1% of one core. The pictures take a few percent, and the Works 5 to 20%: [what it costs](docs/how-it-works.md#what-it-costs).
+The plain views use about 1% of one core. The pictures take a few percent, and the Works 10 to 25%: [what it costs](docs/how-it-works.md#what-it-costs).
 
 <sub>[All the docs](docs/README.md) · [How it works](docs/how-it-works.md) · [Views and keys](docs/views.md) · [Tokens](docs/tokens.md) · [Design](docs/design.md) · [Contributing](CONTRIBUTING.md) · rootop never deletes anything and never saves message text · MIT · the Sprouts are original characters</sub>
