@@ -1,15 +1,17 @@
-//! The name tags in the rooms: over each worker, what it is on, in two or three words, on a small
-//! tag with its project's colour along the edge, tied to it by a string.
+//! The name tags in the rooms: over each worker, what it is on, in a few words, on a small tag
+//! with its project's colour along the edge, tied to it by a string.
 //!
 //! Where they go is worked out a room at a time ([`solve`]): no tag over another, a sign, a ticket
 //! or a face; over the head where there is room, else on the floor's beam under the feet or beside
-//! it; a name is shortened by whole words, never cut; where there is no room for all, the least
-//! useful goes (a sleeper's before a worker's, never the picked one's while it can be helped). The
-//! porch's line is named whole or not at all: they have their numbers.
+//! it; a name may lose a plain first word ("Write ablation table", "Ablation table"), no more; where
+//! there is no room for all, the least useful goes (a sleeper's before a worker's, never the picked
+//! one's while it can be helped). The porch's line is named whole or not at all: they have their
+//! numbers.
 //!
 //! A tag is read as the name of whoever it is nearest to. So one below or beside its worker is
-//! nearer their head than anyone else's, and none hangs over the head of another, unless theirs is
-//! plainly elsewhere, below or beside them: sooner no name than one that seems someone else's.
+//! nearer their head than anyone else's on that floor (on the beam between two floors, on either),
+//! and none hangs over the head of another, unless theirs is plainly elsewhere, below or beside
+//! them: sooner no name than one that seems someone else's.
 //!
 //! It is worked out again only when someone settles or leaves, and then a tag that can stay where
 //! it is does. One that goes, comes or moves fades.
@@ -127,8 +129,8 @@ struct Map {
     w: i32,
     h: i32,
     cells: Vec<u8>,
-    /// the middle of every face (standard px)
-    faces: Vec<(i32, i32)>,
+    /// the middle of every face, and the floor it is on (standard px)
+    faces: Vec<((i32, i32), i32)>,
 }
 /// a face, a sign, a ticket, another tag
 const NEVER: u8 = 1;
@@ -167,29 +169,36 @@ impl Map {
         }
         Some(c)
     }
-    /// Whether a tag with its middle there is nearer the face at `own` than any other.
-    fn nearest(&self, (x, y): (i32, i32), own: (i32, i32)) -> bool {
+    /// Whether a tag with its middle there is nearer the face at `own`, on `floor`, than any other
+    /// it could be taken for: in a room those on its floor, on the beam under it anyone's.
+    fn nearest(&self, (x, y): (i32, i32), own: (i32, i32), floor: i32) -> bool {
         let far = |f: (i32, i32)| (f.0 - x).pow(2) + (f.1 - y).pow(2);
-        self.faces.iter().all(|&f| f == own || far(f) > far(own))
+        self.faces.iter().all(|&(f, its)| f == own || (y < floor && its != floor) || far(f) > far(own))
     }
 }
 
-/// A name and the shorter ones it can go by, by whole words: "Port eval script", "eval script",
-/// "script". What is done goes first; what it is done to says more.
+/// A name, and the shorter one it can go by: "Write ablation table", "Ablation table". Only a plain
+/// word of doing may go, with what hangs on it ("Speed up", "Migrate to"), and only while two words
+/// or more are left: a last word alone says nothing. (One with no title can go without its project,
+/// whose colour it has: "web-app Codex 2", "Codex 2".)
 fn cuts(name: &str, titled: bool) -> Vec<String> {
-    const SMALL: [&str; 14] = ["to", "up", "it", "in", "on", "of", "for", "and", "out", "off", "from", "with", "down", "new"];
-    let small = |w: &str| SMALL.contains(&w.to_lowercase().as_str());
+    const PLAIN: &str = "add build change check clean convert create debug design document do draw explore finish fix get handle implement improve \
+                         investigate look make migrate move plot port prepare put refactor review run set speed start support sweep test tidy try \
+                         update use work write";
+    const SMALL: &str = "to up it in on of for out off into with down";
+    let is = |set: &str, w: &str| set.split(' ').any(|x| x.eq_ignore_ascii_case(w));
     let w: Vec<&str> = name.split_whitespace().collect();
     let mut v = vec![w.join(" ")];
-    for i in 1..w.len() {
-        // (a lone short word says nothing, unless it is a name like "N+1")
-        let lone = i + 1 == w.len() && (!titled || (w[i].chars().count() < 5 && w[i].chars().all(|c| c.is_alphabetic())));
-        if !small(w[i]) && !lone {
-            v.push(w[i..].join(" "));
-        }
-    }
-    if v.len() == 1 && w.len() > 1 && small(w[1]) {
-        v.push(w[0].to_string());
+    let from = match w.first() {
+        Some(_) if !titled => 1,
+        Some(d) if is(PLAIN, d) => 1 + w[1..].iter().take_while(|x| is(SMALL, x)).count(),
+        _ => return v,
+    };
+    if w.len() >= from + 2 {
+        let (first, s) = (w[from], w[from..].join(" "));
+        // (it starts the name now; but a very short one may be a tool's, such as "npm")
+        let plain = (first.len() > 3 || first == "new") && first.chars().all(|c| c.is_ascii_lowercase() || c == '-');
+        v.push(if titled && plain { s[..1].to_uppercase() + &s[1..] } else { s });
     }
     v
 }
@@ -199,17 +208,12 @@ fn has_name(a: &Agent) -> bool {
     !a.name.starts_with('◆')
 }
 
-/// What an agent's tag may say, the best first: the picked one's whole title if it fits; of one in
-/// the porch's `line` never one word of several.
-fn names(a: &Agent, picked: bool, line: bool) -> Vec<String> {
+/// What an agent's tag may say, the best first: the picked one's whole title, if it fits.
+fn names(a: &Agent, picked: bool) -> Vec<String> {
     let mut v = cuts(&draw::gist(&a.name), a.titled);
     let whole = draw::terse(&a.name);
     if picked && v[0] != whole {
         v.insert(0, whole);
-    }
-    if line {
-        let full = v[0].clone();
-        v.retain(|s| *s == full || s.contains(' '));
     }
     v
 }
@@ -231,8 +235,7 @@ fn places(map: &Map, q: &Who, was: Option<&Place>) -> Vec<(f32, Place)> {
     let mut v: Vec<(f32, Place)> = vec![];
     for (k, s) in q.names.iter().enumerate() {
         let n = s.chars().count() as i32;
-        // (one word of several says little: in a full room it is the first to go)
-        let short = 7.0 * k as f32 + if k > 0 && !s.contains(' ') { 18.0 } else { 0.0 };
+        let short = 7.0 * k as f32;
         let mut add = |c: f32, x0: i32, row: i32, side: Side, foot: i32| {
             if x0 < lo || x0 + n > hi {
                 return;
@@ -240,7 +243,7 @@ fn places(map: &Map, q: &Who, was: Option<&Place>) -> Vec<(f32, Place)> {
             if let Some(over) = map.cost(x0, n, row) {
                 let p = Place { x0, row, words: s.clone(), side, foot };
                 // (nearer someone else it would be read as theirs; the picked one has its brackets)
-                let clear = p.hangs() || map.nearest(p.mid(), face);
+                let clear = p.hangs() || map.nearest(p.mid(), face, floor);
                 if !clear && q.worth < PICKED {
                     return;
                 }
@@ -301,8 +304,8 @@ fn places(map: &Map, q: &Who, was: Option<&Place>) -> Vec<(f32, Place)> {
     if v.is_empty() && q.worth >= PICKED {
         for s in &q.names {
             let n = s.chars().count() as i32;
-            // (a full porch has no room in it: just past its wall, or under its tickets)
-            for row in first..=under_row(q) + 1 {
+            // (a full porch has no room in it: just past its wall, or under its front row's tickets)
+            for row in first..=(floor + 3).div_euclid(4) + 1 {
                 for x0 in lo..=hi - n + 14 {
                     if let Some(over) = map.cost(x0, n, row) {
                         let d = ((x0 * 2 + n - q.x).abs() + (row * 4 + 2 - q.y + q.tall / 2).abs()) as f32;
@@ -505,10 +508,10 @@ pub fn draw(p: &mut Pen, px: &mut Px, f: &Frame, live: &rw::Live, tags: &mut Tag
             let (a, picked) = (&f.b.agents[q.i], q.worth >= PICKED);
             // (an id alone is only written if it is picked: else it is a head no other's may hang over)
             if picked || has_name(a) {
-                q.names = names(a, picked, q.line);
+                q.names = names(a, picked);
             }
         }
-        let faces = seen.iter().map(|&(x, y, _, tall, _)| face_of(x, y, tall)).collect();
+        let faces = who.iter().map(|q| (face_of(q.x, q.y, q.tall), q.room.3)).collect();
         let mut map = Map { w, h, cells: vec![0; (w * h) as usize], faces };
         for &[x0, y0, x1, y1] in &live.keep {
             // (down to its foot: a board's pips are there)
@@ -564,7 +567,7 @@ pub fn draw(p: &mut Pen, px: &mut Px, f: &Frame, live: &rw::Live, tags: &mut Tag
     tags.drawn.clear();
     // the picked one's own, as it walks
     if let Some((i, x, top)) = along {
-        let names = names(&f.b.agents[i], true, false);
+        let names = names(&f.b.agents[i], true);
         let head = (top + 1).div_euclid(4) - 1;
         let free = |r: [i32; 4]| r[0] >= 0 && r[2] <= w * 2 && !live.keep.iter().any(|k| meet(*k, r));
         let tries = names.iter().flat_map(|s| [head, head - 1, head + 1].map(|row| (s, row)));
@@ -680,13 +683,23 @@ mod tests {
     use super::*;
 
     #[test]
-    fn names_are_cut_by_whole_words() {
-        let c = |s, t| cuts(s, t).join(" | ");
-        assert_eq!(c("Port eval script", true), "Port eval script | eval script | script");
-        assert_eq!(c("Fix N+1", true), "Fix N+1 | N+1");
-        assert_eq!(c("Speed up search", true), "Speed up search | search");
-        assert_eq!(c("Migrate to new", true), "Migrate to new | Migrate");
-        assert_eq!(c("Dark mode", true), "Dark mode");
-        assert_eq!(c("web-app Codex 2", false), "web-app Codex 2 | Codex 2");
+    fn a_name_loses_a_plain_first_word_or_none() {
+        for (title, says) in [
+            ("Write the ablation table", "Write ablation table | Ablation table"),
+            ("Rate-limit the upload API", "Rate-limit upload API"),
+            ("Migrate to the new router", "Migrate to new router | New router"),
+            ("Speed up the search box on slow phones", "Speed up search box | Search box"),
+            ("Fix the flaky seed test", "Fix flaky seed test | Flaky seed test"),
+            ("Fix npm audit warnings", "Fix npm audit warnings | npm audit warnings"),
+            ("Fix the N+1 in reports", "Fix N+1"),
+            ("Write the changelog", "Write changelog"),
+            ("Dark mode toggle", "Dark mode toggle"),
+            ("Fix", "Fix"),
+            ("", ""),
+        ] {
+            assert_eq!(cuts(&draw::gist(title), true).join(" | "), says, "{title:?}");
+        }
+        assert_eq!(cuts("web-app Codex 2", false), ["web-app Codex 2", "Codex 2"]);
+        assert_eq!(cuts("docs-site Gemini", false), ["docs-site Gemini"]);
     }
 }

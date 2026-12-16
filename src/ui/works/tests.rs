@@ -1563,8 +1563,9 @@ fn no_word_covers_another_or_a_face() {
 type Name = (String, String, i32, i32, i32);
 
 /// A name is read as that of whoever it is nearest to: below or beside its worker it is nearer
-/// their head than anyone else's, and it only hangs over the head of another whose own is plainly
-/// below or beside them. (With nobody picked, and everyone in their place.)
+/// their head than anyone else's on that floor (on the beam between two floors, than anyone's), and
+/// it only hangs over the head of another whose own is plainly below or beside them. (With nobody
+/// picked, and everyone in their place.)
 fn names_are_by_their_own(v: &View, t: f64, at: &str) {
     // (who, their room, the middle of their face)
     let mut heads = vec![];
@@ -1582,7 +1583,7 @@ fn names_are_by_their_own(v: &View, t: f64, at: &str) {
         if !over(d, own) {
             let (x, y) = mid(d);
             let far = |f: (i32, i32)| (f.0 - x).pow(2) + (f.1 - y).pow(2);
-            let near = heads.iter().find(|h| *h.0 != d.0 && far(h.2) <= far(own));
+            let near = heads.iter().find(|h| *h.0 != d.0 && (y >= room.3 || h.1.3 == room.3) && far(h.2) <= far(own));
             assert!(near.is_none(), "{at}: the name {d:?} is nearer {near:?} than its own, at {own:?}");
         }
         for h in heads.iter().filter(|h| *h.0 != d.0 && h.1 == room && over(d, h.2)) {
