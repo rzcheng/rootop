@@ -134,6 +134,8 @@ pub struct Collector {
     n_e: usize,
     thermal: sys::Thermal,
     gpu: sys::Gpu,
+    /// the GPU's load as last read, and when
+    gpu_prev: Option<(Instant, Option<f32>)>,
     boot: u64,
     me: i32,
     pub want_threads: bool,
@@ -168,6 +170,7 @@ impl Collector {
             n_e,
             thermal: sys::Thermal::new(),
             gpu: sys::Gpu::new(),
+            gpu_prev: None,
             boot: sys::boot_time(),
             me: std::process::id() as i32,
             want_threads: false,
@@ -241,14 +244,14 @@ impl Collector {
         }
         let t0 = Instant::now();
         let (cores, machine) = self.core_load();
-        let net = self.net();
+        let (net, gpu) = (self.net(), self.gpu_load());
         let base = &self.full.as_ref().expect("a full scan ran first").1;
         Snapshot {
             when: now_unix(),
             cores,
             machine,
             mem: sys::memory(self.memtotal, self.page),
-            gpu: self.gpu.util(),
+            gpu,
             net,
             thermal: self.thermal.level(),
             load: sys::loadavg(),
@@ -256,6 +259,19 @@ impl Collector {
             light: true,
             cost_ms: t0.elapsed().as_secs_f64() * 1000.0,
             ..base.clone()
+        }
+    }
+
+    /// The GPU's load, read at most four times a second: each reading walks the I/O registry (more
+    /// than the rest of a light sample together), and the driver renews it no faster.
+    fn gpu_load(&mut self) -> Option<f32> {
+        match self.gpu_prev {
+            Some((t, v)) if t.elapsed().as_secs_f64() < 0.24 => v,
+            _ => {
+                let v = self.gpu.util();
+                self.gpu_prev = Some((Instant::now(), v));
+                v
+            }
         }
     }
 
@@ -512,7 +528,7 @@ impl Collector {
             cores,
             machine,
             mem: sys::memory(self.memtotal, self.page),
-            gpu: self.gpu.util(),
+            gpu: self.gpu_load(),
             net: self.net(),
             thermal: self.thermal.level(),
             load: sys::loadavg(),

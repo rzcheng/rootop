@@ -38,9 +38,11 @@ mod wyrm_art; // the Seedwyrm's five looks
 use crate::config::Config;
 use crate::model::Model;
 use crate::progress::{RunEvent, Status};
+use crate::sampler::{Sampler, free_space};
 use canvas::Canvas;
 use color::Palette;
 use garden::{Bed, Garden, Sprout, St};
+use ratatui::backend::{ClearType, WindowSize};
 use ratatui::crossterm::event::{self, Event, KeyCode, KeyEventKind, KeyModifiers};
 use ratatui::crossterm::{execute, terminal};
 use ratatui::prelude::*;
@@ -78,6 +80,58 @@ impl<W: Write> Write for CountingWriter<W> {
     }
     fn flush(&mut self) -> io::Result<()> {
         self.inner.flush()
+    }
+}
+
+/// The terminal, written to through crossterm; only its size is asked for here. crossterm opens
+/// `/dev/tty` anew each time it is asked, and the size is checked before every frame and at every
+/// data tick: 3% of all the CPU time in the Works.
+struct Screen<W: Write>(CrosstermBackend<CountingWriter<W>>);
+impl<W: Write> Write for Screen<W> {
+    fn write(&mut self, b: &[u8]) -> io::Result<usize> {
+        self.0.write(b)
+    }
+    fn flush(&mut self) -> io::Result<()> {
+        Write::flush(&mut self.0)
+    }
+}
+impl<W: Write> Backend for Screen<W> {
+    type Error = io::Error;
+    fn draw<'a, I: Iterator<Item = (u16, u16, &'a ratatui::buffer::Cell)>>(&mut self, content: I) -> io::Result<()> {
+        self.0.draw(content)
+    }
+    fn append_lines(&mut self, n: u16) -> io::Result<()> {
+        self.0.append_lines(n)
+    }
+    fn hide_cursor(&mut self) -> io::Result<()> {
+        self.0.hide_cursor()
+    }
+    fn show_cursor(&mut self) -> io::Result<()> {
+        self.0.show_cursor()
+    }
+    fn get_cursor_position(&mut self) -> io::Result<Position> {
+        self.0.get_cursor_position()
+    }
+    fn set_cursor_position<P: Into<Position>>(&mut self, at: P) -> io::Result<()> {
+        self.0.set_cursor_position(at)
+    }
+    fn clear(&mut self) -> io::Result<()> {
+        self.0.clear()
+    }
+    fn clear_region(&mut self, what: ClearType) -> io::Result<()> {
+        self.0.clear_region(what)
+    }
+    fn size(&self) -> io::Result<Size> {
+        let mut s: libc::winsize = unsafe { std::mem::zeroed() };
+        // SAFETY: `s` is what TIOCGWINSZ fills in
+        let ok = unsafe { libc::ioctl(libc::STDOUT_FILENO, libc::TIOCGWINSZ, &mut s) } == 0;
+        if ok && s.ws_col > 0 && s.ws_row > 0 { Ok(Size { width: s.ws_col, height: s.ws_row }) } else { self.0.size() }
+    }
+    fn window_size(&mut self) -> io::Result<WindowSize> {
+        self.0.window_size()
+    }
+    fn flush(&mut self) -> io::Result<()> {
+        Backend::flush(&mut self.0)
     }
 }
 
@@ -1100,9 +1154,7 @@ impl App {
     fn tree_tick(&mut self) {
         let now = self.m.snap.when;
         self.season = garden::Season::at(now);
-        let cats = self.disk.categories(self.fs);
-        let recent: Vec<(String, u64, f64)> =
-            self.disk.sh.lock().map(|g| g.recent.iter().map(|r| (r.path.clone(), r.size, r.mtime)).collect()).unwrap_or_default();
+        let (cats, recent) = self.disk.glance(self.fs);
         // per-agent split of today's tokens
         let mut split: Vec<(String, u64)> = vec![];
         for (agent, _, v) in &self.tok.total.models_today {
@@ -1464,7 +1516,7 @@ pub fn run(cfg: Config, view: Option<usize>, cfg_err: Option<String>) -> io::Res
         let _ = execute!(io::stdout(), terminal::LeaveAlternateScreen, ratatui::crossterm::cursor::Show);
         prev(info);
     }));
-    let backend = CrosstermBackend::new(CountingWriter { inner: io::BufWriter::with_capacity(64 * 1024, io::stdout()), bytes: 0 });
+    let backend = Screen(CrosstermBackend::new(CountingWriter { inner: io::BufWriter::with_capacity(64 * 1024, io::stdout()), bytes: 0 }));
     let mut term = Terminal::new(backend)?;
     let res = main_loop(&mut term, cfg, view, cfg_err);
     if caps.graphics {
@@ -1478,13 +1530,26 @@ pub fn run(cfg: Config, view: Option<usize>, cfg_err: Option<String>) -> io::Res
     res
 }
 
-fn main_loop<W: Write>(term: &mut Terminal<CrosstermBackend<CountingWriter<W>>>, cfg: Config, view: Option<usize>, cfg_err: Option<String>) -> io::Result<()> {
+/// How long a data tick waits for its reading before the loop goes on without it: most take well
+/// under a millisecond (a full process scan some 10 ms).
+const PATIENCE: Duration = Duration::from_millis(2);
+/// How soon the loop looks again for a reading on its way, when no frame is due before that.
+const LOOK_AGAIN: Duration = Duration::from_millis(5);
+/// How long the first frame waits for the first reading. After that the view is drawn without it.
+const FIRST_WAIT: Duration = Duration::from_millis(300);
+
+fn main_loop<W: Write>(term: &mut Terminal<Screen<W>>, cfg: Config, view: Option<usize>, cfg_err: Option<String>) -> io::Result<()> {
     let mut app = App::new(cfg, view);
     if let Some(e) = cfg_err {
         app.flash(&e);
     }
-    let mut next_tick = Instant::now();
-    let mut last_frame = Instant::now() - Duration::from_secs(1);
+    let mut sampler = Sampler::start(&app.m.cfg)?;
+    // the longest time between two frames of a moving picture, and the longest reading (ms), since
+    // the last line of `ROOTOP_STATS`
+    let mut slowest = (0.0f64, 0.0f64);
+    let began = Instant::now();
+    let mut next_tick = began;
+    let mut last_frame = began - Duration::from_secs(1);
     let mut last_ease = Instant::now();
     // did the previous frame run between ticks? (a glide that starts from stillness takes its
     // first step as one frame, not as the whole time since the last tick)
@@ -1500,39 +1565,16 @@ fn main_loop<W: Write>(term: &mut Terminal<CrosstermBackend<CountingWriter<W>>>,
         app.t = now.duration_since(app.start).as_secs_f64();
         // ---- data tick
         ticked = false;
+        let mut patience = Duration::ZERO;
         if now >= next_tick {
-            let c0 = thread_cpu();
-            if !app.paused {
-                app.m.col.want_threads = app.view == 0;
+            if app.paused {
+                next_tick = now + Duration::from_secs_f64(app.data_tick());
+                ticked = true;
+            } else if !sampler.waiting() {
                 crate::disk::DISK_VISIBLE.store(app.view == 4, std::sync::atomic::Ordering::Relaxed);
-                app.m.tick();
-                app.refresh_tokens();
-                if app.t - app.fs_at >= 10.0 {
-                    app.fs = crate::sys::statfs("/System/Volumes/Data");
-                    if app.fs.total == 0 {
-                        app.fs = crate::sys::statfs("/");
-                    }
-                    if app.fs_at < 0.0 && app.fs.total > 0 {
-                        app.disk_s = app.fs.free as f32 / app.fs.total as f32;
-                    }
-                    app.fs_at = app.t;
-                    app.m.disk_free_frac = app.disk_s;
-                }
-                app.act_demo();
-                let size = term.size()?;
-                app.settle_tick(size.width as i32);
-                if let Some(e) = app.demo_every
-                    && app.t - app.demo_last >= e
-                    && app.t > 5.0
-                {
-                    app.demo_last = app.t;
-                    app.demo_event();
-                }
-                app.tick_at = app.t;
-                let keep: Vec<String> = app.beds.iter().flat_map(|b| b.sprouts.iter().map(|s| s.key.clone())).collect();
-                let keep_ref: Vec<&str> = keep.iter().map(|s| s.as_str()).collect();
-                app.garden.forget(&keep_ref);
-                if app.m.ticks == 1 {
+                sampler.ask(app.view == 0);
+                patience = PATIENCE;
+                if app.m.ticks == 0 {
                     // second sample soon so CPU numbers appear quickly
                     next_tick = now + Duration::from_millis(700);
                 } else {
@@ -1541,14 +1583,46 @@ fn main_loop<W: Write>(term: &mut Terminal<CrosstermBackend<CountingWriter<W>>>,
                         next_tick = now + Duration::from_secs_f64(app.data_tick());
                     }
                 }
-            } else {
-                next_tick = now + Duration::from_secs_f64(app.data_tick());
             }
+        }
+        if !app.paused
+            && sampler.waiting()
+            && let Some(r) = sampler.take(patience)?
+        {
+            let c0 = thread_cpu();
+            slowest.1 = r.took_ms.max(slowest.1);
+            let fs = r.fs;
+            app.m.take(r);
+            app.refresh_tokens();
+            if let Some(fs) = fs {
+                app.fs = fs;
+                if app.fs_at < 0.0 && app.fs.total > 0 {
+                    app.disk_s = app.fs.free as f32 / app.fs.total as f32;
+                }
+                app.fs_at = app.t;
+                app.m.disk_free_frac = app.disk_s;
+            }
+            app.act_demo();
+            let size = term.size()?;
+            app.settle_tick(size.width as i32);
+            if let Some(e) = app.demo_every
+                && app.t - app.demo_last >= e
+                && app.t > 5.0
+            {
+                app.demo_last = app.t;
+                app.demo_event();
+            }
+            app.tick_at = app.t;
+            let keep: Vec<String> = app.beds.iter().flat_map(|b| b.sprouts.iter().map(|s| s.key.clone())).collect();
+            let keep_ref: Vec<&str> = keep.iter().map(|s| s.as_str()).collect();
+            app.garden.forget(&keep_ref);
             app.cost.0 += thread_cpu() - c0;
             app.cost.1 += 1;
             app.cost.4 += app.m.snap.cost_ms * 1e3;
             ticked = true;
         }
+        // the first frame waits for the first reading (a few ms), but not for ever
+        let ready = app.m.ticks > 0 || now.duration_since(began) >= FIRST_WAIT;
         // ---- frame scheduling
         let animating = !app.calm && app.garden_visible();
         // the Disk view's tree panel, while it moves (on fire): frames between data ticks
@@ -1583,7 +1657,10 @@ fn main_loop<W: Write>(term: &mut Terminal<CrosstermBackend<CountingWriter<W>>>,
         } else if ticked {
             tick_pending = true;
         }
-        if dirty || frame_due {
+        if ready && (dirty || frame_due) {
+            if ran && interval.is_some() {
+                slowest.0 = ((now - last_frame).as_secs_f64() * 1e3).max(slowest.0);
+            }
             let c0 = thread_cpu();
             let dt = now.duration_since(last_ease).as_secs_f32().min(0.5);
             last_ease = now;
@@ -1670,7 +1747,7 @@ fn main_loop<W: Write>(term: &mut Terminal<CrosstermBackend<CountingWriter<W>>>,
                 let fr10 = app.frames.iter().filter(|&&x| app.t - x <= 10.0).count();
                 let _ = writeln!(
                     f,
-                    "t={:.0} level={} heat={:.2} cpu={:.2} fps10={:.1} frames60={} burst60={} out_Bps={:.0} self_cpu={:.2} calm={} view={} hz={:.3} ticks={} tick_us={:.0} sample_us={:.0} frames={} frame_us={:.0}",
+                    "t={:.0} level={} heat={:.2} cpu={:.2} fps10={:.1} frames60={} burst60={} out_Bps={:.0} self_cpu={:.2} calm={} view={} hz={:.3} ticks={} tick_us={:.0} sample_us={:.0} frames={} frame_us={:.0} gap_ms={:.0} sample_ms={:.0}",
                     app.t,
                     app.level,
                     app.heat,
@@ -1688,16 +1765,24 @@ fn main_loop<W: Write>(term: &mut Terminal<CrosstermBackend<CountingWriter<W>>>,
                     app.cost.4 / app.cost.1.max(1) as f64,
                     app.cost.3,
                     app.cost.2 * 1e6 / app.cost.3.max(1) as f64,
+                    slowest.0,
+                    slowest.1,
                 );
+                slowest = (0.0, 0.0);
                 app.cost = (0.0, 0, 0.0, 0, 0.0);
                 *last = app.t;
                 *lastb = b;
             }
         }
         // ---- wait for input until the next deadline
-        let mut wake = next_tick;
-        if let Some(iv) = interval {
-            wake = wake.min(last_frame + iv);
+        let mut wake = match interval {
+            // (a reading on its way is taken by the next frame)
+            Some(iv) if ready => last_frame + iv,
+            _ if sampler.waiting() && !app.paused => Instant::now() + LOOK_AGAIN,
+            _ => next_tick,
+        };
+        if !sampler.waiting() || app.paused {
+            wake = wake.min(next_tick);
         }
         let timeout = wake.saturating_duration_since(Instant::now());
         if event::poll(timeout)? {
@@ -1800,7 +1885,7 @@ pub fn snapshot_png(cfg: Config, view: usize, cols: u16, rows: u16, path: &str) 
     }
     let mut app = App::new(cfg, Some(view));
     app.view = view.saturating_sub(1).min(VIEWS.len() - 1);
-    app.fs = crate::sys::statfs("/System/Volumes/Data");
+    app.fs = free_space();
     for k in 0..3 {
         app.m.tick();
         app.refresh_tokens();
@@ -1921,11 +2006,11 @@ pub fn record(cfg: Config, view: usize, cols: u16, rows: u16, secs: f64, fps: f6
     let mut term = Terminal::new(ratatui::backend::TestBackend::new(cols, rows)).unwrap();
     let warm = Instant::now();
     let tick = |app: &mut App| {
-        app.m.col.want_threads = app.view == 0;
+        app.m.want_threads = app.view == 0;
         crate::disk::DISK_VISIBLE.store(app.view == 4, std::sync::atomic::Ordering::Relaxed);
         app.m.tick();
         app.refresh_tokens();
-        app.fs = crate::sys::statfs("/System/Volumes/Data");
+        app.fs = free_space();
         app.act_demo();
         app.disk_s = app.fs.free as f32 / app.fs.total.max(1) as f32;
         app.m.disk_free_frac = app.disk_s;

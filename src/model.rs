@@ -2,6 +2,7 @@
 use crate::collect::{Collector, Snapshot};
 use crate::config::Config;
 use crate::progress::{RunEvent, Tracker};
+use crate::sampler::Reading;
 use std::collections::{HashMap, HashSet, VecDeque};
 
 pub const SHELLS: &[&str] = &["zsh", "-zsh", "bash", "-bash", "sh", "fish", "tee", "login", "tmux", "screen", "caffeinate"];
@@ -132,12 +133,12 @@ impl Timeline {
     }
 }
 
-/// (project, root, worker count, earliest worker start, worker cwds, pids) of one project
-type ProgressGroup = (String, std::path::PathBuf, usize, Option<f64>, Vec<String>, HashSet<i32>);
-
 pub struct Model {
     pub cfg: Config,
-    pub col: Collector,
+    /// this side's own collector, when it samples for itself (see `tick`)
+    col: Option<Collector>,
+    /// the view shows thread counts
+    pub want_threads: bool,
     pub tracker: Tracker,
     pub snap: Snapshot,
     pub cpu_hist: Ring,                   // machine 0..1, one per tick (10 min)
@@ -166,13 +167,13 @@ pub const FULL_EVERY: f64 = 0.5;
 
 impl Model {
     pub fn new(cfg: Config) -> Self {
-        let col = Collector::new(&cfg.roots);
         let tracker = Tracker::new(cfg.progress.clone());
         let hist_len = hist_len_for(&cfg);
         let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_secs_f64();
         Model {
             cfg,
-            col,
+            col: None,
+            want_threads: false,
             tracker,
             snap: Snapshot::default(),
             cpu_hist: Ring::new(hist_len),
@@ -216,16 +217,36 @@ impl Model {
         self.events.push_back(Event { t: self.snap.when, kind, project: project.to_string(), text });
     }
 
+    /// Sample and tick in one go (the one-shot paths; the live loop's samples come from their own
+    /// thread, see `sampler.rs`).
     pub fn tick(&mut self) {
         // the per-process scan (and the progress files) at most twice a second: a faster tick
         // refreshes the machine-wide readings only in between (see `Collector::sample_capped`)
-        let snap = self.col.sample_capped(FULL_EVERY);
+        let col = self.col.get_or_insert_with(|| Collector::new(&self.cfg.roots));
+        col.want_threads = self.want_threads;
+        let snap = col.sample_capped(FULL_EVERY);
         self.tick_with(snap);
     }
 
-    /// One tick on a given snapshot (the live path samples the machine first; the golden-frame
-    /// harness feeds a fixed synthetic one, so drawing can be compared byte for byte).
+    /// One tick on a given snapshot (the golden-frame harness feeds a fixed synthetic one, so
+    /// drawing can be compared byte for byte).
     pub fn tick_with(&mut self, snap: Snapshot) {
+        let ev = track(&mut self.tracker, &snap, self.ticks == 0);
+        self.settle(snap, ev);
+    }
+
+    /// One tick on what the sampler's thread read.
+    pub fn take(&mut self, r: Reading) {
+        let ev = r.runs.map(|(mut projects, ev)| {
+            // (a synthetic demo project has no root folder: it is this side's own)
+            projects.extend(self.tracker.projects.drain().filter(|(_, p)| p.root.as_os_str().is_empty()));
+            self.tracker.projects = projects;
+            ev
+        });
+        self.settle(r.snap, ev.unwrap_or_default());
+    }
+
+    fn settle(&mut self, snap: Snapshot, run_events: Vec<RunEvent>) {
         let prev = std::mem::replace(&mut self.snap, snap);
         // ticks faster than 2 s: rates over short windows are noisier, so blend each reading
         // with the previous tick's (see `blend_k`; at 2 s nothing is blended)
@@ -237,69 +258,15 @@ impl Model {
         let wall = self.snap.when;
 
         // process exits → events (skip shells and the transient helpers)
-        let exited = std::mem::take(&mut self.snap.exited);
-        let mut exited_projects: HashSet<String> = HashSet::new();
-        for (proj, pid, name) in &exited {
-            if SHELLS.contains(&name.as_str()) || self.ticks <= 1 {
-                continue;
+        for (proj, pid, name) in &std::mem::take(&mut self.snap.exited) {
+            if !SHELLS.contains(&name.as_str()) && self.ticks > 1 {
+                self.log(EvKind::Exited, proj, format!("{name} {pid} exited ({proj})"));
             }
-            exited_projects.insert(proj.clone());
-            self.log(EvKind::Exited, proj, format!("{name} {pid} exited ({proj})"));
         }
-
-        // progress (on full samples: a light one has no new processes to judge runs by)
-        self.run_events.clear();
-        let light = self.snap.light;
-        let groups: Vec<ProgressGroup> = self
-            .snap
-            .projects
-            .iter()
-            .filter(|g| !g.scratch)
-            .map(|g| {
-                let workers: Vec<_> = g.procs.iter().filter(|p| !SHELLS.contains(&p.name.as_str())).collect();
-                let earliest = workers.iter().map(|p| wall - p.up_secs).fold(None, |a: Option<f64>, x| Some(a.map_or(x, |a| a.min(x))));
-                let mut cwds: Vec<String> = workers.iter().map(|p| p.cwd.clone()).filter(|c| !c.is_empty()).collect();
-                cwds.sort();
-                cwds.dedup();
-                let pids = g.procs.iter().map(|p| p.pid).collect();
-                (g.name.clone(), g.root.clone(), workers.len(), earliest, cwds, pids)
-            })
-            .collect();
-        let mut seen = HashSet::new();
-        for (name, root, nw, earliest, cwds, pids) in groups.iter().filter(|_| !light) {
-            seen.insert(name.clone());
-            let live = crate::progress::LiveInfo {
-                root,
-                live_workers: *nw,
-                earliest_start: *earliest,
-                cwds: cwds.clone(),
-                pids: pids.clone(),
-                exited_now: exited_projects.contains(name),
-            };
-            let ev = self.tracker.update(name, &live, wall);
-            self.run_events.extend(ev);
-        }
-        // projects that went idle still get updated so runs can finish / wilt
-        // (synthetic demo projects have no root folder and are driven by demo.rs instead)
-        let idle: Vec<String> =
-            self.tracker.projects.iter().filter(|(k, p)| !light && !seen.contains(*k) && !p.root.as_os_str().is_empty()).map(|(k, _)| k.clone()).collect();
-        for name in idle {
-            let root = self.tracker.projects[&name].root.clone();
-            let live = crate::progress::LiveInfo {
-                root: &root,
-                live_workers: 0,
-                earliest_start: None,
-                cwds: vec![],
-                pids: HashSet::new(),
-                exited_now: exited_projects.contains(&name),
-            };
-            let ev = self.tracker.update(&name, &live, wall);
-            self.run_events.extend(ev);
-        }
-        let evs = self.run_events.clone();
-        for e in &evs {
+        for e in &run_events {
             self.log_run_event(e);
         }
+        self.run_events = run_events;
 
         // memory pressure / thermal transitions
         let p = self.snap.mem.pressure;
@@ -389,6 +356,54 @@ impl Model {
     pub fn runs_for(&self, project: &str) -> Option<&crate::progress::ProjectRuns> {
         self.tracker.projects.get(project)
     }
+}
+
+/// The progress of every project in a full sample: reads the progress files, returns what
+/// happened to the runs. (A light sample has no new processes to judge runs by: nothing is read.)
+pub fn track(tracker: &mut Tracker, snap: &Snapshot, first: bool) -> Vec<RunEvent> {
+    let mut events = vec![];
+    if snap.light {
+        return events;
+    }
+    let wall = snap.when;
+    let exited: HashSet<&str> = snap.exited.iter().filter(|(_, _, name)| !first && !SHELLS.contains(&name.as_str())).map(|(proj, ..)| proj.as_str()).collect();
+    let mut seen = HashSet::new();
+    for g in snap.projects.iter().filter(|g| !g.scratch) {
+        let workers: Vec<_> = g.procs.iter().filter(|p| !SHELLS.contains(&p.name.as_str())).collect();
+        let mut cwds: Vec<String> = workers.iter().map(|p| p.cwd.clone()).filter(|c| !c.is_empty()).collect();
+        cwds.sort();
+        cwds.dedup();
+        let live = crate::progress::LiveInfo {
+            root: &g.root,
+            live_workers: workers.len(),
+            earliest_start: workers.iter().map(|p| wall - p.up_secs).reduce(f64::min),
+            cwds,
+            pids: g.procs.iter().map(|p| p.pid).collect(),
+            exited_now: exited.contains(g.name.as_str()),
+        };
+        seen.insert(g.name.as_str());
+        events.extend(tracker.update(&g.name, &live, wall));
+    }
+    // projects that went idle still get updated so runs can finish / wilt
+    // (synthetic demo projects have no root folder and are driven by demo.rs instead)
+    let idle: Vec<(String, std::path::PathBuf)> = tracker
+        .projects
+        .iter()
+        .filter(|(k, p)| !seen.contains(k.as_str()) && !p.root.as_os_str().is_empty())
+        .map(|(k, p)| (k.clone(), p.root.clone()))
+        .collect();
+    for (name, root) in idle {
+        let live = crate::progress::LiveInfo {
+            root: &root,
+            live_workers: 0,
+            earliest_start: None,
+            cwds: vec![],
+            pids: HashSet::new(),
+            exited_now: exited.contains(name.as_str()),
+        };
+        events.extend(tracker.update(&name, &live, wall));
+    }
+    events
 }
 
 /// The event-log line for a run whose loss turned bad: `lr4 s1 loss NaN`.
