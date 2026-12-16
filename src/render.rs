@@ -304,7 +304,7 @@ pub fn buffer_mvg(path: &str, buf: &Buffer, imgs: &[(&Canvas, ratatui::layout::R
         let mut pic = pic.borrow_mut();
         let (a, b) = (x0.clamp(0, iw as i32) as usize, x1.clamp(0, iw as i32) as usize);
         for y in y0.max(0) as usize..y1.clamp(0, ih as i32) as usize {
-            pic[(y * iw + a) * 3..(y * iw + b.max(a)) * 3].chunks_exact_mut(3).for_each(|p| p.copy_from_slice(&c));
+            pic[(y * iw + a) * 3..(y * iw + b.max(a)) * 3].as_chunks_mut::<3>().0.fill(c);
         }
     };
     // backgrounds, merged per row

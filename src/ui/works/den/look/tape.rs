@@ -106,7 +106,7 @@ pub fn weave_it(p: &mut Pt, r: Rect, f: &Facts, hue: (Rgb, Rgb), rod: Rgb) {
                 let y = y0 + l as f32 * 4.0;
                 let t = tones(if b.what == What::Tool { data::OTHER } else { data::LANES[l].1 });
                 let z = end.max(a + 1.5).min(s.x1 + 2.0);
-                p.fill((a, y + 0.5, z, y + 3.5), |x, y2, px, py| {
+                p.fill((a, y + 0.5, z, y + 3.5), |_, y2, px, py| {
                     let v = (y2 - y - 0.5) / 3.0;
                     let slant = ((px + py) / p_k(one)) % 3 == 0;
                     Some(

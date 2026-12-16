@@ -196,7 +196,7 @@ fn body(w: &Who, r: f32, k: i32, sway: f32) -> Canvas {
                 for j in 0..6 {
                     let u = (j as f32 + 0.8) / 6.6;
                     let wide = 0.40 * r * (u * 1.7).min(1.0).powf(0.6) * (1.0 - ((u - 0.6) / 0.4).max(0.0).powi(2)).sqrt();
-                    let root = (at.0 + c * u * 0.98 * r - side * s * wide * 0.95 * -1.0, at.1 + s * u * 0.98 * r - side * c * wide * 0.95);
+                    let root = (at.0 + c * u * 0.98 * r + side * s * wide * 0.95, at.1 + s * u * 0.98 * r - side * c * wide * 0.95);
                     let out = (a - side * 72.0).to_radians();
                     p.limb(root, (root.0 + out.cos() * 0.24 * r, root.1 + out.sin() * 0.24 * r), (0.045 * r, 0.02 * r), |_, _, _, _| teeth);
                 }

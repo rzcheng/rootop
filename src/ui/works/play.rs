@@ -487,7 +487,8 @@ pub(super) fn step(v: &mut View, b: &Board, inp: &Inputs) {
     // who is lit
     let found: Option<Vec<String>> = p.find.as_ref().filter(|f| !f.text.trim().is_empty()).map(|f| f.hits(&p.folk).iter().map(|o| o.id.clone()).collect());
     let visited = p.tour.as_ref().and_then(|x| x.0.clone()).filter(|id| v.sel.as_ref() == Some(id));
-    let (night, lit): (f32, Box<dyn Fn(&board::Agent) -> f32>) = if let Some(f) = found {
+    type Lit = Box<dyn Fn(&board::Agent) -> f32>;
+    let (night, lit): (f32, Lit) = if let Some(f) = found {
         (0.8, Box::new(move |a| f.contains(&a.id) as i32 as f32))
     } else if let Some(id) = visited {
         (0.5, Box::new(move |a| if a.id == id { 1.0 } else { 0.45 }))
