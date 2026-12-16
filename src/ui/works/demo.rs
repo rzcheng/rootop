@@ -264,6 +264,51 @@ pub fn set_agents(c: &mut (Vec<SessTok>, Page, HashMap<String, ProjTok>, ProjTok
     c.1.live.clear();
 }
 
+/// How many turns each made-up project has finished by the time the demo starts, and how often one
+/// more is (seconds): the sky has something to show.
+const DONE: [u32; 8] = [23, 12, 7, 3, 0, 1, 16, 5];
+const FIN_EVERY: f64 = 25.0;
+const NAMES: [&str; 8] = ["demo-lab", "web-app", "api-server", "docs-site", "mobile-app", "design-kit", "data-pipeline", "infra"];
+
+/// The crowd spread over `n` projects (`ROOTOP_DEMO_PROJECTS`), and the turns they finished
+/// (`ROOTOP_SKY_DONE=23,12,7,3`: how many each had). One more every [`FIN_EVERY`] seconds, for half
+/// an hour, then over again.
+pub fn set_projects(c: &mut (Vec<SessTok>, Page, HashMap<String, ProjTok>, ProjTok), n: Option<usize>, done: Option<Vec<u32>>, t: f64) {
+    if let Some(n) = n {
+        let n = n.clamp(1, NAMES.len());
+        let old = c.2.get(NAMES[0]).cloned().unwrap_or_default();
+        c.2.clear();
+        for (i, s) in c.0.iter_mut().enumerate() {
+            s.project = NAMES[i % n].into();
+            c.2.entry(s.project.clone()).or_insert_with(|| ProjTok { cost_today: old.cost_today / (2 + i) as f64, ..old.clone() });
+            if let Some(q) = c.1.sess.iter_mut().find(|q| q.id == s.id) {
+                q.project = s.project.clone();
+            }
+        }
+    }
+    let done = done.unwrap_or(DONE.to_vec());
+    let names: Vec<&str> = NAMES.iter().copied().filter(|p| c.2.contains_key(*p)).collect();
+    if names.is_empty() {
+        return;
+    }
+    let at = t.rem_euclid(1800.0);
+    for (pi, p) in names.iter().enumerate() {
+        let ids: Vec<u64> = c.0.iter().filter(|s| s.project == *p).map(|s| crate::tokens::util::fnv(s.id.as_bytes())).collect();
+        let e = c.2.get_mut(*p).expect("there");
+        e.done = done.get(pi).copied().unwrap_or(0);
+        e.fins.clear();
+        for k in 0..=(at / FIN_EVERY) as usize {
+            // (the busier a project, the more often)
+            let mine = [0usize, 1, 0, 2, 0, 1, 3, 4, 6, 1, 2, 5, 7][k % 13] % names.len() == pi;
+            if mine && let Some(&sess) = ids.get(k / 2 % ids.len().max(1)) {
+                e.done += 1;
+                e.fins.insert(0, crate::tokens::Finish { end: t - at + k as f64 * FIN_EVERY, secs: 60.0 + 700.0 * h01(k as u64 * 3 + 1), sess });
+            }
+        }
+        e.fins.truncate(crate::tokens::FINS);
+    }
+}
+
 /// Exactly `n` agents waiting on you, for checks (`ROOTOP_DEMO_WAITERS`, the tests): everyone
 /// who waited goes back to work, then `n` of the working agents, spread over the roster, wait,
 /// asking and finished turns alternating, the first the oldest.
