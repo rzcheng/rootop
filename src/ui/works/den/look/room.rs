@@ -833,7 +833,7 @@ pub fn jar_of(p: &mut Pt, pl: &Place, fill: Option<f32>, parts: &[u64; 6], cols:
 /// The screen on the desk: lines that scroll while a command runs, dark and cracked after a crash,
 /// one still line while it is quiet.
 pub fn screen(p: &mut Pt, pl: &Place, pose: Pose, c: &Clock) {
-    let (t, since, calm) = (c.t, c.since, c.calm);
+    let (t, since, calm) = (if c.calm { 0.0 } else { c.t }, c.since, c.calm);
     let r = pl.r;
     let (cx, cy, hw, hh) = pl.screen;
     let case = tones(hex(0x8088a8));
