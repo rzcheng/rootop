@@ -448,7 +448,7 @@ impl Sc {
             R::Front => {
                 // the bell: rings while anyone asks
                 let ring = cx.ask > 0 && (t * 2.0).fract() < 0.6;
-                if x1 - x0 > 80 { self.porch_bell(porch_bell_x(q), c + 4, if cx.ask > 0 { ((t * 4.0).sin() * 1.4).round() as i32 } else { 0 }, ring); }
+                if x1 - x0 > 80 { self.porch_bell(porch_bell_x(q), c + 4, if let Some(o) = self.bell_swing() { o } else if cx.ask > 0 { ((t * 4.0).sin() * 1.4).round() as i32 } else { 0 }, ring); }
             }
             R::Web => {
                 let sx = cx.rw.scope; let on = cx.lit(R::Web);

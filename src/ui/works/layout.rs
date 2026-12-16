@@ -195,6 +195,7 @@ mod tests {
                     branch: None,
                     last_msg: None,
                     prob: super::super::board::Prob::None,
+                    put_off: None,
                 });
             }
         }

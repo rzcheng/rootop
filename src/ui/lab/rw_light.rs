@@ -122,6 +122,7 @@ impl Sc {
     }
     /// bulbs over the seats, drawn after the light (they give light, so they are not lit)
     fn rw_bulbs(&mut self, q: &Rm4, cx: &Cx) {
+        if self.lamps_out(q, cx.rw) { return; }
         let (col, _, _) = Sc::seat_light(q.r); let c = [col[0] * 255.0, col[1] * 255.0, col[2] * 255.0];
         for (sx, y, seats) in lamps(q) { let n = seats.iter().map(|&i| cx.near(q.spots[i].0, q.spots[i].1)).fold(0.0, f32::max);
             self.ra(sx - 2, y + 1, sx + 3, y + 2, c, 0.35 + 0.5 * n); self.ra(sx, y + 1, sx + 1, y + 2, WHITE, 0.35 + 0.6 * n);

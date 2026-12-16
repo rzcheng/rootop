@@ -129,9 +129,33 @@ Drawers take one line from about 120x40 and two from about 180x52. Smaller windo
 | click | pick a worker, its name, its line or its drawer |
 | `o` | open or close the whole list |
 | `⏎` | the picked session's details on the Tokens page |
+| `/` | find: type part of a task, a project, an agent or a branch. Who matches stays lit, the rest dims; `↑` `↓` choose, `⏎` goes there |
+| `s` | put the picked one off, if it waits on you: 15 minutes, again an hour, again not at all. It leaves the porch and the count, sits in the spring with a cup, and comes back by itself, or at once if something new comes of it |
+| `w` | light only those who need you |
+| `f` | light one project after another |
+| `t` | a tour: the light goes from one to the next every 7 seconds, those who need you first. It waits 45 seconds after anything you press |
+| `h` | hide the words, and bring them back. The top line stays |
+| `c`, `C` | save the scene without its words: a picture (PNG), a short film (GIF) |
+| `,` `.` | turn the sky back or on an hour; it goes back by itself |
+| `b`, space, `e`, `d` | for fun: ring the porch's bell, pat the picked one, blow the engine's whistle, drop a duck in the spring |
+| `?` | all of these, on a board |
 | `Esc` | let go |
 
 The digits pick tickets here, so use `Tab` to leave the view.
+
+The mouse also works on the scene itself. Rest the pointer on a thing, and a small board says what is behind it; a click keeps the board up:
+
+| Point at | Says |
+|---|---|
+| a kiln | that core's load, and the busiest processes over all cores (rootop doesn't know which core a process is on) |
+| a vial of the still | that hour's tokens, and which projects spent them |
+| the flask | today's tokens by project |
+| the memory vein, the cistern, the crystals | memory and its largest users, swap, the GPU |
+| a room's name | who is in it, and for how long |
+
+A click on a kiln also throws a log in. A click on the bell, the boiler or the spring does what its key does, and one on a lamp puts that room's lights out for a few seconds.
+
+None of this touches the machine or an agent. Snoozes are kept in memory and end with rootop; the count in the terminal's title still has them. Pictures go to your Pictures folder, or to `ROOTOP_PICTURES`, and hold no words.
 
 ## How it stays affordable
 
