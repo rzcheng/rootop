@@ -10,11 +10,12 @@ This works where walking up the process tree fails, because jobs often end up un
 
 ## Reading the machine
 
-There are no subprocesses and no root: `libproc`, Mach and IOKit on macOS, `/proc` and `/sys` on Linux. What never changes about a process is read once. The full list of processes is read at most twice a second, and the light readings in between can go up to 60 a second. [More](data.md)
+There are no subprocesses and no root: `libproc`, Mach and IOKit on macOS, `/proc` and `/sys` on Linux. What never changes about a process is read once. The full list of processes is read at most twice a second, and the light readings in between can go up to 60 a second. They are taken on a thread of their own, so the picture and the keys never wait for a slow call. [More](data.md)
 
 ## Drawing
 
 - What doesn't move is painted once and kept.
+- What moves in steps, like the Works' kilns, water and flasks, is painted at each step (8 to 12 a second) and put back as it was in the frames between.
 - Text and half blocks send only the cells that changed.
 - Graphics terminals take whole pictures through shared memory, so a garden frame is about 100 bytes of terminal output. The Works sends only the parts that changed.
 - All motion follows elapsed time, and everything enters and leaves on an eased path. [More](motion.md)
@@ -39,11 +40,17 @@ Token counts come from the logs the agents already write on your machine. Only t
 | Disk, HD | 200x53 | 3 | 14 MB |
 | Tokens, HD, demo | 200x53 | 4 | 10 MB |
 | Runs, HD, demo | 200x53 | 6 | 16 MB |
-| Works, standard look, demo with 30 agents | 200x53 | 16 * | 23 MB |
-| Works, HD, demo with 30 agents | 120x38 | 13 * | 25 MB |
-| Works, HD, demo with 30 agents | 200x53 | 26 * | 46 MB |
+| Works, standard look, demo with 30 agents | 200x53 | 10 * | 26 MB |
+| Works, HD, demo with 30 agents | 120x38 | 10 * | 28 MB |
+| Works, HD, demo with 30 agents | 200x53 | 15 * | 56 MB |
 
-\* Timed on a much busier Mac than the rest. The build from before the project islands took 18% in HD and 10% in the standard look at 200x53, the same day.
+\* Timed on a much busier Mac than the rest: the mean of three runs, which were up to 7 points apart. Compare builds in turns, and by instructions per frame, which hardly change with the load:
+
+| Works, demo | This build | The one before it | Before the project islands |
+|---|---|---|---|
+| HD, 200x53 | 41 M, 15% | 54 M, 16% | 32 M, 10% |
+| standard, 200x53 | 24 M, 10% | 31 M, 12% | 18 M, 6% |
+| HD, 120x38 | 24 M, 10% | 31 M, 14% | 20 M, 8% |
 
 Measured with `tools/worksrun.py` on an Apple M4 Pro, for 20 seconds each, at the default 24 frames and 16 readings a second, with other programs running. Take them as a guide: your numbers depend on the window, the machine and how much is going on. They are rootop's own CPU, not your terminal's.
 

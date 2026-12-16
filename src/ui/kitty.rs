@@ -70,8 +70,9 @@ pub struct Kitty {
     /// the scene as 8-bit RGB, converted once per frame
     rgb: Vec<u8>,
     row: Vec<u8>,
-    /// output pixel → scene pixel, per axis, for the current (image size, scene size)
-    xmap: Vec<u32>,
+    /// for the current (image size, scene size): where each scene px starts across the picture (see
+    /// `widen`), and the scene row each output row shows
+    runs: Vec<u32>,
     ymap: Vec<u32>,
     map_key: (u32, u32, i32, i32),
     /// tile size in cells; 0 = the whole picture in one image (default)
@@ -102,11 +103,68 @@ struct Patches {
     held: Vec<u32>,
     z: i32,
     frame: u32,
-    /// what the images lying about have cost since the last whole picture (see `PATCH_LIVE`)
-    debt: u32,
+    /// what the images lying about in each block have cost since it was last sent afresh (see
+    /// `Patches::tidy`)
+    debt: Vec<u32>,
     /// this frame's changed cells, and the rectangles gathered from them
     dirty: Vec<bool>,
     rects: Vec<Rect>,
+}
+
+impl Patches {
+    /// Older images that still show a little are drawn in every frame: what each block's have cost
+    /// so far is added up (`debt`), and once that is more than sending their place afresh, so it
+    /// is, with this frame's patches (`rects`, over a picture `w` cells wide). The same for a big
+    /// image of which little shows, when the images hold more than `most` cells.
+    fn tidy(&mut self, w: u16, most: u32) {
+        let area = |r: &Rect| r.width as u32 * r.height as u32;
+        let h = (self.owner.len() / w.max(1) as usize) as u16;
+        // where each image still shows
+        let mut seen: Vec<Option<Rect>> = vec![None; self.shown.len()];
+        for (y, row) in (0u16..).zip(self.owner.chunks(w as usize)) {
+            let mut x = 0;
+            while x < w {
+                let o = row[x as usize];
+                let x0 = x;
+                while x < w && row[x as usize] == o {
+                    x += 1;
+                }
+                if let Some(s) = seen.get_mut(o as usize) {
+                    let r = Rect { x: x0, y, width: x - x0, height: 1 };
+                    *s = Some(s.map_or(r, |s| s.union(r)));
+                }
+            }
+        }
+        let (bw, bh) = PATCH_BLOCK;
+        let cols = w.div_ceil(bw) as usize;
+        let mut crowd: Vec<(u32, Option<Rect>)> = vec![(0, None); cols * h.div_ceil(bh) as usize];
+        self.debt.resize(crowd.len(), 0);
+        for r in seen.iter().flatten().filter(|r| r.width <= bw && r.height <= bh) {
+            let b = ((r.y + r.height / 2) / bh) as usize * cols + ((r.x + r.width / 2) / bw) as usize;
+            let c = &mut crowd[b];
+            *c = (c.0 + 1, Some(c.1.map_or(*r, |q| q.union(*r))));
+        }
+        for (debt, (n, r)) in self.debt.iter_mut().zip(crowd) {
+            *debt += n.saturating_sub(2) * PATCH_LIVE;
+            if let Some(r) = r.filter(|r| *debt > area(r) + PATCH_SEND) {
+                *debt = 0;
+                self.rects.push(r);
+            }
+        }
+        let mut held: u32 = self.held.iter().sum();
+        if held > most {
+            let mut big: Vec<(u32, Rect)> = self.held.iter().zip(&seen).filter_map(|(h, s)| Some((*h, (*s)?))).filter(|(h, r)| area(r) * 3 < *h).collect();
+            big.sort_by_key(|(h, _)| std::cmp::Reverse(*h));
+            for (h, r) in big {
+                if held <= most / 4 * 3 {
+                    break;
+                }
+                held -= h;
+                self.rects.push(r);
+            }
+        }
+        join(&mut self.rects);
+    }
 }
 
 /// What an image costs the terminal, in cells of pixels: to send one, and to have one up, changed
@@ -123,57 +181,106 @@ const PATCH_Z: i32 = -1_000_000_000;
 /// A cell is sent again when a colour in it is more than this many of 255 levels off what is on
 /// screen: light that breathes over a whole room changes by one level here and there in every
 /// frame, which no one sees. It adds up against the sent picture, so it never drifts further off
-/// than this, and everything goes out exact once in this many frames.
+/// than this, and everything goes out exact once in this many frames (a row of cells at a time, so
+/// no frame has to carry it all).
 const PATCH_FAINT: u8 = 2;
-const PATCH_SWEEP: u32 = 48;
+const PATCH_SWEEP: u32 = 96;
+/// Where small leftovers of older images crowd, that block (cells) is sent afresh as one.
+const PATCH_BLOCK: (u16, u16) = (40, 13);
+/// The cells all images up may hold (the terminal keeps them in memory): so many, or three times
+/// the picture if that is more.
+const PATCH_HELD: u32 = 30_000;
 
 /// Mark the cells (`N` bytes of a pixel row each) where two rows differ by more than `faint`.
 fn mark<const N: usize>(a: &[u8], b: &[u8], row: &mut [bool], faint: u8) {
     for ((d, a), b) in row.iter_mut().zip(a.as_chunks::<N>().0).zip(b.as_chunks::<N>().0) {
-        if a != b && !*d {
+        if !*d && a != b {
             *d = a.iter().zip(b).fold(0, |m, (a, b)| m.max(a.abs_diff(*b))) > faint;
         }
     }
 }
 
-/// Gather the changed cells (`dirty`, rows of `w`) into rectangles that cover them all, joining
-/// two whenever the cells that adds cost less than another image would.
+/// Gather the changed cells (`dirty`, rows of `w`) into rectangles that cover them all: from one
+/// round them all, cut in two wherever the cells that leaves out cost more than another image
+/// does, and so on with each part; then any two that are cheaper as one are joined.
 fn gather(dirty: &[bool], w: u16, out: &mut Vec<Rect>) {
     let area = |r: &Rect| r.width as u32 * r.height as u32;
-    let join = |a: &Rect, b: &Rect| a.union(*b);
     out.clear();
-    // each row's runs, joined to the nearest rectangle that still reaches down to it
-    let mut open = 0; // rectangles before this one ended too far up to join
-    for (y, row) in dirty.chunks(w as usize).enumerate() {
-        let y = y as u16;
-        while open < out.len() && out[open].bottom() as u32 + PATCH_COST < y as u32 {
-            open += 1;
+    let mut todo = vec![Rect { x: 0, y: 0, width: w, height: (dirty.len() / w.max(1) as usize) as u16 }];
+    // the changed cells' reach in each column and row of the part at hand: (first, last + 1)
+    const NONE: (u16, u16) = (u16::MAX, 0);
+    let wide = |a: (u16, u16), b: (u16, u16)| (a.0.min(b.0), a.1.max(b.1));
+    let (mut cols, mut rows) = (vec![], vec![]);
+    while let Some(r) = todo.pop() {
+        cols.clear();
+        cols.resize(r.width as usize, NONE);
+        rows.clear();
+        rows.resize(r.height as usize, NONE);
+        for y in 0..r.height {
+            let at = (r.y + y) as usize * w as usize + r.x as usize;
+            let row = &dirty[at..at + r.width as usize];
+            let Some(a) = row.iter().position(|d| *d) else { continue };
+            let b = row.iter().rposition(|d| *d).unwrap_or(a);
+            rows[y as usize] = (a as u16, b as u16 + 1);
+            for (c, _) in cols[a..=b].iter_mut().zip(&row[a..=b]).filter(|(_, d)| **d) {
+                *c = wide(*c, (y, y + 1));
+            }
         }
-        let mut x = 0;
-        while x < w {
-            if !row[x as usize] {
-                x += 1;
-                continue;
+        let (x, y) = (reach(&cols), reach(&rows));
+        if x.0 >= x.1 {
+            continue;
+        }
+        let part = |x: (u16, u16), y: (u16, u16)| Rect { x: r.x + x.0, y: r.y + y.0, width: x.1 - x.0, height: y.1 - y.0 };
+        let all = part(x, y);
+        // the best cut: down between two columns, or across between two rows
+        let mut best: Option<(u32, Rect, Rect)> = None;
+        for (lines, (a, b), down) in [(&cols, x, true), (&rows, y, false)] {
+            let lines = &lines[a as usize..b as usize];
+            let n = lines.len();
+            // how far the cells after each cut reach, from the back
+            let mut after = vec![NONE; n + 1];
+            for i in (0..n).rev() {
+                after[i] = wide(lines[i], after[i + 1]);
             }
-            let x0 = x;
-            while x < w && row[x as usize] {
-                x += 1;
+            let (mut before, mut end) = (NONE, 0);
+            for i in 1..n {
+                if lines[i - 1].1 > 0 {
+                    (before, end) = (wide(before, lines[i - 1]), i);
+                }
+                // (only where something starts: the empty lines before it are in neither part)
+                if lines[i].1 == 0 {
+                    continue;
+                }
+                let cost = end as u32 * (before.1 - before.0) as u32 + (n - i) as u32 * (after[i].1 - after[i].0) as u32;
+                if best.as_ref().is_none_or(|b| cost < b.0) {
+                    let (p, q) = ((a, a + end as u16), (a + i as u16, b));
+                    best = Some(if down { (cost, part(p, before), part(q, after[i])) } else { (cost, part(before, p), part(after[i], q)) });
+                }
             }
-            let run = Rect { x: x0, y, width: x - x0, height: 1 };
-            let best = (open..out.len()).map(|i| (area(&join(&out[i], &run)) as i64 - area(&out[i]) as i64, i)).min();
-            match best {
-                Some((grow, i)) if grow <= (run.width as u32 + PATCH_COST) as i64 => out[i] = join(&out[i], &run),
-                _ => out.push(run),
-            }
+        }
+        match best {
+            Some((cost, a, b)) if cost + PATCH_COST < area(&all) => todo.extend([a, b]),
+            _ => out.push(all),
         }
     }
-    // then any two that are cheaper as one, until none are
+    join(out);
+}
+
+/// The first of what any of these lines reach, and the last + 1 (as an index range of lines).
+fn reach(lines: &[(u16, u16)]) -> (u16, u16) {
+    let a = lines.iter().position(|l| l.1 > 0);
+    a.map_or((0, 0), |a| (a as u16, lines.iter().rposition(|l| l.1 > 0).unwrap_or(a) as u16 + 1))
+}
+
+/// Join any two rectangles that are cheaper as one image, until none are.
+fn join(out: &mut Vec<Rect>) {
+    let area = |r: &Rect| r.width as u32 * r.height as u32;
     let mut i = 0;
     while i < out.len() {
         let mut j = i + 1;
         let mut joined = false;
         while j < out.len() {
-            let u = join(&out[i], &out[j]);
+            let u = out[i].union(out[j]);
             if area(&u) <= area(&out[i]) + area(&out[j]) + PATCH_COST {
                 out[i] = u;
                 out.swap_remove(j);
@@ -216,6 +323,32 @@ fn hash_rect(rgb: &[u8], w3: usize, sx: (u32, u32), sy: (u32, u32)) -> u64 {
     h
 }
 
+/// A row of scene px (`src`, RGB) as the output px `x0..x1` of it: scene px `i` is the output px
+/// `runs[i]..runs[i + 1]`. `out` has room for 16 bytes more than that.
+fn widen(src: &[u8], runs: &[u32], (x0, x1): (u32, u32), out: &mut [u8]) {
+    // a px, six times over: multiplied by this
+    const SIX: u128 = 1 | 1 << 24 | 1 << 48 | 1 << 72 | 1 << 96 | 1 << 120;
+    // (the first run that ends past x0)
+    let first = runs.partition_point(|&e| e <= x0).saturating_sub(1);
+    let (mut at, all) = (0, (x1 - x0) as usize * 3);
+    for (c, &end) in src.as_chunks::<3>().0[first..].iter().zip(&runs[first + 1..]) {
+        // five px at a time, mostly once: the next run goes over what is too much
+        let px = (u32::from_le_bytes([c[0], c[1], c[2], 0]) as u128).wrapping_mul(SIX).to_le_bytes();
+        let end = (end - x0) as usize * 3;
+        loop {
+            out[at..at + 16].copy_from_slice(&px);
+            at += 15;
+            if at >= end || at >= all {
+                break;
+            }
+        }
+        if end >= all {
+            return;
+        }
+        at = end;
+    }
+}
+
 fn b64(s: &[u8]) -> String {
     const T: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
     let mut o = String::with_capacity(s.len().div_ceil(3) * 4);
@@ -250,7 +383,7 @@ impl Kitty {
             stale: vec![],
             rgb: vec![],
             row: vec![],
-            xmap: vec![],
+            runs: vec![],
             ymap: vec![],
             map_key: (0, 0, 0, 0),
             auto: auto_ok && tile == (0, 0),
@@ -336,7 +469,8 @@ impl Kitty {
         }
         // the nearest-neighbour mapping, computed once per size instead of a division per pixel
         if !scene && self.map_key != (iw, ih, cv.w, cv.h) {
-            self.xmap = (0..iw).map(|x| (x as u64 * cv.w as u64 / iw as u64) as u32).collect();
+            // (x shows scene px x * cv.w / iw: px i starts at the first x that does)
+            self.runs = (0..=cv.w as u64).map(|i| (i * iw as u64).div_ceil(cv.w as u64) as u32).collect();
             self.ymap = (0..ih).map(|y| (y as u64 * cv.h as u64 / ih as u64) as u32).collect();
             self.map_key = (iw, ih, cv.w, cv.h);
         }
@@ -431,8 +565,9 @@ impl Kitty {
             p.shown.fill(0); // (whatever was up before is covered now, and goes below)
         } else {
             p.frame = p.frame.wrapping_add(1);
-            let faint = if p.frame.is_multiple_of(PATCH_SWEEP) { 0 } else { PATCH_FAINT };
+            let exact = (p.frame % PATCH_SWEEP) as usize;
             for y in 0..h * cpy {
+                let faint = if y / cpy % PATCH_SWEEP as usize == exact { 0 } else { PATCH_FAINT };
                 let (a, b) = (&self.rgb[y * w3..(y + 1) * w3], &p.prev[y * w3..(y + 1) * w3]);
                 if a != b {
                     let row = &mut p.dirty[y / cpy * w..(y / cpy + 1) * w];
@@ -450,13 +585,14 @@ impl Kitty {
         }
         let cells = |r: &Rect| r.width as u32 * r.height as u32;
         let all = (w * h) as u32;
-        // the whole picture instead when that costs less: now, or over the frames since the last
-        // one (images that only show a cell or two any more pile up and are drawn in each frame)
+        let most = PATCH_HELD.max(all * 3);
+        if !fresh {
+            p.tidy(area.width, most);
+        }
+        // the whole picture instead when that costs less, or when the images hold too much even so
         let held: u32 = p.held.iter().sum();
-        let live = p.shown.iter().filter(|&&n| n > 0).count() as u32;
-        p.debt += live.saturating_sub(2 * p.rects.len() as u32) * PATCH_LIVE;
         let cost: u32 = p.rects.iter().map(|r| cells(r) + PATCH_SEND).sum();
-        if fresh || cost > all || p.debt > all || held > all * 3 || p.z > -1000 {
+        if fresh || cost > all || held > most / 4 * 5 || p.z > -1000 {
             p.rects.clear();
             p.rects.push(Rect { x: 0, y: 0, width: area.width, height: area.height });
         }
@@ -498,15 +634,28 @@ impl Kitty {
         self.placed |= ok;
         self.tiles[0].sent |= ok;
         if whole && ok {
-            p.debt = 0;
-            for i in 0..p.shown.len() {
-                if p.shown[i] == 0 && p.held[i] > 0 {
-                    write!(out, "\x1b_Ga=d,d=I,i={},q=2\x1b\\", self.tile_id(i as u32))?;
-                    p.held[i] = 0;
-                }
+            p.debt.fill(0);
+        }
+        // what newer ones have covered goes
+        for i in 0..p.shown.len() {
+            if p.shown[i] == 0 && p.held[i] > 0 {
+                write!(out, "\x1b_Ga=d,d=I,i={},q=2\x1b\\", self.tile_id(i as u32))?;
+                p.held[i] = 0;
             }
         }
         Ok(())
+    }
+
+    /// The cells of the picture that were found changed in the last frame (tests).
+    #[cfg(test)]
+    pub fn changed(&self) -> &[bool] {
+        self.patch.as_ref().map_or(&[], |p| &p.dirty)
+    }
+
+    /// How many images are up, covered or not (tests).
+    #[cfg(test)]
+    pub fn up(&self) -> usize {
+        self.placed_ids().len()
     }
 
     /// Every image id on screen.
@@ -529,7 +678,7 @@ impl Kitty {
         let name = format!("/rootop-{}-{}-{}", std::process::id(), id, self.seq % 1_000_000);
         let cname = CString::new(name.clone()).unwrap();
         let w3 = cv.w as usize * 3;
-        self.row.resize(tw as usize * 3, 0);
+        self.row.resize(tw as usize * 3 + 16, 0); // (and room past the end: see `widen`)
         unsafe {
             let fd = libc::shm_open(cname.as_ptr(), libc::O_CREAT | libc::O_EXCL | libc::O_RDWR, 0o600 as libc::c_uint);
             if fd < 0 {
@@ -550,23 +699,19 @@ impl Kitty {
             // nearest-neighbour upscale with the picture's global mapping: one source row is built
             // once and copied for each output row it covers
             let mut last_sy = u32::MAX;
-            for y in 0..th as usize {
+            for (y, line) in dst.chunks_exact_mut(tw as usize * 3).enumerate() {
                 let sy = if scene { y as u32 } else { self.ymap[gy0 as usize + y] };
                 if sy != last_sy {
                     let base = sy as usize * w3;
                     let src = &self.rgb[base..base + w3];
                     if scene {
-                        self.row.copy_from_slice(&src[..tw as usize * 3]);
+                        self.row[..tw as usize * 3].copy_from_slice(&src[..tw as usize * 3]);
                     } else {
-                        let xs = &self.xmap[gx0 as usize..gx0 as usize + tw as usize];
-                        for (d, &sx) in self.row.as_chunks_mut::<3>().0.iter_mut().zip(xs) {
-                            let i = sx as usize * 3;
-                            *d = [src[i], src[i + 1], src[i + 2]];
-                        }
+                        widen(src, &self.runs, (gx0, gx0 + tw), &mut self.row);
                     }
                     last_sy = sy;
                 }
-                dst[y * tw as usize * 3..(y + 1) * tw as usize * 3].copy_from_slice(&self.row);
+                line.copy_from_slice(&self.row[..line.len()]);
             }
             libc::munmap(map, size);
         }

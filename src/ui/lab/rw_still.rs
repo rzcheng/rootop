@@ -147,14 +147,14 @@ impl Sc {
     /// The flask: returns where its surface is (std px).
     fn rw_flask(&mut self, s: &StillAt, m: &Mach, t: f32, one: f32) -> f32 {
         let d = &m.day; let ((fx, fy), (rx, ry)) = (s.f, s.r); let hd = self.k == 2; let f = m.tok_f.clamp(0.0, 1.0); let lv = fy + ry * 0.92 - f * ry * 1.62; let bot = fy + ry; let busy = (d.drops() / 3.0) as f32; let wall = 1.0 - 1.0 / rx.max(ry) * (0.5 + one * 0.5);
-        self.ell(fx, fy, rx, ry, &|nx, ny, q, gx, gy| { if q > wall { return None; } let (x, y) = (nx * rx, fy + ny * ry);
+        self.on_step(SLOT_FLASK, 10.0, ((fx - rx) as i32 - 2, (fy - ry) as i32 - 2, (fx + rx) as i32 + 3, (fy + ry) as i32 + 3), |sc| sc.ell(fx, fy, rx, ry, &|nx, ny, q, gx, gy| { if q > wall { return None; } let (x, y) = (nx * rx, fy + ny * ry);
             let s = lv + ((x * 0.7 + t * 2.0).sin() * 0.5 + (x * 0.33 - t * 1.3).sin() * 0.4) * one * 1.2; if y < s { return if f > 0.0 && (nx + 0.45).hypot(ny + 0.5) < 0.16 { Some(hx(0x9cb8dc)) } else { None }; }
             // the layers lie in it, their edges rocking; the light gathers low on the far side
             let v = (bot - y + 0.5 * (x * 0.5 + t * 0.8).sin() * one) / (bot - lv).max(0.1); let (body, light) = d.layer(None, v.clamp(0.0, 0.999));
             let l = -nx * 0.5 + 0.25 * ny + 1.15 * (1.0 - ((nx - 0.35) / 0.55).hypot((ny - 0.55) / 0.35)).max(0.0); let mut c = if l > 0.42 { light } else if l > 0.0 { mix(body, light, 0.45) } else if l > -0.4 { body } else { mix(body, hx(0x0c0a1c), 0.3) };
             let d0 = y - s; if d0 < one * 1.1 { c = mix(light, WHITE, 0.6); } else if d0 < 1.0 + one { c = mix(c, light, 0.6); }
             let z = (x * 0.8 + t * 1.1 + (y * 0.9 - t * 0.7).sin()).sin() + (x * 0.43 - t * 0.8).sin(); if z > 1.45 { c = mix(c, WHITE, 0.22); }
-            if hd && q > wall - 0.09 { c = mix(c, hx(0x0c0a1c), 0.22); } let _ = (gx, gy); Some(c) });
+            if hd && q > wall - 0.09 { c = mix(c, hx(0x0c0a1c), 0.22); } let _ = (gx, gy); Some(c) }));
         if !self.calm && f > 0.02 { let k = self.k as f32; for j in 0..5 + (busy * 5.0) as i32 { let per = 1.5 + 1.2 * hsh(j, 471) as f64; let u = (self.t / per + hsh(j, 472) as f64).fract() as f32; let y = bot - 1.5 - u * (bot - lv - 1.5); if rx >= 10.5 && (y - fy - 0.5).abs() < 3.5 { continue; } // (behind the count)
             let hw = rx * (1.0 - ((y - fy) / ry).powi(2)).max(0.0).sqrt() - 2.0; let x = fx + (hsh(j, 473) * 2.0 - 1.0) * hw.max(0.0) * 0.8 + (u * 9.0 + j as f32).sin() * 0.5;
             self.cv.blend((x * k) as i32, (y * k) as i32, hx(0xf0fffa), 0.75 * (u * 5.0).min(1.0) * ((1.0 - u) * 5.0).min(1.0)); } }

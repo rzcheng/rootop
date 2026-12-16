@@ -111,8 +111,8 @@ impl Sc {
         // what is only a cache; then empty glass
         const SAP: [(Rgb, Rgb); 4] = [(hx(0x3c7a34), hx(0x9ad86a)), (hx(0x1f6f74), hx(0x6cd0c8)), (hx(0x5a4596), hx(0xb49cf0)), (hx(0x3c4c66), hx(0x8ca4c8))];
         let mut cut = [x1 as f32; 5]; for j in 0..4 { cut[j + 1] = cut[j] - m.parts[j] / m.mem_tot.max(1.0) * len; } let beat = if self.calm { 0.0 } else { (self.t * 3.0).sin() as f32 };
-        self.each((cut[4].max(x0 as f32) as i32, y - 2, x1, y + 6), |p, x, py, gx, gy| {
-            let v = py - (y + Self::vein_bend(x as i32)) as f32; if !(0.0..4.0).contains(&v) { return; } let Some(j) = (0..4).find(|&j| x >= cut[j + 1]) else { return }; let (body, light) = SAP[j];
+        self.on_step(SLOT_VEIN, 10.0, (x0, y - 3, x1, y + 7), |s| { let bends: Vec<f32> = (0..=x1).map(|x| (y + Self::vein_bend(x)) as f32).collect(); s.each((cut[4].max(x0 as f32) as i32, y - 2, x1, y + 6), |p, x, py, gx, gy| {
+            let v = py - bends[x as usize]; if !(0.0..4.0).contains(&v) { return; } let Some(j) = (0..4).find(|&j| x >= cut[j + 1]) else { return }; let (body, light) = SAP[j];
             // (round in its glass; slow threads run through it, the squeezed part in tight coils)
             let mut c = if v < one { light } else if v < 1.0 + one * 0.5 { mix(body, light, 0.45) } else if v > 4.0 - one * 1.5 { mix(body, hx(0x0a0c14), 0.45) } else { mix(body, hx(0x0a0c14), 0.12 * v / 4.0) };
             let run = if j == 2 { (x * 1.9 + v * 1.6 + t * 1.2).sin() } else { (x * 0.33 + t * 1.4 + (v * 1.3 + x * 0.11).sin()).sin() + 0.35 * (hsh(gx / 3, gy) - 0.5) }; if run > if j == 2 { 0.75 } else { 0.97 } { c = mix(c, light, 0.28); }
@@ -120,7 +120,7 @@ impl Sc {
             if sq > 0.01 { let w = (0.5 + 0.5 * (x * 0.09 + t * 2.2).sin()).powi(2); c = mix(c, if v < 1.0 { hx(0xff9ab4) } else { hx(0xc83c66) }, sq * (0.2 + 0.45 * w + 0.06 * beat)); }
             // where one part ends and the next begins: a bright skin
             if x - cut[j + 1] < one * 1.01 { c = mix(light, WHITE, 0.4); }
-            *p = c; });
+            *p = c; }); });
         if !self.calm { let k = self.k as f32; for i in 0..rw.w / 18 { let per = 9.0 + 6.0 * hsh(i, 481) as f64; let u = (self.t / per + hsh(i, 482) as f64).fract() as f32; let x = x1 as f32 - (hsh(i, 483) * len * 0.9) - u * 14.0; if x <= cut[4] + 1.0 { continue; } let y = (y + Self::vein_bend(x as i32)) as f32 + 1.2 + 1.8 * hsh(i, 484); self.cv.blend((x * k) as i32, (y * k) as i32, hx(0xf0fff0), 0.5 * (u * 6.0).min(1.0) * ((1.0 - u) * 6.0).min(1.0)); } }
         self.stamp(roots);
         // pressure: the valve by the tree hisses when it climbs

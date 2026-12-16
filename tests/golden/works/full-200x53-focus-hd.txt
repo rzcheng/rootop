@@ -51,4 +51,4 @@
                                                                                                                                                                           demo-lab 4.1M  │544cdb72a9e54b4d
                                                                                                                                    0        6         13      18  │2eeeedb957d2f753
  swap 1.7/4G        cpu 54% · load 9.8 · 645 procs  8P 4E                                                                gpu 43%   tokens by the hour 187k/min peak 3.7M                    $104 today  │8923952ef2946aaf
-art 800x416 at 0,1 200x52 cells: e93ba41a3d5aa140
+art 800x416 at 0,1 200x52 cells: 2fa25440c151d780

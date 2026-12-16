@@ -38,7 +38,7 @@ const INK: Rgb = hex(0x241a14);
 type Inside = (i32, i32, i32, i32);
 
 /// Which side of its worker a tag is on.
-#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+#[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
 enum Side {
     /// over the head, a string down to it at this standard px
     Over(i32),
@@ -49,7 +49,7 @@ enum Side {
 }
 
 /// Where a tag goes: its first cell, its row, its words.
-#[derive(Clone, PartialEq, Debug)]
+#[derive(Clone, PartialEq, Hash, Debug)]
 struct Place {
     x0: i32,
     row: i32,
@@ -351,14 +351,10 @@ fn solve(map: &Map, who: &[&Who], was: &[Option<&Place>], line: bool) -> Vec<Opt
     let never = opts.iter().enumerate().filter(|(_, v)| v.iter().all(|(_, p)| p.hangs())).fold(0, |m, (k, _)| m | (1u64 << k));
     let mut best = vec![Way { cost: 0.0, got: vec![], hung: 0, own: 0 }];
     for (k, &i) in order.iter().enumerate() {
-        let mut next: Vec<Way> = vec![];
-        for w in &best {
-            let with = |o: Option<usize>, cost: f32, hung: u64, own: u64| Way {
-                cost: w.cost + cost,
-                got: w.got.iter().copied().chain([o]).collect(),
-                hung: w.hung | hung,
-                own: w.own | own,
-            };
+        // (each way on: what it costs, from which of the best, with which place, over whom, its own)
+        let mut next: Vec<(f32, usize, Option<usize>, u64, u64)> = vec![];
+        for (b, w) in best.iter().enumerate() {
+            let with = |o: Option<usize>, cost: f32, hung: u64, own: u64| (w.cost + cost, b, o, w.hung | hung, w.own | own);
             next.push(with(None, who[i].worth, 0, 0));
             let set: Vec<&Place> = w.got.iter().enumerate().filter_map(|(j, o)| o.map(|o| &opts[j][o].1)).collect();
             for (o, (pc, p)) in opts[k].iter().enumerate() {
@@ -373,10 +369,12 @@ fn solve(map: &Map, who: &[&Who], was: &[Option<&Place>], line: bool) -> Vec<Opt
         }
         // (a tag over another's head is wrong once it is known where theirs is: so far, or never)
         let known = never | ((2u64 << k) - 1);
-        let all = |w: &Way| w.cost + MISLEADS * (w.hung & !w.own & known).count_ones() as f32;
+        let all = |w: &(f32, usize, Option<usize>, u64, u64)| w.0 + MISLEADS * (w.3 & !w.4 & known).count_ones() as f32;
         next.sort_by(|a, b| all(a).total_cmp(&all(b)));
         next.truncate(WIDE);
-        best = next;
+        let on =
+            |(cost, b, o, hung, own): (f32, usize, Option<usize>, u64, u64)| Way { cost, got: best[b].got.iter().copied().chain([o]).collect(), hung, own };
+        best = next.into_iter().map(on).collect();
     }
     let Way { mut got, mut own, .. } = best.swap_remove(0);
     // (whatever would still be read as another's goes, the least useful first)
@@ -389,6 +387,27 @@ fn solve(map: &Map, who: &[&Who], was: &[Option<&Place>], line: bool) -> Vec<Opt
         out[order[k]] = o.map(|o| opts[k][o].1.clone());
     }
     out
+}
+
+/// All that [`solve`] goes by in one room: those in it and where their tags were, what is marked
+/// on its rows, and the faces near enough to be taken for one of theirs.
+fn room_key(map: &Map, here: &[&Who], was: &[Option<&Place>], line: bool) -> u64 {
+    let mut h = std::collections::hash_map::DefaultHasher::new();
+    (map.w, line, was).hash(&mut h);
+    here.iter().for_each(|q| (&q.id, q.x, q.y, q.hw, q.tall, q.top, q.room, (q.line, q.low), q.worth.to_bits(), &q.names).hash(&mut h));
+    let (rx0, ceil, rx1, floor) = here[0].room;
+    let long = here.iter().flat_map(|q| &q.names).map(|n| n.chars().count() as i32).max().unwrap_or(0);
+    // (the picked one's may go past the wall, see `places`)
+    let past = if here.iter().any(|q| q.worth >= PICKED) { 14 } else { 0 };
+    let (x0, x1) = ((rx0.div_euclid(2) - 2).clamp(0, map.w), (rx1.div_euclid(2) + 3 + past).clamp(0, map.w));
+    for y in (ceil.div_euclid(4) - 2).clamp(0, map.h)..(floor.div_euclid(4) + 4).clamp(0, map.h) {
+        map.cells[(y * map.w + x0) as usize..(y * map.w + x1) as usize].hash(&mut h);
+    }
+    // (a tag is at most its own length and its worker's height from their face)
+    let far = here.iter().map(|q| (long as f32).hypot((floor - q.y + q.tall) as f32) as i32 + 12).max().unwrap_or(0);
+    let near = |f: (i32, i32)| (rx0 - far..=rx1 + far).contains(&f.0) && (ceil - far..=floor + far).contains(&f.1);
+    map.faces.iter().filter(|f| near(f.0)).for_each(|f| f.hash(&mut h));
+    h.finish()
 }
 
 /// A tag on the picture.
@@ -410,6 +429,8 @@ struct Tag {
 pub struct Tags {
     on: Vec<Tag>,
     key: u64,
+    /// each room's places, and what they came from (see [`room_key`])
+    rooms: Vec<(u64, Vec<Option<Place>>)>,
     t: Option<f64>,
     /// last frame's words and where they were (cells: first, row, how many), for the tests
     #[cfg(test)]
@@ -534,9 +555,18 @@ pub fn draw(p: &mut Pen, px: &mut Px, f: &Frame, live: &rw::Live, tags: &mut Tag
         // (top down: a tag under someone's feet is close over the room below)
         rooms.sort_by_key(|r| (r.1, r.0));
         rooms.dedup();
+        // (a room nothing has changed in keeps its places: mostly one of them does change)
+        let solved = std::mem::take(&mut tags.rooms);
         for r in rooms {
             let here: Vec<&Who> = who.iter().filter(|q| q.room == r).collect();
-            let place = |line: bool| solve(&map, &here, &here.iter().map(|q| old(&q.id).map(|g| &g.at)).collect::<Vec<_>>(), line);
+            let was: Vec<Option<&Place>> = here.iter().map(|q| old(&q.id).map(|g| &g.at)).collect();
+            let mut place = |line: bool| {
+                let key = room_key(&map, &here, &was, line);
+                let got = solved.iter().find(|s| s.0 == key).map_or_else(|| solve(&map, &here, &was, line), |s| s.1.clone());
+                debug_assert_eq!(got, solve(&map, &here, &was, line), "a room's key misses something");
+                tags.rooms.push((key, got.clone()));
+                got
+            };
             let mut got = place(true);
             // (the line at the porch is named whole or not at all: each has its number, and the list
             // says whose it is; two names of six would only look like a choice)

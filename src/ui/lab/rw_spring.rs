@@ -73,11 +73,24 @@ impl Sc {
     }
     /// The water's surface over rows `y0..y1` (std px): `a` how much of what is under it it hides,
     /// at the top and at the bottom of them.
-    fn rw_water(&mut self, q: &Rm4, (y0, y1): (i32, i32), a: (f32, f32)) {
+    fn rw_water(&mut self, slot: usize, q: &Rm4, (y0, y1): (i32, i32), a: (f32, f32)) {
+        // (its colours are kept from step to step; what lies under it shows through a little)
+        let (k, w) = (self.k, self.cv.w); let (x0, n) = ((q.x0 + 3) * k, ((q.x1 - q.x0 - 6) * k) as usize);
+        if self.steps.len() <= slot { self.steps.resize_with(slot + 1, Step::default); }
+        let mut st = std::mem::take(&mut self.steps[slot]);
+        let at = Some((((self.t * 10.0).floor() as i64) << 32 | self.nf.to_bits() as i64, [x0, y0 * k, x0 + n as i32, y1 * k]));
+        if st.at != at { st.at = at; st.out.clear(); self.rw_water_step(q, (y0, y1), &mut st.out); }
+        for (gy, row) in (y0 * k..y1 * k).zip(st.out.chunks(n)) {
+            let y = (gy as f32 + 0.5) / k as f32; let al = a.0 + (a.1 - a.0) * ((y - y0 as f32) / (y1 - y0) as f32);
+            let o = (gy * w + x0) as usize; for (p, c) in self.cv.px[o..o + n].iter_mut().zip(row) { *p = mix(*p, *c, al); }
+        }
+        self.steps[slot] = st;
+    }
+    fn rw_water_step(&self, q: &Rm4, (y0, y1): (i32, i32), out: &mut Vec<Rgb>) {
         let (x0, x1, f) = (q.x0 + 3, q.x1 - 3, q.fy); let k = self.k; let kf = k as f32; let t = ((self.t * 10.0).floor() / 10.0) as f32;
-        let (far, near) = ((f + WATER.0) as f32, (f + WATER.2) as f32); let (lamp, fall) = (q.x0 as f32 + 8.5, fall_x(q) as f32); let nf = self.nf; let w = self.cv.w;
+        let (far, near) = ((f + WATER.0) as f32, (f + WATER.2) as f32); let (lamp, fall) = (q.x0 as f32 + 8.5, fall_x(q) as f32); let nf = self.nf;
         for gy in y0 * k..y1 * k {
-            let y = (gy as f32 + 0.5) / kf; let d = ((y - far) / (near - far)).clamp(0.0, 1.0); let al = a.0 + (a.1 - a.0) * ((y - y0 as f32) / (y1 - y0) as f32);
+            let y = (gy as f32 + 0.5) / kf; let d = ((y - far) / (near - far)).clamp(0.0, 1.0);
             // (nearer water: longer waves; each row has its own phase, so they lie in streaks)
             let (fa, fb) = (1.05 - 0.45 * d, 0.41 - 0.17 * d); let ry = gy - f * k; let (pa, pb) = (t * 1.5 + hsh(ry, 86) * 6.3, -t * 1.0 + hsh(ry, 87) * 6.3); let base = d * 3.2 + 0.6;
             for gx in x0 * k..x1 * k {
@@ -89,7 +102,7 @@ impl Sc {
                 let c = if g > 1.78 { if lit > 0.2 { hx(0xfff4e4) } else { FOAM } } else { let i = (lvl as usize).min(3); mix(POOL[i], POOL[i + 1], lvl - i as f32) };
                 // (at night it keeps a little light of its own)
                 let c = if nf > 0.0 { mix(c, hx(0x7af0e4), 0.14 * nf) } else { c };
-                let p = &mut self.cv.px[(gy * w + gx) as usize]; *p = mix(*p, c, al);
+                out.push(c);
             }
         }
     }
@@ -111,7 +124,7 @@ impl Sc {
                 if v > 1.15 { a * (1.0 - ((y - y0 as f32) / (y1 - y0) as f32 - 0.3).abs()) } else { 0.0 }
             });
         }
-        self.rw_water(q, (f + WATER.0, f + WATER.1), (0.95, 0.95));
+        self.rw_water(SLOT_POOL, q, (f + WATER.0, f + WATER.1), (0.95, 0.95));
         // the fall: a ribbon that widens as it drops and frays at its edges, with strands that
         // run down it, faster the lower they are
         let tall = (foot - top) as f32;
@@ -133,7 +146,7 @@ impl Sc {
     /// In front of them: the near water over their laps, the rings round them, the duck, steam.
     fn rw_spring_front(&mut self, q: &Rm4, cx: &Cx) {
         let (x0, x1, f) = (q.x0, q.x1, q.fy); let t = self.t; let one = 1.0 / self.k as f32; let box_ = (x0 + 3, x1 - 3, f + WATER.1, f + WATER.2);
-        self.rw_water(q, (f + WATER.1, f + WATER.2), (0.62, 0.93));
+        self.rw_water(SLOT_SHORE, q, (f + WATER.1, f + WATER.2), (0.62, 0.93));
         // whoever is in it: a bright line where the water meets them, and rings (a wake, walking)
         for (i, a) in cx.ats.iter().enumerate() {
             if a.st == St::Out || a.x < x0 as f32 || a.x > x1 as f32 || (a.y - f as f32).abs() > 2.5 { continue; }

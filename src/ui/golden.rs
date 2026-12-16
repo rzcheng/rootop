@@ -457,6 +457,81 @@ fn profile() {
     }
 }
 
+/// What the Works sends (ignored): for each size and look the cells that change a frame, the cells
+/// sent for them and in how many images, and a map of how often each cell changes (0 to 9: tenths
+/// of the frames; a dot: never). `WORKS_HOUR=h` sets the hour, `WORKS_SECS=s` how long.
+/// `cargo test --release golden::works_churn -- --ignored --nocapture`
+#[test]
+#[ignore]
+fn works_churn() {
+    let num = |k: &str, d: f64| std::env::var(k).ok().and_then(|v| v.parse().ok()).unwrap_or(d);
+    let (hour, secs) = (num("WORKS_HOUR", 13.0), num("WORKS_SECS", 20.0));
+    for (cols, rows, hd) in [(200u16, 53u16, true), (200, 53, false), (120, 38, true)] {
+        DEMO.store(true, std::sync::atomic::Ordering::Relaxed);
+        let mut app = App::new(Config::default(), Some(8));
+        app.view = WORKS;
+        app.caps = kitty::Caps { graphics: true, cell_w: 14, cell_h: 34, hd };
+        app.term = (cols, rows);
+        let mut term = Terminal::new(ratatui::backend::TestBackend::new(cols, rows)).unwrap();
+        let mut kg = kitty::Kitty::patched(app.caps, 7391);
+        let (base, fps, warm) = (when_at(hour), 24.0, 8.0);
+        let (mut next_tick, mut n) = (0.0, 0usize);
+        let (mut dirty, mut sent, mut imgs, mut whole, mut up) = (0usize, 0usize, 0usize, 0usize, 0usize);
+        let mut often = vec![0u32; cols as usize * rows as usize];
+        let (mut cpu, mut kcpu) = (0.0, 0.0);
+        for k in 0..((secs + warm) * fps) as usize {
+            app.t = k as f64 / fps;
+            if app.t >= next_tick - 1e-9 {
+                let when = base + app.t;
+                sim_tick(&mut app, cols, when);
+                next_tick += if app.m.ticks == 1 { 0.7 } else { app.tick_secs };
+            }
+            app.ease((1.0 / fps) as f32);
+            app.garden_rect = None;
+            let c0 = thread_cpu();
+            term.draw(|f| views::draw(f, &mut app)).unwrap();
+            let c1 = thread_cpu();
+            let r = app.works.art_at.expect("the scene");
+            let mut sink = vec![];
+            kg.show(&mut sink, &app.works.art, r).unwrap();
+            let c2 = thread_cpu();
+            unlink_sent(&sink);
+            if app.t < warm {
+                continue;
+            }
+            up += kg.up();
+            (n, cpu, kcpu) = (n + 1, cpu + c1 - c0, kcpu + c2 - c1);
+            for (o, d) in often.iter_mut().zip(kg.changed()) {
+                *o += *d as u32;
+                dirty += *d as usize;
+            }
+            let s = String::from_utf8_lossy(&sink).to_string();
+            for p in s.split("a=T,").skip(1) {
+                let f = |k: &str| p.split([',', ';']).find_map(|f| f.strip_prefix(k)).and_then(|v| v.parse::<usize>().ok()).unwrap_or(0);
+                let cells = f("c=") * f("r=");
+                sent += cells;
+                imgs += 1;
+                whole += (cells == r.width as usize * r.height as usize) as usize;
+            }
+        }
+        let f = n as f64;
+        println!(
+            "CHURN {cols}x{rows} {} {hour} h: changed {:.0} cells a frame, sent {:.0} in {:.1} images ({whole} whole in {n} frames), {:.0} up, term {:.1} ms; draw {:.2} ms, send {:.2} ms",
+            if hd { "HD" } else { "std" },
+            dirty as f64 / f,
+            sent as f64 / f,
+            imgs as f64 / f,
+            up as f64 / f,
+            1.9 + (0.03 * up as f64 + 0.05 * imgs as f64 + 0.0015 * sent as f64) / f,
+            cpu / f * 1e3,
+            kcpu / f * 1e3
+        );
+        for row in often.chunks(cols as usize).take(rows as usize - 1) {
+            println!("{}", row.iter().map(|&c| if c == 0 { '.' } else { char::from(b'0' + (c as usize * 10 / n).min(9) as u8) }).collect::<String>());
+        }
+    }
+}
+
 /// Remove the shared-memory objects named in kitty output (no terminal reads them in tests).
 fn unlink_sent(out: &[u8]) {
     const T: &str = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
