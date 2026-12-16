@@ -30,7 +30,7 @@ use ratatui::layout::Rect;
 
 /// Seconds: to a new place, in from afar (or off), a new thing coming up, a state's change, and
 /// one drawing turning into another.
-const GLIDE: f64 = 3.0;
+const GLIDE: f64 = 4.0;
 const DRIFT: f64 = 7.0;
 const GROW: f64 = 1.5;
 const TURN: f64 = 0.9;
@@ -41,7 +41,9 @@ const DOWN: f32 = 0.90;
 const GONE: f32 = 1.22;
 /// A second balloon waits so long after the last, and so long after the last to the same island.
 const NEXT: f64 = 3.5;
-const SAME: f64 = 7.0;
+const SAME: f64 = 11.0;
+/// no balloon waits longer than this for its turn
+const WAIT: f64 = 60.0;
 /// A whale comes by so often.
 const WHALE: f64 = 260.0;
 
@@ -113,6 +115,8 @@ struct Isle {
     x: Ease,
     y: Ease,
     g: Ease,
+    /// its rock's depth, for what hangs from it
+    d: Ease,
     /// here (0 in the far haze, coming or going)
     here: Ease,
     gone: bool,
@@ -132,6 +136,8 @@ struct Isle {
     seen: f64,
     pic: Option<Picture>,
     was: Option<(Picture, f64)>,
+    /// where its sign was drawn last
+    plate: Option<Rect>,
 }
 
 /// Finished work on its way.
@@ -175,6 +181,7 @@ impl Isle {
             x: Ease::at(slot.x),
             y: Ease::at(slot.y),
             g: Ease::at(slot.g),
+            d: Ease::at(slot.d),
             here: Ease::at(1.0),
             gone: false,
             w: Ease::at(wide(&slot, g.done)),
@@ -190,6 +197,7 @@ impl Isle {
             seen: g.fins.first().map_or(0.0, |f| f.end),
             pic: None,
             was: None,
+            plate: None,
         };
         for (e, t) in s.grown.iter_mut().zip(&THINGS) {
             e.set((t.from <= g.done) as i32 as f32);
@@ -227,12 +235,12 @@ impl Isle {
     }
     fn to(&mut self, slot: Slot, t: f64, snap: bool) {
         if snap {
-            for (e, v) in [(&mut self.x, slot.x), (&mut self.y, slot.y), (&mut self.g, slot.g)] {
+            for (e, v) in [(&mut self.x, slot.x), (&mut self.y, slot.y), (&mut self.g, slot.g), (&mut self.d, slot.d)] {
                 e.set(v);
             }
             self.was = None;
         } else if self.slot != slot {
-            for (e, v) in [(&mut self.x, slot.x), (&mut self.y, slot.y), (&mut self.g, slot.g)] {
+            for (e, v) in [(&mut self.x, slot.x), (&mut self.y, slot.y), (&mut self.g, slot.g), (&mut self.d, slot.d)] {
                 e.go(v, t, GLIDE);
             }
         }
@@ -283,9 +291,8 @@ pub fn draw(p: &mut Pen, cv: &mut Canvas, f: &Frame, st: &mut State, out: &mut O
         floor: f.floor as f32,
         k: f.k,
     };
-    let slots = settle(f, st, &room, snap, out);
+    settle(f, st, &room, snap, out);
     update(f, st, snap, dt);
-    let _ = slots;
     // ---------- the pictures: all that are missing, and of those in an old light one a frame
     let light = light_key(f.l);
     let mut old = 1;
@@ -332,8 +339,13 @@ pub fn draw(p: &mut Pen, cv: &mut Canvas, f: &Frame, st: &mut State, out: &mut O
     {
         taken.push(c);
     }
+    for s in st.isles.iter().filter(|s| s.gone) {
+        if let Some(r) = s.plate {
+            plaque(cv, f.k, r, mix(hx(0x3a2a1e), hue(s.hue).1, 0.5), (s.here.get(t) * 1.6 - 0.6).max(0.0));
+        }
+    }
     for (pi, g) in f.b.plots.iter().enumerate() {
-        if let Some(s) = st.isles.iter().find(|s| s.name == g.name && !s.gone) {
+        if let Some(s) = st.isles.iter_mut().find(|s| s.name == g.name && !s.gone) {
             sign(p, cv, f, s, pi, out);
         }
     }
@@ -348,7 +360,7 @@ pub fn draw(p: &mut Pen, cv: &mut Canvas, f: &Frame, st: &mut State, out: &mut O
 }
 
 /// Who has an island, and where it goes.
-fn settle(f: &Frame, st: &mut State, room: &Room, snap: bool, out: &mut Out) -> usize {
+fn settle(f: &Frame, st: &mut State, room: &Room, snap: bool, out: &mut Out) {
     let (t, plots) = (f.t, &f.b.plots);
     let slots = place::place(plots.len(), room);
     // no room for all: those who wait for you first, then as they came
@@ -390,7 +402,6 @@ fn settle(f: &Frame, st: &mut State, room: &Room, snap: bool, out: &mut Out) -> 
             st.isles.push(s);
         }
     }
-    slots.len()
 }
 
 /// What changed on them since the last frame.
@@ -408,10 +419,15 @@ fn update(f: &Frame, st: &mut State, snap: bool, dt: f64) {
             for x in new.into_iter().rev() {
                 let last = st.flights.iter().map(|q| q.t0).fold(f64::NEG_INFINITY, f64::max);
                 let same = st.flights.iter().filter(|q| q.to == s.name).map(|q| q.t0).fold(f64::NEG_INFINITY, f64::max);
+                let t0 = t.max(last + NEXT).max(same + SAME);
+                // (on a very busy day the last of a long queue just counts)
+                if t0 > t + WAIT {
+                    continue;
+                }
                 let who = x.who.map_or("a finished turn", |i| f.b.agents[i].name.as_str());
                 st.flights.push(Flight {
                     to: s.name.clone(),
-                    t0: t.max(last + NEXT).max(same + SAME),
+                    t0,
                     dur: (17.0 + f.ground as f64 * 0.09).min(36.0),
                     says: format!("\u{2713} {}", crate::tokens::peek::one_line(who, 26)),
                     label: Ease::at(0.0),
@@ -458,8 +474,11 @@ fn island(cv: &mut Canvas, f: &Frame, s: &Isle, i: usize) {
     let a = s.here.get(t);
     let k = f.k as f32;
     let (x, y, g) = (s.x.get(t), s.y.get(t), s.g.get(t));
-    let bob = if f.calm || s.slot.say == Say::Rock { 0.0 } else { ((t * 0.5 + i as f64 * 1.7).sin() * 0.9) as f32 };
-    let (ox, oy) = ((x * k).round(), ((y + bob) * k).round());
+    // (up and down by an HD px or two, each at its own time; a whole standard px would be a jolt)
+    let turn = (i % 4) as f64 + i as f64 / f.b.plots.len().max(1) as f64;
+    let still = f.calm || f.k == 1 || s.slot.say == Say::Rock;
+    let bob = if still { 0.0 } else { ((t * 0.5 + turn * std::f64::consts::FRAC_PI_2).sin() * 1.06) as f32 };
+    let (ox, oy) = ((x * k).round(), (y * k).round() + (bob * k).round());
     let sc = g * k / 2.0;
     let form = s.form(t);
     let grown = s.grown.map(|e| e.pop(t).max(0.0));
@@ -568,9 +587,27 @@ fn len(s: &str) -> i32 {
     s.chars().count() as i32
 }
 
+/// A dark board over the cells `r`, its rim in `rim`, its corners off.
+fn plaque(cv: &mut Canvas, k: i32, r: Rect, rim: Rgb, a: f32) {
+    let (x0, y0) = (r.x as i32 * 2 * k, r.y as i32 * 4 * k);
+    let (x1, y1) = (x0 + r.width as i32 * 2 * k, y0 + r.height as i32 * 4 * k);
+    for yy in y0 - k..y1 + k {
+        for xx in x0..x1 {
+            if cv.ok(xx, yy) {
+                let edge = yy < y0 || yy >= y1 || xx < x0 + k || xx >= x1 - k;
+                // (its corners off)
+                if edge && (xx < x0 + k || xx >= x1 - k) && (yy < y0 || yy >= y1) {
+                    continue;
+                }
+                if edge { cv.blend(xx, yy, rim, a) } else { cv.blend(xx, yy, hx(0x171310), 0.90 * a) }
+            }
+        }
+    }
+}
+
 /// A project's sign under its island, on two ropes (in a low sky: on the rock). A click on it
 /// picks who waits there longest, else its first agent.
-fn sign(p: &mut Pen, cv: &mut Canvas, f: &Frame, s: &Isle, pi: usize, out: &mut Out) {
+fn sign(p: &mut Pen, cv: &mut Canvas, f: &Frame, s: &mut Isle, pi: usize, out: &mut Out) {
     let (g, k, t) = (&f.b.plots[pi], f.k, f.t);
     let tint = hue(g.hue).1;
     let (cx, cy, gs) = (s.x.get(t), s.y.get(t), s.g.get(t));
@@ -597,7 +634,7 @@ fn sign(p: &mut Pen, cv: &mut Canvas, f: &Frame, s: &Isle, pi: usize, out: &mut 
             (if say == Say::Rock { s.slot.cols } else { w.min(s.slot.cols) }, 1, r)
         }
     };
-    let form = s.form(t);
+    let form = Form { d: s.d.get(t), ..s.form(t) };
     let y = match say {
         Say::Rock => (cy / 4.0).round() as i32,
         _ => ((cy + below(form.d) * gs / 2.0 + 2.5) / 4.0).ceil() as i32,
@@ -608,7 +645,7 @@ fn sign(p: &mut Pen, cv: &mut Canvas, f: &Frame, s: &Isle, pi: usize, out: &mut 
     let w = s.need.get(t).min(1.0);
     let beat = if f.calm { 1.0 } else { 0.72 + 0.28 * (t * 2.6).sin() as f32 };
     let rim = mix(mix(hx(0x3a2a1e), tint, 0.5), AMBER, w * beat);
-    let (x0, y0, x1, y1) = (x * 2 * k, y * 4 * k, (x + wc) * 2 * k, (y + rows) * 4 * k);
+    let y0 = y * 4 * k;
     if say != Say::Rock {
         // (from the rock, not past it)
         let hw = form.w * gs / 2.0;
@@ -629,19 +666,9 @@ fn sign(p: &mut Pen, cv: &mut Canvas, f: &Frame, s: &Isle, pi: usize, out: &mut 
             }
         }
     }
-    for yy in y0 - k..y1 + k {
-        for xx in x0..x1 {
-            if cv.ok(xx, yy) {
-                let edge = yy < y0 || yy >= y1 || xx < x0 + k || xx >= x1 - k;
-                // (its corners off)
-                if edge && (xx < x0 + k || xx >= x1 - k) && (yy < y0 || yy >= y1) {
-                    continue;
-                }
-                if edge { cv.blend(xx, yy, rim, a) } else { cv.blend(xx, yy, hx(0x171310), 0.90 * a) }
-            }
-        }
-    }
     let r = Rect { x: x as u16, y: y as u16, width: wc as u16, height: rows as u16 };
+    plaque(cv, k, r, rim, a);
+    s.plate = Some(r);
     out.signs.push((r, pi));
     let abs = Rect { x: p.area.x + r.x, y: p.area.y + r.y, ..r };
     if let Some(&who) = g.waiting.first().or(g.agents.first()) {
@@ -763,10 +790,13 @@ fn labels(p: &mut Pen, cv: &mut Canvas, f: &Frame, st: &mut State, words: &mut [
         let w = len(&q.says) + 2;
         let cx = (o.cx - w / 2).clamp(0, f.w - w);
         let r = Rect { x: cx as u16, y: o.row.max(0) as u16, width: w as u16, height: 1 };
-        let free = o.up && (o.row + 1) * 4 <= f.ground - 4 && !taken.iter().any(|o| o.intersects(r));
+        // (it starts to go a row before it would touch something, so it can fade)
+        let wide = Rect { y: r.y.saturating_sub(1), height: 3, ..r };
+        let clear = o.row >= 0 && (o.row + 1) * 4 <= f.ground - 4 && !taken.iter().any(|o| o.intersects(r));
+        let free = o.up && clear && !taken.iter().any(|o| o.intersects(wide));
         q.label.go(free as i32 as f32, f.t, if free { 0.5 } else { 0.25 });
         let b = q.label.get(f.t);
-        if free && b > 0.02 {
+        if clear && b > 0.02 {
             pill(cv, f.k, (cx, o.row, w), [14.0, 18.0, 24.0], 0.72 * b);
             if b > 0.4 {
                 p.over(cx as u16 + 1, o.row as u16, &q.says, mix([60.0, 66.0, 74.0], mix(hue(o.hue).1, WHITE, 0.55), (b - 0.4) / 0.6), false);
