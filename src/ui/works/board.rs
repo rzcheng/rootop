@@ -82,12 +82,16 @@ pub struct Agent {
     pub doing: Doing,
     /// the kind of its current / last tool call (what a waiting agent's pending call is)
     pub act: Activity,
+    /// when that call began (unix secs)
+    pub act_since: f64,
     /// when the current state began (unix secs)
     pub since: f64,
     /// context fill 0..1, when known
     pub ctx: Option<f32>,
     /// ≈$ of the session so far, when its model is priced
     pub cost: Option<f64>,
+    /// its tool calls so far by kind ([`crate::tokens::source::TOOL_KINDS`])
+    pub tools: [u32; 6],
     /// when the session began
     pub first: f64,
     /// the pending tool call ("Bash: rm -rf .cache/auth"), when known
@@ -122,6 +126,37 @@ pub struct Group {
     pub cost: Option<f64>,
 }
 
+/// A project in the sky: its agents here, and what they finished today. It stays for the day, also
+/// once nobody is left on it.
+#[derive(Clone, Debug, PartialEq)]
+#[allow(dead_code)] // (for the sky over the rooms)
+pub struct Plot {
+    pub name: String,
+    /// its colour ([`super::hues::pair`])
+    pub hue: u8,
+    /// its agents (indices into [`Board::agents`]): all, those at work, those waiting on you (the
+    /// longest wait first)
+    pub agents: Vec<usize>,
+    pub work: Vec<usize>,
+    pub waiting: Vec<usize>,
+    pub crashed: bool,
+    /// ≈$ today
+    pub cost: Option<f64>,
+    /// turns finished today, and the latest few, newest first
+    pub done: u32,
+    pub fins: Vec<Fin>,
+}
+
+/// A finished turn, and whose it was, while that agent is here.
+#[derive(Clone, Debug, PartialEq)]
+#[allow(dead_code)] // (for the sky over the rooms)
+pub struct Fin {
+    /// when it ended (unix secs), how long it took
+    pub end: f64,
+    pub secs: f64,
+    pub who: Option<usize>,
+}
+
 /// The top line's numbers.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Top {
@@ -130,6 +165,9 @@ pub struct Top {
     pub asking: usize,
     /// the longest wait, seconds
     pub oldest: f64,
+    /// at work (the quiet ones are counted apart), and with nothing to do
+    pub working: usize,
+    pub idle: usize,
     pub quiet: usize,
     pub crashed: usize,
     pub limited: usize,
@@ -139,6 +177,8 @@ pub struct Top {
     pub tokens: u64,
     /// work tokens a minute (the last 5 minutes)
     pub rate: f32,
+    /// turns finished today, over all projects
+    pub done: u32,
 }
 
 #[derive(Clone, Debug, Default)]
@@ -146,6 +186,9 @@ pub struct Board {
     /// cabinet order: grouped by project, never re-sorted
     pub agents: Vec<Agent>,
     pub groups: Vec<Group>,
+    /// every project with an agent here or work finished today, in the order they first came
+    #[allow(dead_code)] // (for the sky over the rooms)
+    pub plots: Vec<Plot>,
     /// the rail: indices into `agents`
     pub tickets: Vec<usize>,
     pub top: Top,
@@ -155,6 +198,10 @@ impl Board {
     pub fn find(&self, id: &str) -> Option<usize> {
         self.agents.iter().position(|a| a.id == id)
     }
+    /// Turns a project finished today.
+    pub fn done(&self, project: &str) -> u32 {
+        self.plots.iter().find(|p| p.name == project).map_or(0, |p| p.done)
+    }
 }
 
 /// The cabinet's memory: projects and sessions in the order they first came.
@@ -163,6 +210,8 @@ pub struct Order {
     hues: super::hues::Hues,
     projects: Vec<String>,
     ids: Vec<String>,
+    /// the sky's projects
+    plots: Vec<String>,
     /// the numbers of the sessions with a stand-in for a name: (session, stand-in, number), kept
     /// while it is here
     nums: Vec<(String, String, usize)>,
@@ -230,6 +279,8 @@ fn agent_of(s: &SessTok, sess: Option<&Sess>, now: f64) -> Agent {
         name: pk.and_then(|p| p.title.clone()).or_else(|| stand_in(s)).unwrap_or_else(|| short_id(&s.id)),
         doing,
         act: s.activity,
+        act_since: s.act_since,
+        tools: sess.map_or([0; 6], |x| x.tools),
         since: if s.state_since > 0.0 { s.state_since } else { s.last_ts },
         ctx: sess.and_then(|x| x.fill()),
         cost: sess.and_then(|x| x.cost),
@@ -292,7 +343,13 @@ pub fn build(f: &Feed, order: &mut Order) -> Board {
             order.projects.push(p.clone());
         }
     }
-    order.hues.keep(&order.projects);
+    let mut all = order.projects.clone();
+    let mut left: Vec<&String> = f.projects.iter().filter(|(p, t)| t.done > 0 && !p.is_empty() && !all.contains(p)).map(|(p, _)| p).collect();
+    left.sort();
+    all.extend(left.into_iter().cloned());
+    order.hues.keep(&all);
+    order.plots.retain(|p| all.contains(p));
+    order.plots.extend(all.into_iter().filter(|p| !order.plots.contains(p)).collect::<Vec<_>>());
     for a in &mut present {
         a.hue = order.hues.of(&a.project);
     }
@@ -318,6 +375,7 @@ pub fn build(f: &Feed, order: &mut Order) -> Board {
         let (x, y) = (&present[a], &present[b]);
         (x.waiting() != Some(Wait::Ask)).cmp(&(y.waiting() != Some(Wait::Ask))).then(x.since.total_cmp(&y.since)).then(x.id.cmp(&y.id))
     });
+    let plots = plots(f, order, &present, &tickets);
     let cost_today = (f.total.cost_today > 0.0).then_some(f.total.cost_today);
     let work = f.total.today.work();
     // spend over the last hour at today's price per token (the 5-minute rate swings too much)
@@ -335,8 +393,35 @@ pub fn build(f: &Feed, order: &mut Order) -> Board {
         per_hour,
         tokens: work,
         rate: f.total.rate,
+        working: present.iter().filter(|a| matches!(a.doing, Doing::Work(_)) && !matches!(a.prob, Prob::Stalled(_))).count(),
+        idle: present.iter().filter(|a| matches!(a.doing, Doing::Idle | Doing::Nap) && !matches!(a.prob, Prob::Crashed(_) | Prob::Limited(_))).count(),
+        done: plots.iter().map(|p| p.done).sum(),
     };
-    Board { agents: present, groups, tickets, top }
+    Board { agents: present, groups, plots, tickets, top }
+}
+
+/// The sky's projects. None changes place while it is there, or its colour.
+fn plots(f: &Feed, order: &Order, agents: &[Agent], tickets: &[usize]) -> Vec<Plot> {
+    let hash: HashMap<u64, usize> = agents.iter().enumerate().map(|(i, a)| (crate::tokens::util::fnv(a.id.as_bytes()), i)).collect();
+    order
+        .plots
+        .iter()
+        .map(|p| {
+            let here: Vec<usize> = (0..agents.len()).filter(|&i| &agents[i].project == p).collect();
+            let t = f.projects.get(p);
+            Plot {
+                name: p.clone(),
+                hue: order.hues.of(p),
+                work: here.iter().copied().filter(|&i| matches!(agents[i].doing, Doing::Work(_))).collect(),
+                waiting: tickets.iter().copied().filter(|i| here.contains(i)).collect(),
+                crashed: here.iter().any(|&i| matches!(agents[i].prob, Prob::Crashed(_))),
+                agents: here,
+                cost: t.map(|t| t.cost_today).filter(|c| *c > 0.0),
+                done: t.map_or(0, |t| t.done),
+                fins: t.map_or(vec![], |t| t.fins.iter().map(|x| Fin { end: x.end, secs: x.secs, who: hash.get(&x.sess).copied() }).collect()),
+            }
+        })
+        .collect()
 }
 
 // ------------------------------------------------------------------ words
@@ -364,6 +449,74 @@ pub fn verb(a: Activity) -> &'static str {
         Activity::Delegating => "helpers",
         Activity::None => "work",
     }
+}
+
+/// What a row says someone is at, short: what is asked of you, "your turn", what is wrong, or what
+/// it does now.
+pub fn now_at(a: &Agent) -> String {
+    match (&a.prob, a.doing) {
+        (_, Doing::Wait(Wait::Ask)) => match (&a.ask, ask_verb(a)) {
+            (Some(s), _) => s.trim_start_matches("asks: ").to_string(),
+            (None, Some(v)) => format!("asks to {v}"),
+            _ => "asks you".into(),
+        },
+        (Prob::Crashed(_), _) => "crashed".into(),
+        (Prob::Limited(r), _) if r.is_empty() => "rate limited".into(),
+        (Prob::Limited(r), _) => format!("limited till {r}"),
+        (Prob::Compacting, _) => "compacting".into(),
+        (_, Doing::Wait(Wait::Done)) => "your turn".into(),
+        (Prob::Stalled(_), _) => "quiet".into(),
+        (_, Doing::Work(k)) => at_work(k).into(),
+        (_, Doing::Idle) => "idle".into(),
+        (_, Doing::Nap) => "asleep".into(),
+    }
+}
+
+/// How long a row's state has lasted (seconds).
+pub fn now_for(a: &Agent, now: f64) -> f64 {
+    match a.prob {
+        Prob::Stalled(s) | Prob::Crashed(s) if a.waiting().is_none() => s,
+        _ => (now - a.since).max(0.0),
+    }
+}
+
+/// What a working agent is doing, as a row says it.
+fn at_work(a: Activity) -> &'static str {
+    match a {
+        Activity::Writing => "writing",
+        Activity::Reading => "reading",
+        Activity::Thinking => "thinking",
+        Activity::Running => "running",
+        Activity::Web => "on the web",
+        Activity::Delegating => "with helpers",
+        Activity::None => "working",
+    }
+}
+
+/// What it has been doing so far: its tool calls by kind, the most first ("42 runs, 18 edits").
+/// None: no calls counted.
+pub fn so_far(a: &Agent) -> Option<String> {
+    const ONE: [&str; 6] = ["read", "edit", "run", "web look", "helper", "other"];
+    let mut v: Vec<(u32, &str)> = a.tools.iter().copied().zip(ONE).filter(|t| t.0 > 0).collect();
+    v.sort_by_key(|t| std::cmp::Reverse(t.0));
+    (!v.is_empty()).then(|| v.iter().take(4).map(|(n, w)| format!("{n} {w}{}", if *n == 1 { "" } else { "s" })).collect::<Vec<_>>().join(" · "))
+}
+
+/// The order of a list of everyone: those waiting on you in ticket order, then those in trouble,
+/// then the working, the idle, the sleeping, each kind in the board's own order (by project). With
+/// a project in focus its own come first. Each with its ticket number.
+pub fn listed(b: &Board, focus: Option<&str>) -> Vec<(usize, Option<usize>)> {
+    let rank = |a: &Agent| match (&a.prob, a.doing) {
+        (_, Doing::Wait(_)) => 0,
+        (Prob::Crashed(_) | Prob::Limited(_) | Prob::Stalled(_), _) => 1,
+        (_, Doing::Work(_)) => 2,
+        (_, Doing::Idle) => 3,
+        _ => 4,
+    };
+    let mut v: Vec<(usize, Option<usize>)> = b.tickets.iter().enumerate().map(|(n, &i)| (i, Some(n + 1))).collect();
+    v.extend((0..b.agents.len()).filter(|i| !b.tickets.contains(i)).map(|i| (i, None)));
+    v.sort_by_key(|&(i, _)| (focus.is_some_and(|f| f != b.agents[i].project), rank(&b.agents[i])));
+    v
 }
 
 /// "$7.37", "$14", "$1.2k".
@@ -499,6 +652,61 @@ pub(crate) mod tests {
 
     fn feed<'a>(s: &'a [SessTok], p: &'a Page, m: &'a HashMap<String, ProjTok>, t: &'a ProjTok, now: f64) -> Feed<'a> {
         Feed { sessions: s, page: p, projects: m, total: t, now }
+    }
+
+    #[test]
+    fn a_plot_stays_for_the_day_in_its_place_and_colour() {
+        let now = 1_000_000.0;
+        let s = vec![sess("a", "web-app", AgentState::Working, 5.0, now), sess("b", "demo-lab", AgentState::Waiting, 5.0, now)];
+        let fin = crate::tokens::Finish { end: now - 60.0, secs: 90.0, sess: crate::tokens::util::fnv(b"a") };
+        let of = |done: u32, fins| ProjTok { done, fins, ..Default::default() };
+        let mut m: HashMap<String, ProjTok> = [("web-app".to_string(), of(2, vec![fin])), ("docs-site".to_string(), of(1, vec![]))].into();
+        let (p, t, mut o) = (Page::default(), ProjTok::default(), Order::default());
+        let b = build(&feed(&s, &p, &m, &t, now), &mut o);
+        let see = |b: &Board| b.plots.iter().map(|q| (q.name.clone(), q.hue, q.work.len(), q.waiting.len(), q.done)).collect::<Vec<_>>();
+        let first = see(&b);
+        assert_eq!(first.len(), 3);
+        assert_eq!(first[2], ("docs-site".to_string(), first[2].1, 0, 0, 1), "finished work, nobody here");
+        let w = b.plots.iter().find(|q| q.name == "web-app").unwrap();
+        assert_eq!(b.agents[w.fins[0].who.unwrap()].id, "a");
+        // everyone leaves: only those with work done today stay, where they were
+        let b = build(&feed(&[], &p, &m, &t, now), &mut o);
+        let left: Vec<_> = see(&b).into_iter().map(|q| (q.0, q.1)).collect();
+        assert_eq!(left, first.iter().filter(|q| q.4 > 0).map(|q| (q.0.clone(), q.1)).collect::<Vec<_>>());
+        // a new day
+        m.clear();
+        assert!(build(&feed(&[], &p, &m, &t, now), &mut o).plots.is_empty());
+    }
+
+    #[test]
+    fn the_list_is_waiting_troubled_working_idle_and_a_focus_comes_first() {
+        let now = 1_000_000.0;
+        use AgentState::*;
+        let mut s = vec![
+            sess("idle", "web-app", Idle, 60.0, now),
+            sess("work", "web-app", Working, 60.0, now),
+            sess("quiet", "demo-lab", Working, 900.0, now),
+            sess("turn", "demo-lab", YourTurn, 900.0, now),
+            sess("asks", "web-app", Waiting, 20.0, now),
+            sess("nap", "demo-lab", Idle, 60.0, now),
+            sess("work2", "demo-lab", Working, 60.0, now),
+        ];
+        s[2].last_ts = now - 400.0;
+        s[2].log_ts = now - 400.0;
+        s[5].last_ts = now - NAP_S - 5.0;
+        let (p, m, t) = (Page::default(), HashMap::new(), ProjTok::default());
+        let b = build(&feed(&s, &p, &m, &t, now), &mut Order::default());
+        let ids = |f: Option<&str>| listed(&b, f).into_iter().map(|(i, n)| (b.agents[i].id.as_str(), n)).collect::<Vec<_>>();
+        let all = ids(None);
+        assert_eq!(all[..3], [("asks", Some(1)), ("turn", Some(2)), ("quiet", None)]);
+        assert_eq!(all[5..], [("idle", None), ("nap", None)]);
+        // the numbers stay whoever comes first
+        let lab = ids(Some("demo-lab"));
+        assert_eq!(lab, [("turn", Some(2)), ("quiet", None), ("work2", None), ("nap", None), ("asks", Some(1)), ("work", None), ("idle", None)]);
+        let say = |id: &str| now_at(&b.agents[b.find(id).unwrap()]);
+        assert_eq!([say("asks"), say("turn"), say("quiet"), say("work"), say("nap")], ["asks you", "your turn", "quiet", "thinking", "asleep"]);
+        assert_eq!(now_for(&b.agents[b.find("quiet").unwrap()], now), 400.0);
+        assert_eq!((b.top.working, b.top.idle, b.top.quiet), (2, 2, 1));
     }
 
     #[test]

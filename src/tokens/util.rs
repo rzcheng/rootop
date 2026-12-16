@@ -90,6 +90,12 @@ pub fn utc_offset(t: i64) -> i64 {
     tm.tm_gmtoff as i64
 }
 
+/// When the local day of `t` began (unix secs).
+pub fn midnight(t: f64) -> f64 {
+    let o = utc_offset(t as i64) as f64;
+    ((t + o) / 86400.0).floor() * 86400.0 - o
+}
+
 pub fn today() -> i32 {
     Days::new().of(now())
 }

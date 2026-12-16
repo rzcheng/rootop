@@ -198,6 +198,13 @@ impl Tail {
         }
     }
 
+    /// The turn that just ended by itself, given how the tail stood before the last entry:
+    /// (began, ended), when it was long enough to count as work.
+    pub fn finished(&self, before: Last) -> Option<(f64, f64)> {
+        let long = self.turn > 0.0 && self.ts - self.turn >= super::store::MIN_TURN_S;
+        (before == Last::Busy && self.last == Last::Done && long).then_some((self.turn, self.ts))
+    }
+
     /// The state at time `now`, and since when.
     pub fn state(&self, now: f64) -> (AgentState, f64) {
         if self.last == Last::None || self.ts <= 0.0 {
@@ -349,6 +356,26 @@ mod tests {
         t.feed(&prompt(0.0));
         t.feed(&call(1.0, 9, wait_rule("Task", None)));
         assert_eq!(t.state(500.0).0, AgentState::Working);
+    }
+    #[test]
+    fn a_turn_counts_once_it_ends_by_itself() {
+        let end = |ts: f64| Entry { assistant: true, ts, end_turn: true, ..Default::default() };
+        let mut t = Tail::default();
+        let mut feed = |e: Entry| {
+            let was = t.last;
+            t.feed(&e);
+            t.finished(was)
+        };
+        assert_eq!(feed(prompt(100.0)), None);
+        assert_eq!(feed(call(102.0, 1, Wait::Never)), None);
+        assert_eq!(feed(end(160.0)), Some((100.0, 160.0)));
+        // (another block of the same answer)
+        assert_eq!(feed(end(161.0)), None);
+        // a quick answer, and a stopped turn
+        feed(prompt(200.0));
+        assert_eq!(feed(end(205.0)), None);
+        feed(prompt(300.0));
+        assert_eq!(feed(Entry { ts: 400.0, interrupted: true, ..Default::default() }), None);
     }
     #[test]
     fn interrupt_and_new_prompt_clear_pending() {
