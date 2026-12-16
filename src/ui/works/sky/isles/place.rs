@@ -57,10 +57,11 @@ pub fn below(d: f32) -> f32 {
     d * 1.22 + 6.0
 }
 
-/// How many fit in a sky this low.
+/// Too low for an island over its sign.
 fn low(r: &Room) -> bool {
     r.floor < 31.0
 }
+
 /// The places for `n` islands; fewer, where there is no room for all.
 pub fn place(n: usize, r: &Room) -> Vec<Slot> {
     if n == 0 {
