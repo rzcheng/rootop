@@ -466,10 +466,15 @@ fn album() -> std::path::PathBuf {
     dir.or_else(home).filter(|d| d.is_dir()).unwrap_or_default()
 }
 
+/// What a picture or a film taken at `when` is called, by the clock here.
+fn file_name(when: f64, film: bool) -> String {
+    let (y, mo, d, h, mi) = crate::postcard::local_date(when);
+    format!("rootworks-{y}-{:02}-{d:02}-{h:02}{mi:02}{:02}.{}", mo + 1, when as u64 % 60, if film { "gif" } else { "png" })
+}
+
 /// Write the picture (PNG) or the film (GIF); what to say about it.
 fn develop(f: &Film, when: f64) -> std::io::Result<String> {
-    let (y, mo, d, h, mi) = crate::postcard::local_date(when);
-    let name = format!("rootworks-{y}-{mo:02}-{d:02}-{h:02}{mi:02}{:02}.{}", when as u64 % 60, if f.n > 1 { "gif" } else { "png" });
+    let name = file_name(when, f.n > 1);
     let path = album().join(&name);
     develop_to(f, &path)?;
     let dir = path.parent().and_then(|p| p.file_name()).map_or("this folder".into(), |d| d.to_string_lossy().to_string());

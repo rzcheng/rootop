@@ -463,3 +463,13 @@ fn the_board_of_keys_fits_and_closes() {
         assert!(!words(&at(&mut v, look, 32.0, false)).contains("any key closes"));
     }
 }
+
+/// A picture is named after the day and the time it was taken, here.
+#[test]
+fn a_picture_is_named_after_its_day() {
+    // (noon on 15 December in UTC: December everywhere)
+    for (film, kind) in [(false, "png"), (true, "gif")] {
+        let name = file_name(1_797_336_007.0, film);
+        assert!(name.starts_with("rootworks-2026-12-1") && name.ends_with(&format!("07.{kind}")), "{name}");
+    }
+}
