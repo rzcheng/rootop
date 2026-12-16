@@ -39,11 +39,11 @@ Token counts come from the logs the agents already write on your machine. Only t
 | Disk, HD | 200x53 | 3 | 14 MB |
 | Tokens, HD, demo | 200x53 | 4 | 10 MB |
 | Runs, HD, demo | 200x53 | 6 | 16 MB |
-| Works, standard look, demo | 200x53 | 7 * | 23 MB |
-| Works, HD, demo with 30 agents | 120x38 | 9 * | 25 MB |
-| Works, HD, demo with 30 agents | 200x53 | 19 * | 46 MB |
+| Works, standard look, demo with 30 agents | 200x53 | 16 * | 23 MB |
+| Works, HD, demo with 30 agents | 120x38 | 13 * | 25 MB |
+| Works, HD, demo with 30 agents | 200x53 | 26 * | 46 MB |
 
-\* Worked out, not timed: the share measured before the islands came, times how many more instructions a frame now takes (1.2 times as many in the standard look, 1.5 to 1.6 in HD).
+\* Timed on a much busier Mac than the rest. The build from before the project islands took 18% in HD and 10% in the standard look at 200x53, the same day.
 
 Measured with `tools/worksrun.py` on an Apple M4 Pro, for 20 seconds each, at the default 24 frames and 16 readings a second, with other programs running. Take them as a guide: your numbers depend on the window, the machine and how much is going on. They are rootop's own CPU, not your terminal's.
 
