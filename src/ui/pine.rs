@@ -12,9 +12,6 @@
 //! cast down and to the right onto the lower ones (and onto the trunk and boughs), and a touch of
 //! sky haze on the high, far pads. All of it is worked out once per geometry; a renderer turns
 //! the cells into colours for the mood.
-//!
-//! Ported from the concept's `docs/concepts/tree-wizard/src/tree.py` (`crown_pads`,
-//! `pad_span`, `shadowed`, `wood_shadow`, `swing`).
 use super::canvas::Canvas;
 use super::color::Rgb;
 

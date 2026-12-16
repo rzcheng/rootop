@@ -2,9 +2,14 @@
 
 ## Unreleased
 
-- View 8, the Works: which agent needs you, and what each one is doing. In graphics terminals of 120x38 or more, a cutaway under the Sky Garden with as many rooms as fit (all nine from 200 columns or about 50 rows), always in the same places: every agent in the room of what it does, waiting in line on the porch, reading in the study, writing at the press, running commands in the engine room, asleep in the dorm, with a kiln per CPU core below. Each worker has what it is on over its head in two or three words. A slim list in the sky has those waiting first, then everyone else; `o` opens all of it. The arrows, `1`–`9`, Tab or a click pick anyone and show a card with its branch, context, ask, spend and time. Night, dusk and the garden's fire reach down into the rooms. Other terminals get a board: a ticket rail over a drawer per agent. Session titles and last lines are held in memory only (see [docs/tokens.md](docs/tokens.md)).
-- The Works, cheaper and livelier: only the parts of the picture that changed go to the terminal, and a frame redraws only what moved. Clay kilns bedded in the earth, one per core, glow as high as their core's load, with a boiler to match; whoever thinks at the slate fills it at a run, chalk dust flying, then wipes it and starts again; the hot spring has real water (a fall with foam, rings round whoever soaks, light on the rocks); and idle neighbours chat, share a drink, toss a berry, splash each other or show off a firefly, and drop it the moment there is work.
-- The README is mostly pictures now; how rootop works moved to [docs/how-it-works.md](docs/how-it-works.md).
+- **View 8, the Works:** which agent needs you, and what each one is doing. In graphics terminals of 120x38 or more it is a cutaway under the garden, with every agent in the room of what it does and those waiting on you in line on the porch. Other terminals get a board. `1`–`9`, the arrows or a click pick an agent, `o` lists them all, `⏎` opens its details. See [docs/works.md](docs/works.md).
+- **In its rooms:** agents toddle between rooms, sleepers have a berth each, and idle neighbours chat, share a drink or splash each other until there is work. A clay kiln per CPU core glows as high as that core's load.
+- **One colour per project** in the Works, and a name for every session: one without a title is called by its project and agent, such as "web-app Codex 2".
+- **Less to draw:** the Works sends the terminal only the parts of its picture that changed.
+- **Finished turns** are counted per project and day, for Claude Code and Codex.
+- **The Seedwyrm** has one size for the garden it is in, beats its wings most of the time, and flies at the same speed at any frame rate.
+- **Fix:** disk sizes no longer creep up as folders come and go. Everything is also counted again once a week, quietly in the background.
+- **Docs:** the README is mostly pictures, and [docs/](docs/README.md) has a page per subject.
 
 ## 0.6.0
 
