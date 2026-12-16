@@ -12,7 +12,7 @@ The obvious approach is to walk up `ppid` from each process until you reach the 
 
 ## The approach: inherited environment
 
-Agents export their identity to every command they run. Claude Code, for example, sets `CLAUDE_CODE_SESSION_ID`, `CLAUDE_PID` and `AI_AGENT`. Children inherit their parent's environment, so every process downstream of an agent command — however it was re-parented — still carries the session id.
+Agents export their identity to every command they run. Claude Code, for example, sets `CLAUDE_CODE_SESSION_ID`, `CLAUDE_PID` and `AI_AGENT`. Children inherit their parent's environment, so every process downstream of an agent command, however it was re-parented, still carries the session id.
 
 rootop reads that environment **once per new process**:
 
