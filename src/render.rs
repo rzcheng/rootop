@@ -273,9 +273,15 @@ pub fn mock_scene(
 /// Terminal-accurate vector frame (ImageMagick MVG): half blocks, partial blocks, braille and
 /// box lines are exact rectangles, other glyphs are text in a monospace font. Used to make the
 /// README images from the real views: `magick mvg:frame.mvg frame.png`.
+///
+/// `ROOTOP_SNAP_CELL=12x24`: the cell's size in px (10x20 unless set; a multiple of 4x8 keeps HD's
+/// px square and even). `ROOTOP_SNAP_BASE=1`: everything but the letters goes into a picture
+/// beside it (`frame.mvg.png`, which the frame names), so ImageMagick has only text to draw: the
+/// same frame, many times sooner.
 pub fn buffer_mvg(path: &str, buf: &Buffer, imgs: &[(&Canvas, ratatui::layout::Rect)], font: &str) -> std::io::Result<()> {
     use std::fmt::Write;
-    let (cw, ch) = (10i32, 20i32);
+    let cell = std::env::var("ROOTOP_SNAP_CELL").ok().and_then(|v| v.split_once('x').and_then(|(a, b)| Some((a.parse().ok()?, b.parse().ok()?))));
+    let (cw, ch): (i32, i32) = cell.filter(|c: &(i32, i32)| (4..=64).contains(&c.0) && (8..=128).contains(&c.1)).unwrap_or((10, 20));
     let hex = |c: [u8; 3]| format!("#{:02x}{:02x}{:02x}", c[0], c[1], c[2]);
     let fgc = |c: Color| match c {
         Color::Rgb(..) | Color::Indexed(_) => col(c),
@@ -283,9 +289,23 @@ pub fn buffer_mvg(path: &str, buf: &Buffer, imgs: &[(&Canvas, ratatui::layout::R
     };
     let (w, h) = (buf.area.width as i32, buf.area.height as i32);
     let mut m = String::new();
-    let _ = writeln!(m, "viewbox 0 0 {} {}\nfont '{font}'\nfont-size 16.6\ntext-antialias 1\nstroke-antialias 0", w * cw, h * ch);
+    let (iw, ih) = ((w * cw) as usize, (h * ch) as usize);
+    let _ = writeln!(m, "viewbox 0 0 {iw} {ih}\nfont '{font}'\nfont-size {}\ntext-antialias 1\nstroke-antialias 0", 16.6 * ch as f32 / 20.0);
+    let base = std::env::var("ROOTOP_SNAP_BASE").is_ok_and(|v| v == "1");
+    let pic = std::cell::RefCell::new(vec![0u8; if base { iw * ih * 3 } else { 0 }]);
+    if base {
+        let _ = writeln!(m, "image Over 0,0 0,0 '{path}.png'");
+    }
     let rect = |m: &mut String, c: [u8; 3], x0: i32, y0: i32, x1: i32, y1: i32| {
-        let _ = writeln!(m, "fill '{}' rectangle {x0},{y0} {},{}", hex(c), x1 - 1, y1 - 1);
+        if !base {
+            let _ = writeln!(m, "fill '{}' rectangle {x0},{y0} {},{}", hex(c), x1 - 1, y1 - 1);
+            return;
+        }
+        let mut pic = pic.borrow_mut();
+        let (a, b) = (x0.clamp(0, iw as i32) as usize, x1.clamp(0, iw as i32) as usize);
+        for y in y0.max(0) as usize..y1.clamp(0, ih as i32) as usize {
+            pic[(y * iw + a) * 3..(y * iw + b.max(a)) * 3].chunks_exact_mut(3).for_each(|p| p.copy_from_slice(&c));
+        }
     };
     // backgrounds, merged per row
     for y in 0..h {
@@ -330,9 +350,7 @@ pub fn buffer_mvg(path: &str, buf: &Buffer, imgs: &[(&Canvas, ratatui::layout::R
             let f = fgc(c.fg);
             let (px, py) = (x * cw, y * ch);
             let ch0 = sym.chars().next().unwrap_or(' ');
-            let line = |m: &mut String, x0: i32, y0: i32, x1: i32, y1: i32| {
-                let _ = writeln!(m, "fill '{}' rectangle {x0},{y0} {x1},{y1}", hex(f));
-            };
+            let line = |m: &mut String, x0: i32, y0: i32, x1: i32, y1: i32| rect(m, f, x0, y0, x1 + 1, y1 + 1);
             let (mx, my) = (px + cw / 2, py + ch / 2);
             match ch0 {
                 ' ' => {}
@@ -360,8 +378,8 @@ pub fn buffer_mvg(path: &str, buf: &Buffer, imgs: &[(&Canvas, ratatui::layout::R
                     let dots = [(0, 0), (0, 1), (0, 2), (1, 0), (1, 1), (1, 2), (0, 3), (1, 3)];
                     for (k, (dx, dy)) in dots.iter().enumerate() {
                         if bits & (1 << k) != 0 {
-                            let (x0, y0) = (px + 2 + dx * 4, py + 2 + dy * 5);
-                            rect(&mut m, f, x0, y0, x0 + 3, y0 + 3);
+                            let (x0, y0) = (px + (2 + dx * 4) * cw / 10, py + (2 + dy * 5) * ch / 20);
+                            rect(&mut m, f, x0, y0, x0 + 3 * cw / 10, y0 + 3 * ch / 20);
                         }
                     }
                 }
@@ -408,10 +426,13 @@ pub fn buffer_mvg(path: &str, buf: &Buffer, imgs: &[(&Canvas, ratatui::layout::R
                             c => vec![c],
                         })
                         .collect();
-                    let _ = writeln!(m, "fill '{}' text {},{} \"{}\"", hex(f), px, py + 15, s);
+                    let _ = writeln!(m, "fill '{}' text {},{} \"{}\"", hex(f), px, py + 15 * ch / 20, s);
                 }
             }
         }
+    }
+    if base {
+        write_png(&format!("{path}.png"), iw, ih, &pic.borrow())?;
     }
     std::fs::write(path, m)
 }
