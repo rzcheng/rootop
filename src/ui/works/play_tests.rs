@@ -123,7 +123,7 @@ fn a_snoozed_one_leaves_the_line_and_comes_back() {
     let page = words(&at(&mut v, HD, 30.1, false));
     assert!(!v.tickets.contains(&id) && v.tickets.len() == n - 1);
     assert!(page.contains(&crate::attention::need_you(n - 1)), "{page}");
-    assert!(page.contains("back in 15m"), "{page}");
+    assert!(page.contains("back in 15m") && !page.contains("back in 15m ·"), "said once: {page}");
     assert_eq!(v.live.doing(&id, 31.0), Some("idle"));
     // again: an hour; and again: back at once
     press(&mut v, 's');
@@ -137,6 +137,52 @@ fn a_snoozed_one_leaves_the_line_and_comes_back() {
     assert_eq!(v.tickets.len(), n - 1);
     at(&mut v, HD, 31.0 + SNOOZE[0], false);
     assert_eq!(v.tickets[0], id);
+}
+
+/// Whoever is put off has a moon that comes up, and goes down again when they are back; a pat
+/// doesn't take it away.
+#[test]
+fn a_moon_comes_up_and_goes_down() {
+    const LOOK: Look = (120, 37, false);
+    let moon = |v: &View| v.live.play.who.iter().find_map(|w| if let Bit::Cup(m) = w.1 { Some(m) } else { None });
+    let mut v = View::default();
+    at(&mut v, LOOK, 30.0, false);
+    script(&mut v, "1:s: ");
+    let mut was = 0.0;
+    for f in 1..40 {
+        at(&mut v, LOOK, 30.0 + f as f64 / 30.0, false);
+        let m = moon(&v).expect("a moon");
+        assert!(m >= was && m - was < 0.2, "{was} to {m}");
+        was = m;
+    }
+    assert_eq!(was, 1.0);
+    assert!(v.live.play.who.iter().any(|w| matches!(w.1, Bit::Pat(_))), "with a hand on its head");
+    script(&mut v, ":s:s");
+    at(&mut v, LOOK, 31.4, false);
+    at(&mut v, LOOK, 31.6, false);
+    assert!(moon(&v).is_some_and(|m| m > 0.0 && m < 1.0), "it goes down slowly");
+    at(&mut v, LOOK, 33.0, false);
+    at(&mut v, LOOK, 33.1, false);
+    assert_eq!(moon(&v), None);
+}
+
+/// Calm mode walks no one anywhere: who is put off is out of the porch at once, and who comes back
+/// is in it again.
+#[test]
+fn calm_mode_seats_everyone_where_they_belong() {
+    let mut v = View::default();
+    at(&mut v, HD, 30.0, true);
+    let id = v.tickets[0].clone();
+    let seen = |v: &View, t: f64| v.cabinet.iter().filter(|id| v.live.sprite(id, t).is_some()).count();
+    let n = seen(&v, 30.0);
+    assert!(v.live.in_porch(&id, 30.0));
+    script(&mut v, "1:s");
+    at(&mut v, HD, 30.5, true);
+    assert!(!v.live.in_porch(&id, 30.5) && v.live.in_porch(&v.tickets[0], 30.5));
+    assert!(seen(&v, 30.5) >= n, "and no one is sent up the hatch for it");
+    script(&mut v, ":s:s");
+    at(&mut v, HD, 31.0, true);
+    assert!(v.tickets[0] == id && v.live.in_porch(&id, 31.0));
 }
 
 #[test]
@@ -296,6 +342,43 @@ fn the_days_hours_and_the_rooms_say_what_is_in_them() {
         let page = words(&at(&mut v, HD, 31.0, false));
         assert!(page.contains(has), "{what:?}: {page}");
         assert!(click(&mut v, x, y) || v.sel.is_none());
+        // (it goes, and what it hung over can be clicked again)
+        at(&mut v, HD, 31.1, false);
+    }
+}
+
+/// What hangs over the scene hides no one's face, nor how many need you.
+#[test]
+fn no_board_hangs_over_a_face() {
+    for look in [HD, (200, 53, false), (120, 37, true)] {
+        let mut v = View::default();
+        at(&mut v, look, 30.0, false);
+        let clear = |v: &View, t: f64, what: &str| {
+            let hung = v.play.hung();
+            assert_eq!(hung.len(), 1, "{look:?}: {what}");
+            let b = plaques::px_of(&hung[0]);
+            let meets = |r: [i32; 4]| r[0] < b[2] && b[0] < r[2] && r[1] < b[3] && b[1] < r[3];
+            assert!(b[0] >= 0 && b[2] <= look.0 as i32 * 2 && b[3] <= (look.1 as i32 - 1) * 4, "{look:?}: {what}: {b:?} is off the picture");
+            for id in &v.cabinet {
+                let Some((x, y, hw, tall)) = v.live.body(id, t) else { continue };
+                let face = [x - hw, y - tall, x + hw, y].map(|q| q.round() as i32);
+                assert!(!meets([face[0], face[1], face[2], face[3] - 3]), "{look:?}: {what} over {id}: {b:?}, {face:?}");
+            }
+            assert!(!v.live.keep.iter().any(|k| k[3] - k[1] >= 8 && meets(*k)), "{look:?}: {what} over the porch's sign");
+        };
+        let all = v.live.things();
+        let asks = all.iter().filter(|q| !matches!(q.0, Thing::Bell | Thing::Whistle | Thing::Spring | Thing::Lamp(_)));
+        for (n, &(what, place)) in asks.enumerate().filter(|q| q.0 % 4 == 0) {
+            let t = 31.0 + n as f64 * 0.01;
+            v.play.pinned = Some((what, place, 30.0));
+            at(&mut v, look, t, false);
+            clear(&v, t, &format!("{what:?}"));
+        }
+        v.play.pinned = None;
+        press(&mut v, '?');
+        at(&mut v, look, 32.0, false);
+        at(&mut v, look, 33.0, false);
+        clear(&v, 33.0, "the board of keys");
     }
 }
 
@@ -358,11 +441,11 @@ fn the_board_of_keys_fits_and_closes() {
         press(&mut v, '?');
         at(&mut v, look, 30.1, false);
         let page = words(&at(&mut v, look, 31.0, false));
-        for s in ["Keys of the Works", "put off who waits", "pat the one you picked", "any key closes"] {
+        for s in ["who and what", "put off who waits", "an island each", "pat the one you picked", "any key closes"] {
             assert!(page.contains(s), "{look:?}: {s}: {page}");
         }
         press(&mut v, '?');
         at(&mut v, look, 31.1, false);
-        assert!(!words(&at(&mut v, look, 32.0, false)).contains("Keys of the Works"));
+        assert!(!words(&at(&mut v, look, 32.0, false)).contains("any key closes"));
     }
 }

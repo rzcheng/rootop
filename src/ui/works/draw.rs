@@ -884,6 +884,14 @@ fn quote(m: &str) -> String {
 /// What matters most about someone now: a label, the words, their colour.
 fn matters(a: &Agent, now: f64) -> (&'static str, String, Rgb) {
     let age = board::now_for(a, now);
+    // (put off: it still says what it will come back for)
+    if a.put_off.is_some() {
+        return match (&a.ask, &a.last_msg) {
+            (Some(s), _) => ("wants", s.clone(), TXT),
+            (None, Some(m)) => ("says", quote(m), TXT),
+            _ => ("now", "put off by you".into(), SEC),
+        };
+    }
     match (a.waiting(), &a.prob) {
         (Some(Wait::Ask), _) => ("wants", a.ask.clone().unwrap_or_else(|| format!("{} (it doesn't say what)", board::now_at(a))), mix(AMBER, TXT, 0.45)),
         (_, Prob::Crashed(_)) => ("error", "its last turn ended in an API error".into(), CRASH_T),
@@ -936,6 +944,8 @@ pub fn card_words(p: &mut Pen, mut px: Option<&mut Px>, f: &Card, r: Rect) {
     let state = match wait {
         Some(Wait::Ask) => format!("asks you · {}", board::age(age)),
         Some(Wait::Done) => format!("your turn · {}", board::age(age)),
+        // (that is how long already)
+        None if a.put_off.is_some() => board::now_at(a),
         None => format!("{} · {}", board::now_at(a), board::age(age)),
     };
     let sc = if wait.is_some() { age_c(age) } else { status(a, f.now).0.1 };

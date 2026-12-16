@@ -279,7 +279,8 @@ impl Sc {
     /// sit, a cup beside them for every few minutes gone, and nod off for a moment. What it holds is
     /// over its head, between the faces of the row behind: never over a face.
     fn do_wait(&mut self, cx: &Cx, g: &Sg) {
-        let ag = &cx.ags[g.i]; let age = cx.wait_age(g.i); let c = age_c(age); let ask = ag.wk == Wk::Ask; let one = 1.0 / self.k as f32;
+        // (its wait just over: up, and about to go; nothing of it is amber any more)
+        let ag = &cx.ags[g.i]; let age = cx.wait_age(g.i); let c = if age.is_nan() { hx(0xb8aea4) } else { age_c(age) }; let age = if age.is_nan() { 90.0 } else { age }; let ask = ag.wk == Wk::Ask; let one = 1.0 / self.k as f32;
         let at_porch = cx.ats[g.i].room == R::Front;
         let climb = at_porch && g.seat == Seat::Hall && g.rise > 0;
         let (per, sit) = if age < 300.0 { (2.0, false) } else if age < 600.0 { (4.0, false) } else { (6.0, !climb) };

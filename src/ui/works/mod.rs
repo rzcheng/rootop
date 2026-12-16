@@ -17,8 +17,7 @@
 //! - **the scene answers** ([`play`]): `/` finds someone, `s` puts a waiting one off, `w` lights only
 //!   those who need you, things say what they are, and some keys are only for fun (`?` lists them).
 //!
-//! - **the sky** ([`sky`]): the Sky Garden, or (`s`) the projects as islands, as a great tree's
-//!   boughs or as a railway.
+//! - **the sky** ([`sky`]): an island for each project, or (`i`) the plain Sky Garden.
 //!
 //! Elsewhere, the board ([`draw`]): the ticket rail (everyone waiting, oldest first) over the
 //! cabinet (a drawer per agent, by project: its lamp, its vial of context, its name, what it is
@@ -538,7 +537,7 @@ pub fn draw(p: &mut Pen, inp: &Inputs, v: &mut View) {
         // a picture of it, if one is being taken; light only on some of it; its words, unless
         // they are away
         v.play.expose(&v.art, inp.hd);
-        let shade = play::shade(v, &b, (w as i32 * 2, z.garden_rows() * 4, ih as i32 * 4), inp.t);
+        let shade = play::shade(v, &b, (w as i32 * 2, z.crust, ih as i32 * 4), inp.t);
         if let Some(s) = &shade {
             s.fall(&mut v.art, k);
         }
@@ -566,6 +565,14 @@ pub fn draw(p: &mut Pen, inp: &Inputs, v: &mut View) {
             (i, r, sprite)
         });
         let typing = v.play.typing();
+        // (what hangs over the scene, and where: no word is cut in half by it)
+        let over: Vec<Rect> =
+            [Some(rooms::list_rect(w, sky, b.agents.len())), card.map(|c| c.1), typing.then(|| plaques::find_at(w, ih, sky))].into_iter().flatten().collect();
+        play::hang(v, &b, inp, (w, ih), &over);
+        let hung = v.play.hung();
+        let under_board = |x: i32, y: i32, n: i32| {
+            hung.iter().any(|r| (r.y as i32..(r.y + r.height) as i32).contains(&y) && x < (r.x + r.width) as i32 && x + n > r.x as i32)
+        };
         let under_card = |x: i32, y: i32, n: i32| {
             !typing
                 && card
@@ -575,7 +582,7 @@ pub fn draw(p: &mut Pen, inp: &Inputs, v: &mut View) {
         // picture shows round the letters
         for tx in &v.live.tx {
             let n = tx.s.chars().count() as i32;
-            if words <= 0.0 || under_card(tx.x, tx.y, n) {
+            if words <= 0.0 || under_card(tx.x, tx.y, n) || under_board(tx.x, tx.y, n) {
                 continue;
             }
             if tx.y >= 0 && tx.x >= 0 && tx.y < ih as i32 {
@@ -637,7 +644,7 @@ pub fn draw(p: &mut Pen, inp: &Inputs, v: &mut View) {
         if let Some(bare) = &bare {
             plaques::hush(&mut sub, &mut px, bare, words);
         }
-        let boards = play::boards(&mut sub, &mut px, &v.play, &v.live, &b, inp, (sky, v.cover.last().copied()));
+        let boards = play::boards(&mut sub, &mut px, &v.play, &b, inp, (sky, v.cover.last().copied()));
         v.cover.extend(boards);
         v.cover.iter_mut().for_each(|r| (r.x, r.y) = (r.x + pic.x, r.y + pic.y));
         p.put_bg(0, 0, &" ".repeat(w as usize), draw::TXT, draw::TOPBAND, false);
@@ -1048,12 +1055,12 @@ pub fn hints(v: &View) -> &'static str {
         if v.spots.is_empty() {
             "n next · y copy resume · ⏎ its page · esc close · ↑↓ pick · f project"
         } else {
-            "n next · y copy resume · ⏎ its page · s snooze · space pat · esc close · ←↑↓→ move · ? keys"
+            "n next · y copy resume · ⏎ its page · s snooze · ? keys · space pat · esc close · ←↑↓→ move"
         }
     } else if v.spots.is_empty() {
         "n who needs you · ↑↓ pick · 1-9 ticket · f project · tab views"
     } else {
-        "n who needs you · ←↑↓→ or click pick · / find · f project · o list · ? all keys · tab views"
+        "n who needs you · ←↑↓→ or click pick · / find · ? all keys · f project · o list · tab views"
     }
 }
 

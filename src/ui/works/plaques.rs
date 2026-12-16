@@ -48,7 +48,7 @@ impl Plaque {
     pub fn row(&mut self, mark: Option<(Rgb, Rgb)>, name: &str, val: String, share: f32) {
         self.rows.push(Line { mark, name: name.into(), val, share });
     }
-    fn tall(&self) -> u16 {
+    pub fn tall(&self) -> u16 {
         1 + self.bar.is_some() as u16 + !self.head.is_empty() as u16 + self.rows.len() as u16
     }
 }
@@ -63,19 +63,145 @@ fn down(t: f64, t0: f64, calm: bool) -> f32 {
     1.0 - (1.0 - u).powi(3)
 }
 
-/// The board by a thing at `at` (standard px of the scene): over it, or under it where there is
-/// no room over it, with a thin line to what it is about. `u`: how far it is down. Returns the
-/// cells it takes (of the picture).
-pub fn plaque(p: &mut Pen, px: &mut Px, b: &Plaque, at: rw::Place, u: f32) -> Rect {
-    let (w, h, k) = (p.area.width, p.area.height, px.k);
-    let tall = b.tall();
+/// Where a plaque hangs: its first column, and the row it ends over (`Over`) or begins at.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub struct Spot {
+    x: u16,
+    row: u16,
+    side: Side,
+}
+
+/// The side of the thing it is on.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+enum Side {
+    Over,
+    Under,
+    /// beside it, or further off: the thing has brackets, not a line to it
+    Off,
+}
+
+impl Spot {
+    /// The cells of a plaque of `tall` rows that hangs there.
+    pub fn rect(&self, tall: u16) -> Rect {
+        let y = if self.side == Side::Over { self.row.saturating_sub(tall) } else { self.row };
+        Rect { x: self.x, y, width: WIDE, height: tall }
+    }
+}
+
+/// What no board should hide: where it is (standard px of the scene), and how dear it is, in px
+/// of the way round it.
+pub type Dear = ([i32; 4], f32);
+/// as dear as someone's face: more than any way round it
+pub const FACE: f32 = 2000.0;
+
+/// What a board on `r` (standard px) would hide.
+fn hides(dear: &[Dear], r: [i32; 4]) -> f32 {
+    dear.iter().filter(|(a, _)| a[0] < r[2] && r[0] < a[2] && a[1] < r[3] && r[1] < a[3]).map(|a| a.1).sum()
+}
+
+/// The standard px of some cells of the scene.
+pub fn px_of(r: &Rect) -> [i32; 4] {
+    [r.x, r.y * 2, r.x + r.width, (r.y + r.height) * 2].map(|v| v as i32 * 2)
+}
+
+/// Where a board of `bw` x `bh` cells hides the least of what is `dear`, in a picture of `w` x `h`;
+/// `far`: how far a place is from where it would rather be. With what that costs.
+fn least((bw, bh): (u16, u16), (w, h): (u16, u16), dear: &[Dear], far: impl Fn(u16, u16) -> f32) -> (f32, Rect) {
+    let mut best = (f32::INFINITY, Rect { x: 0, y: 0, width: bw.min(w), height: bh.min(h) });
+    for y in 0..=h.saturating_sub(bh) {
+        for x in 1..w.saturating_sub(bw) {
+            let r = Rect { x, y, width: bw, height: bh };
+            let cost = hides(dear, px_of(&r)) + far(x, y);
+            if cost < best.0 {
+                best = (cost, r);
+            }
+        }
+    }
+    best
+}
+
+/// Where the plaque of the thing at `at` (standard px) goes, `tall` rows of it, in a picture of
+/// `w` x `h` cells: over it, under it or beside it, as near as it can be without hiding what is
+/// `dear`. `was`: where it hangs now; it stays there unless it would hide someone.
+pub fn spot(at: rw::Place, tall: u16, (w, h): (u16, u16), dear: &[Dear], was: Option<Spot>) -> Spot {
+    if let Some(s) = was {
+        let r = s.rect(tall);
+        if (s.side != Side::Over || s.row >= tall) && r.y + tall <= h && hides(dear, px_of(&r)) < FACE {
+            return s;
+        }
+    }
+    let (wide, rows) = (WIDE as i32, tall as i32);
     let mid = (at.0 + at.2) / 2;
-    let x = (mid / 2 - WIDE as i32 / 2).clamp(1, w as i32 - WIDE as i32 - 1) as u16;
-    let above = at.1 / 4 - tall as i32 - 1;
-    let y = if above >= 0 { above as u16 } else { ((at.3 + 3) / 4 + 1).min(h as i32 - tall as i32) as u16 };
+    let home = (mid / 2 - wide / 2).clamp(1, (w as i32 - wide - 1).max(1));
+    // (a row is left free between the two, for the line from one to the other)
+    let (over, under) = ((at.1 + 1).div_euclid(4) - 1, (at.3 + 3).div_euclid(4) + 1);
+    let mut best = (f32::INFINITY, Spot { x: home as u16, row: 0, side: Side::Off });
+    let mut look = |x: i32, top: i32, side: Side, far: f32| {
+        if x < 1 || x + wide >= w as i32 || top < 0 || top + rows > h as i32 {
+            return;
+        }
+        let row = if side == Side::Over { top + rows } else { top };
+        let s = Spot { x: x as u16, row: row as u16, side };
+        let [x0, y0, x1, y1] = px_of(&s.rect(tall));
+        let mut cost = far + hides(dear, [x0, y0, x1, y1]);
+        // (its line goes along and round the corner, over nothing that matters)
+        if side != Side::Off && !(x0 + 2..x1 - 2).contains(&mid) {
+            let (y, end) = (if side == Side::Over { y1 } else { y0 - 4 }, if mid < x0 { x0 } else { x1 });
+            cost += 10.0 + 0.5 * hides(dear, [mid.min(end), y, mid.max(end), y + 4]);
+        }
+        if cost < best.0 {
+            best = (cost, s);
+        }
+    };
+    for x in 1..w as i32 - wide {
+        let far = (x - home).abs() as f32 * 2.0;
+        for d in 0..3 {
+            look(x, over - d - rows, Side::Over, far + 6.0 * d as f32);
+            look(x, under + d, Side::Under, far + 6.0 * d as f32 + 3.0);
+        }
+    }
+    for x in [(at.2 + 1).div_euclid(2) + 1, at.0.div_euclid(2) - wide - 1] {
+        for top in [(at.1 + 1).div_euclid(4), (at.3 - 1).div_euclid(4) - rows + 1] {
+            look(x, top, Side::Off, 8.0);
+        }
+    }
+    // (no room by it that hides nothing much: where there is some, as near as that is)
+    if best.0 >= 150.0 {
+        let gap = |a0: i32, a1: i32, b0: i32, b1: i32| (b0 - a1).max(a0 - b1).max(-1) + 1;
+        let (cost, r) = least((WIDE, tall), (w, h), dear, |x, y| {
+            let [x0, y0, x1, y1] = px_of(&Rect { x, y, width: WIDE, height: tall });
+            let (dx, dy) = (gap(at.0, at.2, x0, x1), gap(at.1, at.3, y0, y1));
+            14.0 + dx as f32 + 1.5 * dy as f32 + if dx + dy == 0 { FACE } else { 0.0 }
+        });
+        if cost < best.0 {
+            return Spot { x: r.x, row: r.y, side: Side::Off };
+        }
+    }
+    best.1
+}
+
+/// The board by a thing at `at` (standard px of the scene), hung at `s`, with a thin line to what
+/// it is about. `u`: how far it is down. Returns the cells it takes (of the picture).
+pub fn plaque(p: &mut Pen, px: &mut Px, b: &Plaque, at: rw::Place, s: Spot, u: f32) -> Rect {
+    let k = px.k;
+    let tall = b.tall();
+    let r = s.rect(tall);
+    let (x, y) = (r.x, r.y);
     let foot = ((y as f32 + tall as f32 * u) * 4.0 * k as f32).round() as i32;
-    if above >= 0 && u >= 1.0 {
-        px.r(mid, (y + tall) as i32 * 4 + 1, mid + 1, at.1 + 1, draw::LINE);
+    let [x0, y0, x1, y1] = px_of(&r);
+    if u >= 1.0 && s.side == Side::Off {
+        // (not over the words along the foot)
+        let low = px.cv.h / k - 6;
+        corners(px, [at.0 - 1, at.1 - 1, at.2, at.3.min(low)]);
+    } else if u >= 1.0 {
+        // (straight to it, or along and round the corner)
+        let mid = (at.0 + at.2) / 2;
+        let end = mid.clamp(x0 + 2, x1 - 3);
+        let bar = if s.side == Side::Over { y1 + 1 } else { y0 - 2 };
+        let (from, to) = if s.side == Side::Over { (bar, at.1 + 1) } else { (at.3, bar) };
+        px.r(mid, from, mid + 1, to, draw::LINE);
+        px.r(mid.min(end), bar, mid.max(end) + 1, bar + 1, draw::LINE);
+        px.r(end, y1.min(bar), end + 1, y0.max(bar), draw::LINE);
     }
     let mut looks = vec![(1, Plank { picked: true, ..Default::default() })];
     looks.resize(tall as usize, (1, Plank::default()));
@@ -100,23 +226,35 @@ pub fn plaque(p: &mut Pen, px: &mut Px, b: &Plaque, at: rw::Place, u: f32) -> Re
         }
         r += 1;
     }
+    // (the numbers in a column of their own, the bars before them)
+    let nums = b.rows.iter().map(|q| q.val.chars().count() as u16).max().unwrap_or(0) + 1;
     for q in &b.rows {
         if there(r) {
             if let Some(m) = q.mark {
                 wood::mark(px, (l - 1, r, 1), m, foot, 1.0);
             }
-            let bar = if q.share > 0.0 { 9 } else { 0 };
-            let room = (end - l - 7 - bar) as usize;
-            p.over(l + q.mark.is_some() as u16, r, pad(&q.name, room).trim_end(), draw::SEC, false);
+            let (lead, bar) = (q.mark.is_some() as u16, if q.share > 0.0 { 9 } else { 0 });
+            let room = (end - l - lead - nums - bar) as usize;
+            p.over(l + lead, r, pad(&q.name, room).trim_end(), draw::SEC, false);
             if bar > 0 {
-                let x = end - 7 - bar;
-                wood::lying_vial(px, (x, r, 8), q.share, q.mark.map_or(COOL, |m| m.1));
+                wood::lying_vial(px, (end - nums - 8, r, 8), q.share, q.mark.map_or(COOL, |m| m.1));
             }
             p.over(end - q.val.chars().count() as u16, r, &q.val, draw::TXT, false);
         }
         r += 1;
     }
-    Rect { x, y, width: WIDE, height: tall }
+    s.rect(tall)
+}
+
+/// Brackets at the corners of `x0..=x1`, `y0..=y1` (standard px).
+fn corners(px: &mut Px, [x0, y0, x1, y1]: [i32; 4]) {
+    let (w, h) = (((x1 - x0) / 3).clamp(1, 3), ((y1 - y0) / 3).clamp(1, 3));
+    for (x, a, b) in [(x0, x0, x0 + w), (x1, x1 - w, x1)] {
+        for (y, c, d) in [(y0, y0, y0 + h), (y1, y1 - h, y1)] {
+            px.r(a, y, b + 1, y + 1, draw::LINE);
+            px.r(x, c, x + 1, d + 1, draw::LINE);
+        }
+    }
 }
 
 /// How far a plaque that came at `t0` is down.
@@ -202,81 +340,93 @@ pub fn find_line(p: &mut Pen, f: &Find, folk: &[One], y: u16, w: u16) {
     }
 }
 
-/// Every key and click, in groups: what is useful, what is asked of the picture, what is for fun.
-const KEYS: [&[(&str, &str)]; 2] = [
-    &[
-        ("", "who and what"),
-        ("n", "the next who needs you"),
-        ("1-9", "by ticket"),
-        ("←↑↓→", "from worker to worker"),
-        ("/", "find by task, project or branch"),
-        ("s", "put off who waits: 15m, 1h, not at all"),
-        ("w", "light only those who need you"),
-        ("f", "light one project after another"),
-        ("o", "the whole list"),
-        ("t", "a tour: everyone, one by one"),
-        ("⏎ y", "its own page · copy its resume command"),
-        ("", "point at or click a kiln, an hour's vial,"),
-        ("", "the memory vein, a room's name"),
-    ],
-    &[
-        ("", "the picture"),
-        ("h", "hide the words, and back"),
-        ("c C", "save a picture · a short film"),
-        ("i", "an island per project, or the garden"),
-        (", .", "turn the sky back or on an hour"),
-        ("z", "calm: nothing moves"),
-        ("", "for fun"),
-        ("b", "ring the porch's bell"),
-        ("space", "pat the one you picked"),
-        ("e", "blow the engine's whistle"),
-        ("d", "a duck for the hot spring"),
-        ("", "click a lamp, a kiln, the bell,"),
-        ("", "the boiler, the spring"),
-    ],
+/// Every key and click, in three columns: who and what, the picture, what is for fun.
+const KEYS: [(&str, [(&str, &str); 8]); 3] = [
+    (
+        "who and what",
+        [
+            ("n", "the next who needs you"),
+            ("1-9", "by ticket"),
+            ("←↑↓→", "from worker to worker"),
+            ("/", "find a task, project, branch"),
+            ("⏎", "its own page"),
+            ("y", "copy its resume command"),
+            ("s", "put off who waits: 15m, 1h"),
+            ("t", "a tour: everyone in turn"),
+        ],
+    ),
+    (
+        "the picture",
+        [
+            ("w", "light only those who need you"),
+            ("f", "light one project at a time"),
+            ("o", "the whole list"),
+            ("i", "an island each, or the garden"),
+            ("h", "hide the words, and back"),
+            (", .", "turn the sky by an hour"),
+            ("c C", "save a picture · a film"),
+            ("z", "calm: nothing moves"),
+        ],
+    ),
+    (
+        "for fun",
+        [
+            ("b", "ring the porch's bell"),
+            ("e", "blow the engine's whistle"),
+            ("d", "a duck for the hot spring"),
+            ("space", "pat the one you picked"),
+            ("", "point at a kiln, an hour's vial,"),
+            ("", "the memory vein, a room's name"),
+            ("", "click the bell, a lamp, a kiln,"),
+            ("", "the boiler, the spring"),
+        ],
+    ),
 ];
+/// A column of it: the key, what it does, a gap (cells).
+const COLUMN: u16 = 37;
 
-/// The board of keys, `u` of the way down its ropes, over the rooms. Returns its cells.
-pub fn legend(p: &mut Pen, px: &mut Px, u: f32, sky: u16) -> Rect {
-    let (w, h, k) = (p.area.width, p.area.height, px.k);
-    let bw = 100.min(w - 6);
-    let tall = KEYS[0].len() as u16 + 2;
-    let (x, y) = ((w - bw) / 2, (sky + (h - sky).saturating_sub(tall) / 3).min(h - tall));
-    let foot = ((y as f32 + tall as f32 * u) * 4.0 * k as f32).round() as i32;
+/// Where the board of keys hangs in a picture of `w` x `h` cells: where it hides the least of what
+/// is `dear`, up in the sky if it can.
+pub fn legend_at((w, h): (u16, u16), dear: &[Dear]) -> Rect {
+    let (bw, bh) = ((3 * COLUMN + 5).min(w - 2), KEYS[0].1.len() as u16 + 1);
+    let mid = (w - bw) / 2;
+    least((bw, bh), (w, h), dear, |x, y| y as f32 * 0.5 + x.abs_diff(mid) as f32 * 0.2).1
+}
+
+/// The board of keys on `r`, `u` of the way down its ropes.
+pub fn legend(p: &mut Pen, px: &mut Px, u: f32, r: Rect) {
+    let k = px.k;
+    let foot = ((r.y as f32 + r.height as f32 * u) * 4.0 * k as f32).round() as i32;
     let mut looks = vec![(1, Plank { picked: true, ..Default::default() })];
-    looks.resize(tall as usize, (1, Plank::default()));
-    planks(p, px, (x, y, bw), &looks, foot, 1.0);
+    looks.resize(r.height as usize, (1, Plank::default()));
+    planks(p, px, (r.x, r.y, r.width), &looks, foot, 1.0);
     let there = |r: u16| (r as i32 + 1) * 4 * k <= foot + k;
-    if there(y) {
-        p.over(x + 3, y, "Keys of the Works", draw::TXT, true);
-        p.over(x + bw - 15, y, "any key closes", draw::DIM, false);
-    }
-    for (c, col) in KEYS.iter().enumerate() {
-        let x = x + 3 + c as u16 * (bw / 2 + 2);
-        for (j, (keys, what)) in col.iter().enumerate() {
-            let r = y + 1 + j as u16;
-            if !there(r) {
-                break;
-            }
-            let head = keys.is_empty() && (j == 0 || *what == "for fun");
+    for (c, (head, col)) in KEYS.iter().enumerate() {
+        let x = r.x + 3 + c as u16 * COLUMN;
+        if there(r.y) {
+            p.over(x, r.y, head, draw::TXT, true);
+        }
+        for (y, (keys, what)) in (r.y + 1..).zip(col).filter(|q| there(q.0)) {
             if keys.is_empty() {
-                p.over(if head { x } else { x + 7 }, r, what, if head { COOL } else { draw::DIM }, false);
+                p.over(x, y, what, draw::DIM, false);
                 continue;
             }
             let mut kx = x;
             // (arrows share a cap; the rest have their own)
             for cap in keys.split(' ') {
-                let n = cap.chars().count() as u16;
-                keycap(px, (kx, r, n));
-                kx = p.over(kx, r, cap, draw::LINE, true) + 2;
+                keycap(px, (kx, y, cap.chars().count() as u16));
+                kx = p.over(kx, y, cap, draw::LINE, true) + 2;
             }
-            p.over(x + 7, r, what, draw::SEC, false);
+            p.over(x + 7, y, what, draw::SEC, false);
         }
     }
-    Rect { x, y, width: bw, height: tall }
+    if there(r.y) {
+        p.over(r.x + r.width - 17, r.y, "any key closes", draw::DIM, false);
+    }
 }
 
-/// A key's cap behind `n` letters: a small raised tile, lit along its top.
+/// A key's cap behind `n` letters: a small raised tile, lit along its top (a flat one where the px
+/// are large).
 fn keycap(px: &mut Px, (x, y, n): (u16, u16, u16)) {
     let k = px.k;
     let (x0, x1) = (x as i32 * 2 * k - k, (x + n) as i32 * 2 * k + k);
@@ -284,10 +434,12 @@ fn keycap(px: &mut Px, (x, y, n): (u16, u16, u16)) {
     for qy in y0..y1 {
         for qx in x0..x1 {
             let corner = (qx == x0 || qx == x1 - 1) && (qy == y0 || qy == y1 - 1);
-            if corner {
+            if corner && k > 1 {
                 continue;
             }
-            let c = if qy == y0 {
+            let c = if k == 1 {
+                CAP
+            } else if qy == y0 {
                 mix(CAP, CAP_LIT, 0.7)
             } else if qy == y1 - 1 {
                 mix(CAP, WOOD, 0.6)
@@ -339,8 +491,22 @@ pub fn sundial(p: &mut Pen, px: &mut Px, (x, y): (u16, u16), hour: f64, clock: f
     p.over(e + 2, y + 1, ", . turn · it goes back", ink(draw::DIM), false);
 }
 
-/// The picture you took, on its card: it slides in from the left, its colours come up, it goes.
-pub fn picture(px: &mut Px, c: &Card, t: f64, calm: bool, sky: u16) {
+/// The card round the picture you took (px): a rim, and more of it along the foot.
+fn framed(c: &Card, k: i32) -> (i32, i32) {
+    (c.w + 4 * k, c.px.len() as i32 / c.w.max(1) + 7 * k)
+}
+
+/// Where it goes in a scene of `size` cells: up on the left, or wherever it hides the least of what
+/// is `dear`.
+pub fn picture_at(c: &Card, k: i32, size: (u16, u16), dear: &[Dear]) -> Rect {
+    let (w, h) = framed(c, k);
+    let cells = ((w / (2 * k)) as u16 + 1, (h / (4 * k)) as u16 + 1);
+    least(cells, size, dear, |x, y| 0.3 * x.abs_diff(2) as f32 + 0.5 * y.abs_diff(6) as f32).1
+}
+
+/// The picture you took, on its card: it slides in, its colours come up, it goes.
+pub fn picture(px: &mut Px, c: &Card, t: f64, calm: bool) {
+    let Some(at) = c.at else { return };
     let k = px.k;
     let s = if calm { 3.0 } else { (t - c.t0) as f32 };
     let ease = |u: f32| 1.0 - (1.0 - u.clamp(0.0, 1.0)).powi(3);
@@ -350,32 +516,34 @@ pub fn picture(px: &mut Px, c: &Card, t: f64, calm: bool, sky: u16) {
     }
     let (w, h) = (c.w, c.px.len() as i32 / c.w.max(1));
     let (rim, low) = (2 * k, 5 * k);
-    let full = h + rim + low;
-    let top = (6 * 4 * k).min(sky as i32 * 4 * k - full - 4 * k).max(2 * k);
-    let x0 = ((-(w + 3 * rim)) as f32 * (1.0 - there)) as i32 + 4 * k;
+    let (wide, full) = framed(c, k);
+    let (x1, top) = (at.x as i32 * 2 * k, at.y as i32 * 4 * k);
+    // (from the side it is nearer to)
+    let side = if 2 * x1 + wide > px.cv.w { 1.0 } else { -1.0 };
+    let x0 = x1 + (side * wide as f32 * (1.0 - there)).round() as i32;
     let up = ((s - 0.7) / 1.8).clamp(0.0, 1.0);
     for y in 0..full {
-        for x in 0..w + 2 * rim {
+        for x in 0..wide {
             let (ix, iy) = (x - rim, y - rim);
-            let corner = (x == 0 || x == w + 2 * rim - 1) && (y == 0 || y == full - 1);
+            let corner = (x == 0 || x == wide - 1) && (y == 0 || y == full - 1);
             let inside = (0..w).contains(&ix) && (0..h).contains(&iy);
             let q = if inside {
                 // a fresh one is a dark violet; it clears from the middle out
                 let p = c.px[(iy * w + ix) as usize];
                 let grey = (p[0] + p[1] + p[2]) / 3.0;
                 mix(mix(hex(0x2a2436), [grey; 3], (up * 2.0).min(1.0)), p, (up * 1.6 - 0.6).max(0.0))
-            } else if y == full - 1 || x == w + 2 * rim - 1 {
+            } else if y == full - 1 || x == wide - 1 {
                 hex(0xb8b4c4)
             } else {
                 hex(0xf0eef2)
             };
             if !corner {
-                px.cv.blend(x0 + x, top + y, q, 1.0);
+                px.cv.blend(x0 + x, top + y, q, there);
             }
-            // its shadow on the sky
-            if (y >= k && x == w + 2 * rim - 1) || (y == full - 1 && x >= k) {
+            // its shadow on what is behind it
+            if (y >= k && x == wide - 1) || (y == full - 1 && x >= k) {
                 for j in 1..=k {
-                    px.cv.blend(x0 + x + j * (x == w + 2 * rim - 1) as i32, top + y + j * (y == full - 1) as i32, hex(0x05050c), 0.4);
+                    px.cv.blend(x0 + x + j * (x == wide - 1) as i32, top + y + j * (y == full - 1) as i32, hex(0x05050c), 0.4 * there);
                 }
             }
         }
@@ -384,7 +552,7 @@ pub fn picture(px: &mut Px, c: &Card, t: f64, calm: bool, sky: u16) {
     if c.film {
         for x in (rim..w + rim).step_by(4 * k as usize) {
             for (dx, dy) in (0..2 * k).flat_map(|a| (0..2 * k).map(move |b| (a, b))) {
-                px.cv.blend(x0 + x + dx, top + full - low + k + dy, hex(0x3a3448), 1.0);
+                px.cv.blend(x0 + x + dx, top + full - low + k + dy, hex(0x3a3448), there);
             }
         }
     }

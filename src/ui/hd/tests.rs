@@ -547,6 +547,24 @@ fn hd_calm() {
     });
 }
 
+/// A sky that is turned to another hour is painted for that hour at once, while its light is still
+/// on the way there: nothing is left to build when it arrives.
+#[test]
+fn hd_a_turned_sky_is_painted_ahead() {
+    let mut sc = Sc::new("ahead", 128, 24, 12.0, 30.0);
+    let b = beds(&[("demo-lab", vec![("a1", Run, 0.5)])]);
+    let rig = |sc: &Sc| sc.hd.layer().unwrap().inp.rig.clone();
+    sc.frame(&b, 100.0);
+    let noon = rig(&sc);
+    sc.hd.ahead = Some(21.0);
+    sc.frame(&b, 100.1);
+    let night = rig(&sc);
+    assert!(night != noon);
+    (sc.hour, sc.hd.ahead) = (21.0, None);
+    sc.frame(&b, 101.0);
+    assert!(rig(&sc) == night);
+}
+
 /// Resizing: the layout is re-picked, the cached layer rebuilds (stretched old one meanwhile,
 /// then a crossfade), roaming sprouts glide to the new spots, and the small-window fallback
 /// switches both ways (players walk home and play in place; then walk out again).

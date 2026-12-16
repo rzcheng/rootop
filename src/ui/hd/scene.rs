@@ -59,6 +59,9 @@ pub struct Hd {
     /// build every layer at once (tests, recordings, the postcard): frames are deterministic
     pub sync: bool,
     pub calm: bool,
+    /// while someone turns the sky to another hour: that hour. The layer is made for it at once and
+    /// fades in while the light goes there, rather than once the light has arrived
+    pub ahead: Option<f64>,
     /// actors: the sprouts' play, the bees, the wyrm
     pub play: super::play::Play,
     /// the thermometer's eased reading
@@ -98,6 +101,7 @@ impl Default for Hd {
             building: None,
             sync: false,
             calm: false,
+            ahead: None,
             play: Default::default(),
             thermo: 0.0,
             frame: None,
@@ -235,6 +239,12 @@ impl Hd {
     pub fn cast_fades(&self) -> Vec<(String, f32)> {
         self.cast.fades.clone()
     }
+
+    /// The next frame's layer is made at once and shows at once (a snapshot of a sky just turned).
+    pub fn fresh(&mut self) {
+        (self.layer, self.old, self.building, self.prev) = (None, None, None, None);
+    }
+
     /// The layer on show (tests).
     #[cfg(test)]
     pub fn layer(&self) -> Option<&Layer> {
@@ -272,8 +282,9 @@ impl Hd {
         let ld = si.heat.round().clamp(0.0, 3.0) as i32;
         let winter = si.season == crate::ui::garden::Season::Winter;
         // the layer's light changes every two minutes of the clock and at each strain level
-        let hq = (si.hour * 30.0).round() / 30.0;
-        let mood = rig::rig(hq, ld as f32, winter);
+        let two = |hour: f64| (hour * 30.0).round() / 30.0;
+        let hq = two(si.hour);
+        let mood = rig::rig(self.ahead.map_or(hq, two), ld as f32, winter);
         let td = &g.tree_data;
         // (the crown ripens visibly in 1% steps of the disk; finer changes keep the layer)
         let q = |v: f32| (v * 100.0).round() as u16;
@@ -425,8 +436,10 @@ impl Hd {
             if self.sync || first {
                 while !b.step() {}
             } else {
+                // (someone waits for it: a little more of each frame)
+                let budget = if self.ahead.is_some() { 4.0 * BUDGET_MS } else { BUDGET_MS };
                 let t0 = Instant::now();
-                while !b.done() && t0.elapsed().as_secs_f64() * 1000.0 < BUDGET_MS {
+                while !b.done() && t0.elapsed().as_secs_f64() * 1000.0 < budget {
                     b.step();
                 }
             }
