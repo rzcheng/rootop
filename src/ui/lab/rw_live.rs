@@ -176,6 +176,8 @@ pub(crate) struct Live {
     duos: Duos,
     /// how each worker is: how hard at it, what it has just done
     folk: Folk,
+    /// the small creatures, and the sky's season (`rw_life`)
+    pub life: Wild,
     #[cfg(test)]
     feet: Vec<Option<(f32, f32)>>,
     ags: Vec<Ag>,
@@ -201,7 +203,7 @@ pub(crate) struct Live {
 
 impl Default for Live {
     fn default() -> Live {
-        Live { z: None, k: 0, rw: None, sim: None, ids: vec![], cores: vec![], glide: vec![], glide_t: f64::NAN, drip: 0.0, chalk: (0, 0, 0.0), chalk_t: f64::NAN, duos: Duos::default(), folk: Folk::default(), #[cfg(test)] feet: vec![], ags: vec![], pace: vec![], tidy_t: 0.0, ground: Ground::default(), heat: (0.0, f64::NAN), cool: f64::NEG_INFINITY, wheel: (0.0, f64::NAN), calm_sig: 0, cv: Canvas::new(1, 1), tx: vec![], moving: false }
+        Live { z: None, k: 0, rw: None, sim: None, ids: vec![], cores: vec![], glide: vec![], glide_t: f64::NAN, drip: 0.0, chalk: (0, 0, 0.0), chalk_t: f64::NAN, duos: Duos::default(), folk: Folk::default(), life: Wild::default(), #[cfg(test)] feet: vec![], ags: vec![], pace: vec![], tidy_t: 0.0, ground: Ground::default(), heat: (0.0, f64::NAN), cool: f64::NEG_INFINITY, wheel: (0.0, f64::NAN), calm_sig: 0, cv: Canvas::new(1, 1), tx: vec![], moving: false }
     }
 }
 
@@ -765,6 +767,8 @@ pub(crate) fn live_frame(l: &mut Live, z: LiveSize, k: i32, agents: &[LiveAg], m
     s.rw_hatch_beam(rw);
     s.rw_artery(&cx, (&g.vein.0, &g.vein.1));
     lap.at("anim");
+    s.rw_life(&cx, &g.lmap, &mut l.life);
+    lap.at("life");
     #[cfg(test)]
     {
         l.feet = ats.iter().enumerate().map(|(i, a)| (a.st != St::Out).then(|| { let o = s.lean(&cx, i); (a.x + o.0, a.y + o.1) })).collect();
@@ -808,6 +812,7 @@ pub(crate) fn live_frame(l: &mut Live, z: LiveSize, k: i32, agents: &[LiveAg], m
     lap.at("boiler");
     s.rw_still(&cx);
     s.rw_surface(&cx);
+    s.life_mole(&cx, garden, &mut l.life);
     // the sky and the fire on the ground between the rooms, then what glows through it
     let w4 = crate::ui::hd::rig::weights(hour);
     let tint = soil_tint(hour);

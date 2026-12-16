@@ -27,69 +27,112 @@ pub const FIREFLY: Rgb = hx(0xD8F06A);
 
 // ---------------------------------------------------------------- the wing beat
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Pose {
-    Up,
-    Mid,
-    Down,
-    Glide,
-}
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Face {
     Open,
     Blink,
     Down,
     Happy,
 }
-const POSES: [Pose; 4] = [Pose::Up, Pose::Mid, Pose::Down, Pose::Mid];
-/// every pose is held this long: at least 0.2 s even after rounding to whole frames at 16 fps
-pub const HOLD: f64 = 0.27;
-/// three beats of four poses (it keeps working its wings: a flier, not a glider)
-pub const BEATS: f64 = 3.0 * 4.0 * HOLD;
-/// then a short glide with the wings spread
-pub const CYCLE: f64 = BEATS + 0.8;
+/// The ribbons', streamers' and plumes' waves step this often (s).
+pub const HOLD: f64 = 1.0 / 24.0;
 /// Gardens under this many px tall fly the compact form (a thin ledge); taller ones the full one.
 pub const COMPACT_H: i32 = 96;
 
-/// Three beats (four poses each, held 0.27 s), then a glide.
-pub fn wing_pose(t: f64, phase: f64) -> Pose {
-    let c = (t + phase).rem_euclid(CYCLE);
-    if c < BEATS { POSES[(c / HOLD) as usize % 4] } else { Pose::Glide }
+/// Its bouts of flight: (beats, seconds a beat, seconds of glide after them). No two in a row are
+/// alike, so it never ticks like a clock; it works its wings about four fifths of the time.
+const BOUTS: [(f64, f64, f64); 4] = [(4.0, 0.92, 1.0), (3.0, 1.0, 1.5), (5.0, 0.88, 0.9), (3.0, 0.96, 1.25)];
+/// The downstroke's share of a beat: quick and strong; the recovery takes the rest.
+const DOWN: f64 = 0.37;
+/// Where in a beat a bout begins and ends: the wings level, on their way up.
+const LEVEL: f64 = DOWN + (1.0 - DOWN) * 0.5;
+
+/// Where it is in its stroke at `t` s: (the beat's phase, 0 at the top; how full the stroke is,
+/// 0 in a glide to 1). It eases into a bout and out of it.
+fn stroke(t: f64) -> (f64, f64) {
+    let whole: f64 = BOUTS.iter().map(|b| b.0 * b.1 + b.2).sum();
+    let mut c = t.rem_euclid(whole);
+    for (n, p, glide) in BOUTS {
+        if c < n * p {
+            return ((LEVEL + c / p).fract(), smooth(0.0, 0.4, c) * (1.0 - smooth(n * p - 0.55, n * p, c)));
+        }
+        c -= n * p;
+        if c < glide {
+            return (LEVEL, 0.0);
+        }
+        c -= glide;
+    }
+    (LEVEL, 0.0)
 }
-/// How far the body lifts (px, up) in each pose: it rises on the downstroke and settles as the
-/// wings come up (a whole pixel, with the pose, never between poses).
-pub fn bob(p: Pose) -> f32 {
-    match p {
-        Pose::Down => 1.0,
-        Pose::Up => -1.0,
-        _ => 0.0,
+/// How high the wings are at a phase: 1 at the top, -1 at the bottom.
+fn flap(ph: f64) -> f64 {
+    let ph = ph.rem_euclid(1.0);
+    if ph < DOWN { (PI * ph / DOWN).cos() } else { -(PI * (ph - DOWN) / (1.0 - DOWN)).cos() }
+}
+/// A moment in the middle of a glide (the anchors are measured there).
+const GLIDE: f64 = 4.0 * 0.92 + 0.5;
+/// How far the body rides above its line (px): thrown up by the downstroke, it goes on rising a
+/// little after it, then sinks as the wings recover; a glide loses a little height.
+pub fn heave(t: f64) -> f64 {
+    let (ph, k) = stroke(t);
+    -2.0 * k * (2.0 * PI * (ph - 0.09)).cos() - 0.5 * (1.0 - k)
+}
+
+/// The moment of flight a look is drawn at.
+#[derive(Clone, Copy, Debug, Default)]
+pub struct Air {
+    /// seconds into its flight
+    pub t: f64,
+    /// nose down (+) or up, as a slope: the body lines up with its path
+    pub pitch: f64,
+    /// banked into a turn (degrees): the near wing dips, the far one rises
+    pub roll: f64,
+}
+/// A wing at one moment, degrees: how high its arm and its hand are, how far each is swept
+/// back; how open the blade is (1: full).
+#[derive(Clone, Copy, Debug)]
+struct Wing {
+    arm: f64,
+    hand: f64,
+    arm_sw: f64,
+    hand_sw: f64,
+    open: f64,
+}
+impl Air {
+    pub fn at(t: f64) -> Air {
+        Air { t, pitch: 0.0, roll: 0.0 }
+    }
+    /// The wings follow the arm: the hand comes late, so the tip trails up on the way down and
+    /// droops on the way up, when the wrist folds and the blade closes to slip through the air.
+    fn wing(&self, near: bool) -> Wing {
+        // (the far wing a breath behind: they never move as one card)
+        let (ph, k) = stroke(self.t - if near { 0.0 } else { 0.03 });
+        let up = |p: f64| 16.0 + 68.0 * flap(p);
+        let back = ((ph - DOWN) / (1.0 - DOWN)).max(0.0);
+        let fold = (PI * back).sin().powi(2);
+        let press = if ph < DOWN { (PI * ph / DOWN).sin() } else { 0.0 };
+        let sway = 2.0 * (self.t * 2.1).sin();
+        let gl = 38.0 + sway;
+        let mixk = |g: f64, f: f64| g + (f - g) * k;
+        let tilt = if near { -self.roll } else { self.roll };
+        Wing {
+            arm: mixk(gl, up(ph)) + tilt,
+            hand: mixk(gl + 2.0 + sway, up(ph - 0.11) - 24.0 * fold) + tilt * 1.2,
+            arm_sw: mixk(14.0, 8.0 + 24.0 * fold - 6.0 * press),
+            hand_sw: mixk(24.0, 14.0 + 58.0 * fold - 4.0 * press),
+            open: mixk(0.96, 1.0 - 0.34 * fold),
+        }
+    }
+    /// the wings' height alone, for the looks whose wings are stiff keys (and the compact forms)
+    fn ang(&self, top: f64, bottom: f64, glide: f64) -> f64 {
+        let (ph, k) = stroke(self.t);
+        glide + ((top + bottom) / 2.0 + (top - bottom) / 2.0 * flap(ph) - glide) * k
+    }
+    fn wide(&self) -> f64 {
+        let (ph, k) = stroke(self.t);
+        0.96 - 0.2 * k * (1.0 - flap(ph).abs())
     }
 }
-fn wing_ang(p: Pose) -> f64 {
-    match p {
-        Pose::Up => 100.0,
-        Pose::Mid => 40.0,
-        Pose::Down => -62.0,
-        Pose::Glide => 66.0,
-    }
-}
-fn wing_w(p: Pose) -> f64 {
-    match p {
-        Pose::Up => 1.0,
-        Pose::Mid => 0.8,
-        Pose::Down => 0.72,
-        Pose::Glide => 0.96,
-    }
-}
-/// maple keys sweep further back than leaf wings
-fn samara_ang(p: Pose) -> f64 {
-    match p {
-        Pose::Up => 78.0,
-        Pose::Mid => 34.0,
-        Pose::Down => -48.0,
-        Pose::Glide => 48.0,
-    }
-}
-/// A travelling wave's phase, stepped in poses held `HOLD` s (each step moves a point under a pixel).
+/// A travelling wave's phase, stepped every `HOLD` s (each step moves a point well under a pixel).
 pub fn wave(t: f64, rate: f64) -> f64 {
     hold(t, HOLD) * rate
 }
@@ -387,6 +430,76 @@ fn leaf(b: &mut Buf, ox: f64, oy: f64, ang: f64, ln: f64, wd: f64, mat: Mk, shap
     }
 }
 
+/// A wing: a leaf whose spine bends at the wrist. `pts`: its root, wrist and tip; `wd`: how wide.
+/// The same veins and edge as `leaf`, laid along the bent spine.
+fn blade(b: &mut Buf, pts: [(f64, f64); 3], wd: f64, mat: Mk, veins: i32) {
+    const N: usize = 12;
+    let [r, w, t] = pts;
+    // (a curve that passes through the wrist)
+    let c = (2.0 * w.0 - 0.5 * (r.0 + t.0), 2.0 * w.1 - 0.5 * (r.1 + t.1));
+    let sp: [(f64, f64); N + 1] = std::array::from_fn(|i| {
+        let u = i as f64 / N as f64;
+        let (p, q, s) = ((1.0 - u) * (1.0 - u), 2.0 * u * (1.0 - u), u * u);
+        (p * r.0 + q * c.0 + s * t.0, p * r.1 + q * c.1 + s * t.1)
+    });
+    let mut at = [0.0; N + 1];
+    for i in 0..N {
+        at[i + 1] = at[i] + (sp[i + 1].0 - sp[i].0).hypot(sp[i + 1].1 - sp[i].1).max(1e-6);
+    }
+    let ln = at[N];
+    // (fewer veins where it is foreshortened: they would run together)
+    let veins = veins.min((ln / 3.6) as i32);
+    let (x0, x1) = sp.iter().fold((f64::MAX, f64::MIN), |a, p| (a.0.min(p.0), a.1.max(p.0)));
+    let (y0, y1) = sp.iter().fold((f64::MAX, f64::MIN), |a, p| (a.0.min(p.1), a.1.max(p.1)));
+    for yi in (y0 - wd).floor() as i32..=(y1 + wd).ceil() as i32 {
+        for xi in (x0 - wd).floor() as i32..=(x1 + wd).ceil() as i32 {
+            let (px_, py_) = (xi as f64 + 0.5, yi as f64 + 0.5);
+            // the nearest point of the spine: how far along, how far across (signed), which way it runs
+            let mut best = (f64::MAX, 0.0, 0.0, (1.0, 0.0));
+            for i in 0..N {
+                let (a, e) = (sp[i], sp[i + 1]);
+                let l = at[i + 1] - at[i];
+                let d = ((e.0 - a.0) / l, (e.1 - a.1) / l);
+                let along = ((px_ - a.0) * d.0 + (py_ - a.1) * d.1).clamp(0.0, l);
+                let (ex, ey) = (px_ - a.0 - d.0 * along, py_ - a.1 - d.1 * along);
+                let q = ex.hypot(ey);
+                if q < best.0 {
+                    best = (q, at[i] + along, ex * -d.1 + ey * d.0, d);
+                }
+            }
+            let (_, u, v, d) = best;
+            let f = c01(u / ln);
+            let hw = 0.5 * wd * (PI * f).sin().max(0.0).powf(0.72);
+            if v.abs() > hw || best.0 > v.abs() + 0.4 {
+                continue;
+            }
+            let mut tgv = Tag::N;
+            if v.abs() < 0.5 && f < 0.9 {
+                tgv = Tag::Rib;
+            } else if v.abs() < hw - 0.7 && (0..veins).any(|k| (u - ln * (0.12 + 0.72 * (k as f64 + 0.5) / veins as f64) - v.abs() * 0.9).abs() < 0.5) {
+                tgv = Tag::Vein;
+            } else if v.abs() > hw - 0.9 && f > 0.08 {
+                tgv = Tag::Edge;
+            }
+            let side = (v / hw.max(0.6)).clamp(-1.0, 1.0);
+            b.puti(xi, yi, mat, nrm(-d.1 * side * 0.55, d.0 * side * 0.55, 0.85), tgv);
+        }
+    }
+}
+
+/// Where a wing's wrist and tip are on screen. It is seen from a little above and a little ahead,
+/// so a spread wing reaches back and toward you, the far one back and away.
+fn wing_pts(root: (f64, f64), w: &Wing, ln: f64, near: bool) -> [(f64, f64); 3] {
+    let (lat_x, lat_y) = if near { (0.70, 0.30) } else { (0.34, -0.30) };
+    let limb = |el: f64, sw: f64, l: f64| {
+        let (el, sw) = (el.to_radians(), sw.to_radians());
+        let (back, up, out) = (sw.sin(), sw.cos() * el.sin(), sw.cos() * el.cos());
+        (l * (back + out * lat_x), l * (-up * 0.95 + out * lat_y))
+    };
+    let (a, h) = (limb(w.arm, w.arm_sw, ln * 0.46), limb(w.hand, w.hand_sw, ln * 0.54));
+    [root, (root.0 + a.0, root.1 + a.1), (root.0 + a.0 + h.0, root.1 + a.1 + h.1)]
+}
+
 fn dot(b: &mut Buf, pts: &[(f64, f64)], mat: Mk, tag: Tag, n: Mn) {
     for &(x, y) in pts {
         b.put(x, y, mat, n, tag);
@@ -609,26 +722,38 @@ fn mouth(b: &mut Buf, face: Face, x_open: i32, y_open: i32, rows_open: &[&str], 
 // ---------------------------------------------------------------- the five looks
 // ---- Mochi: a chubby leaf-green wyrm, cream belly, a sprout tuft between brown horn nubs, two leaf wings,
 // a curled leaf-tipped tail; belly plates, little leaf spines down its back, veined wings.
-fn mochi(b: &mut Buf, pose: Pose, face: Face, carry: bool, small: bool, t: f64) {
+fn mochi(b: &mut Buf, air: &Air, face: Face, carry: bool, small: bool) {
     if small {
-        return mochi_small(b, pose, face, carry);
+        return mochi_small(b, air, face, carry);
     }
-    let (ang, wk) = (wing_ang(pose), wing_w(pose));
+    let t = air.t;
+    // Its head holds steady (it is what you look at) while the body rides the stroke behind it:
+    // `at(x, y, late)` carries a point of the body with it, tipped with the path, `late` s behind.
+    let at = |x: f64, y: f64, late: f64| (x, y - heave(t - late) * smooth(-9.0, 1.0, x) - air.pitch * (x + 8.0).max(0.0));
+    let flow = |late: f64| (heave(t - late + 0.05) - heave(t - late - 0.05)) / 0.1; // px/s, up
     // far wing, behind everything
-    leaf(b, 4.0, -5.0, ang + 16.0, 12.5, 8.0 * wk, Mk::Wingf, Shape::Leaf, 3, true);
-    // tail: a tapering curl that ends in a leaf (it flicks between two poses)
-    let tl = if tog(t, 0.6) { 1.0 } else { 0.0 };
-    tube(
-        b,
-        &[(7.0, 2.0, 4.4), (12.0, 4.6, 3.4), (16.5, 4.6, 2.6), (20.0, 2.6, 1.9), (21.6, -0.4, 1.4), (21.0, -2.8, 1.0)],
-        Mk::Body,
-        |_, _, _| NT, // (the python's bare "belly" tag here is inert)
-    );
-    leaf(b, 20.8, -2.6, 70.0 + 10.0 * tl, 6.5, 4.6, Mk::Leaf, Shape::Leaf, 2, true);
-    // hind foot
-    tube(b, &[(4.0, 6.0, 1.8), (5.0, 8.4, 1.5)], Mk::Body, |_, _, _| NT);
+    let (near, far) = (air.wing(true), air.wing(false));
+    blade(b, wing_pts(at(3.6, -5.0, 0.0), &far, 16.5, false), 8.0 * far.open, Mk::Wingf, 3);
+    // tail: a tapering curl that ends in a leaf; each joint follows the one before it
+    let tail: Vec<(f64, f64, f64)> = [(7.0, 2.0, 4.4), (12.0, 4.6, 3.4), (16.5, 4.6, 2.6), (20.0, 2.6, 1.9), (21.6, -0.4, 1.4), (21.0, -2.8, 1.0)]
+        .into_iter()
+        .enumerate()
+        .map(|(i, (x, y, r))| {
+            let i = i as f64;
+            let p = at(x, y, 0.07 * i);
+            let swim = 0.22 * i * (t * 2.2 - 0.6 * i).sin();
+            (p.0 - 0.25 * swim, p.1 + swim - 0.035 * i * flow(0.07 * i), r)
+        })
+        .collect();
+    tube(b, &tail, Mk::Body, |_, _, _| NT); // (the python's bare "belly" tag here is inert)
+    let tip = tail[5];
+    leaf(b, tip.0 - 0.2, tip.1 + 0.2, (74.0 - 2.6 * flow(0.42) + 6.0 * (t * 2.2 - 3.4).sin()).clamp(40.0, 112.0), 6.5, 4.6, Mk::Leaf, Shape::Leaf, 2, true);
+    // hind foot, trailing
+    let (f0, f1) = (at(4.0, 6.0, 0.0), at(5.4 + 0.05 * flow(0.1), 8.4, 0.14));
+    tube(b, &[(f0.0, f0.1, 1.8), (f1.0, f1.1, 1.5)], Mk::Body, |_, _, _| NT);
     // body: a chubby bean, with a cream belly in soft plates that follow its curve
-    ell(b, 1.0, 1.4, 8.6, 6.6, Mk::Body, |u, v| {
+    let c = at(1.0, 1.4, 0.0);
+    ell(b, c.0, c.1, 8.6, 6.6, Mk::Body, |u, v| {
         if v > 0.12 - 0.35 * u && u < 0.8 {
             let q = (v * 7.0 + 2.2 * u * u) / 2.6;
             mt(Mk::Belly, if q.rem_euclid(1.0) < 0.34 && 0.2 < v && v < 0.9 { Tag::Seam } else { Tag::N })
@@ -636,9 +761,10 @@ fn mochi(b: &mut Buf, pose: Pose, face: Face, carry: bool, small: bool, t: f64) 
             NT
         }
     });
-    // a leafy mane at the nape
-    for (sx, sy, a, ln) in [(-3.0, -9.6, 40.0, 4.0), (0.2, -7.8, 28.0, 3.8), (3.2, -6.0, 18.0, 3.2)] {
-        leaf(b, sx, sy, a, ln, 2.8, Mk::Spine, Shape::Leaf, 0, false);
+    // a leafy mane at the nape, ruffled by the air
+    for (i, (sx, sy, a, ln)) in [(-3.0, -9.6, 40.0, 4.0), (0.2, -7.8, 28.0, 3.8), (3.2, -6.0, 18.0, 3.2)].into_iter().enumerate() {
+        let p = at(sx, sy, 0.0);
+        leaf(b, p.0, p.1, a - 1.2 * flow(0.1) + 5.0 * (t * 3.1 - i as f64 * 0.9).sin(), ln, 2.8, Mk::Spine, Shape::Leaf, 0, false);
     }
     // head: big and round as a mochi, the face on its front
     ell(b, -8.6, -4.6, 7.6, 6.9, Mk::Body, |_, _| NT);
@@ -646,17 +772,19 @@ fn mochi(b: &mut Buf, pose: Pose, face: Face, carry: bool, small: bool, t: f64) 
     tube(b, &[(-4.6, -10.0, 1.3), (-3.8, -12.2, 0.8)], Mk::Horn, |_, _, _| NT);
     tube(b, &[(-12.0, -10.2, 1.2), (-12.6, -12.2, 0.75)], Mk::Horn, |_, _, _| NT);
     dot(b, &[(-9.0, -11.0), (-9.0, -12.0), (-9.0, -13.0)], Mk::Twig, Tag::N, [0.3, 0.0, 1.0]);
-    let sway = if tog(t, 0.5) { 8.0 } else { 0.0 }; // the tuft nods between two poses, held 0.5 s
-    leaf(b, -8.4, -13.6, 152.0 + sway, 5.8, 4.0, Mk::Tuft, Shape::Leaf, 1, true);
-    leaf(b, -8.2, -13.6, 28.0 + sway, 5.8, 4.0, Mk::Tuft, Shape::Leaf, 1, true);
+    // (the tuft leans back on the wind and nods after each stroke, the rear leaf a little later)
+    let nod = |late: f64| -5.0 - 1.6 * flow(0.12 + late) + 4.0 * ((t - late) * 2.6).sin();
+    leaf(b, -8.4, -13.6, 152.0 + nod(0.0), 5.8, 4.0, Mk::Tuft, Shape::Leaf, 1, true);
+    leaf(b, -8.2, -13.6, 30.0 + nod(0.1), 5.8, 4.0, Mk::Tuft, Shape::Leaf, 1, true);
     // the seed, hugged under its chin
-    tube(b, &[(-5.2, 2.6, 1.8), (-8.0, 5.4, 1.4)], Mk::Body, |_, _, _| NT);
+    let arm = at(-5.2, 2.6, 0.0);
+    tube(b, &[(arm.0, arm.1, 1.8), (-8.0, 5.4, 1.4)], Mk::Body, |_, _, _| NT);
     if carry {
         seed_into(b, -12.6, 2.6, false);
     }
     dot(b, &[(-9.0, 5.0), (-9.0, 6.0), (-8.0, 6.0)], Mk::Body, Tag::N, FRONT);
     // near wing, in front
-    leaf(b, 0.5, -5.0, ang, 15.0, 9.4 * wk, Mk::Wing, Shape::Leaf, 4, true);
+    blade(b, wing_pts(at(0.5, -4.6, 0.0), &near, 18.5, true), 9.4 * near.open, Mk::Wing, 3);
     for (k, p) in [("mouth", (-13.0, 1.0)), ("tail", (23.0, -5.0)), ("wing", (0.0, -5.0)), ("centre", (1.0, 0.0))] {
         b.set_anch(k, p);
     }
@@ -670,19 +798,31 @@ fn mochi(b: &mut Buf, pose: Pose, face: Face, carry: bool, small: bool, t: f64) 
     blush(b, &[(-10, -1), (-17, -1)], 0.62);
 }
 
-fn mochi_small(b: &mut Buf, pose: Pose, face: Face, carry: bool) {
-    let (ang, wk) = (wing_ang(pose), wing_w(pose));
-    tube(b, &[(4.0, 1.0, 2.6), (7.5, 2.0, 1.8), (10.5, 0.5, 1.1), (11.2, -1.5, 0.8)], Mk::Body, |_, _, _| NT);
-    leaf(b, 10.8, -1.2, 70.0, 3.6, 2.8, Mk::Leaf, Shape::Leaf, 0, true);
-    ell(b, 1.2, 0.8, 5.2, 3.8, Mk::Body, |_, _| NT);
+fn mochi_small(b: &mut Buf, air: &Air, face: Face, carry: bool) {
+    let t = air.t;
+    let at = |x: f64, y: f64, late: f64| (x, y - 0.5 * heave(t - late) * smooth(-5.0, 1.0, x) - 0.7 * air.pitch * (x + 4.0).max(0.0));
+    let tail: Vec<(f64, f64, f64)> = [(4.0, 1.0, 2.6), (7.5, 2.0, 1.8), (10.5, 0.5, 1.1), (11.2, -1.5, 0.8)]
+        .into_iter()
+        .enumerate()
+        .map(|(i, (x, y, r))| {
+            let p = at(x, y, 0.1 * i as f64);
+            (p.0, p.1 + 0.15 * i as f64 * (t * 2.2 - 0.8 * i as f64).sin(), r)
+        })
+        .collect();
+    tube(b, &tail, Mk::Body, |_, _, _| NT);
+    leaf(b, tail[3].0 - 0.4, tail[3].1 + 0.3, 70.0 + 14.0 * (t * 2.2 - 3.0).sin(), 3.6, 2.8, Mk::Leaf, Shape::Leaf, 0, true);
+    let c = at(1.2, 0.8, 0.0);
+    ell(b, c.0, c.1, 5.2, 3.8, Mk::Body, |_, _| NT);
     if carry {
         seed_into(b, -3.4, 3.6, true);
     }
     ell(b, -4.2, -2.4, 4.2, 3.9, Mk::Body, |_, _| NT);
     dot(b, &[(-4.0, -6.0)], Mk::Twig, Tag::N, FRONT);
-    leaf(b, -3.8, -6.6, 150.0, 3.2, 2.2, Mk::Tuft, Shape::Leaf, 0, false);
-    leaf(b, -3.8, -6.6, 30.0, 3.2, 2.2, Mk::Tuft, Shape::Leaf, 0, false);
-    leaf(b, 0.5, -2.5, ang, 8.0, 5.0 * wk, Mk::Wing, Shape::Leaf, 2, true);
+    let nod = 7.0 * (t * 2.6).sin();
+    leaf(b, -3.8, -6.6, 150.0 + nod, 3.2, 2.2, Mk::Tuft, Shape::Leaf, 0, false);
+    leaf(b, -3.8, -6.6, 30.0 + nod, 3.2, 2.2, Mk::Tuft, Shape::Leaf, 0, false);
+    let w = air.wing(true);
+    blade(b, wing_pts(at(0.5, -2.5, 0.0), &w, 9.2, true), 5.0 * w.open, Mk::Wing, 2);
     let (e, iris) = (EYE_MOCHI, hx(0x2f6a3c));
     eyes(b, &[(-6, -4)], e, iris, Sz::Small, face);
     b.face.insert((-8, -4), if !matches!(face, Face::Blink | Face::Happy) { Fv::Col(e) } else { Fv::Tint(e, 0.0) });
@@ -798,11 +938,12 @@ fn noodle_small(b: &mut Buf, face: Face, carry: bool, t: f64) {
 
 // ---- Acornling: a glossy acorn with a scaled cap and a curled stem, flying on two maple-key wings; the cap's
 // woven cupule scales and scalloped lip, a gloss streak, papery veined samaras, a glow-berry on its stem.
-fn acorn(b: &mut Buf, pose: Pose, face: Face, carry: bool, small: bool, t: f64) {
+fn acorn(b: &mut Buf, air: &Air, face: Face, carry: bool, small: bool) {
     if small {
-        return acorn_small(b, pose, face, carry);
+        return acorn_small(b, air, face, carry);
     }
-    let (ang, wk) = (samara_ang(pose), wing_w(pose));
+    // (maple keys sweep further back than leaf wings)
+    let (ang, wk) = (air.ang(78.0, -48.0, 48.0), air.wide());
     // far samara, behind
     leaf(b, 5.5, -3.0, ang + 18.0, 12.0, 3.6 * wk + 0.6, Mk::Wingf, Shape::Samara, 1, true);
     // the nut's pointed tip curls into a little tail that holds the seed
@@ -850,11 +991,11 @@ fn acorn(b: &mut Buf, pose: Pose, face: Face, carry: bool, small: bool, t: f64) 
     for (k, p) in [("mouth", (-7.0, 5.0)), ("tail", (12.0, 3.0)), ("wing", (4.0, -2.0)), ("centre", (0.0, 0.0))] {
         b.set_anch(k, p);
     }
-    let _ = t;
 }
 
-fn acorn_small(b: &mut Buf, pose: Pose, face: Face, carry: bool) {
-    let (ang, wk) = (samara_ang(pose), wing_w(pose));
+fn acorn_small(b: &mut Buf, air: &Air, face: Face, carry: bool) {
+    // (maple keys sweep further back than leaf wings)
+    let (ang, wk) = (air.ang(78.0, -48.0, 48.0), air.wide());
     tube(b, &[(2.5, 3.0, 1.5), (5.0, 4.4, 0.9)], Mk::Body, |_, _, _| NT);
     if carry {
         seed_into(b, 4.6, 3.4, true);
@@ -1130,12 +1271,13 @@ fn puff_small(b: &mut Buf, face: Face, carry: bool, t: f64) {
     b.glow = Some((0.0, 0.0, 5.0));
 }
 
-fn build(look: usize, pose: Pose, face: Face, carry: bool, small: bool, t: f64) -> Buf {
+fn build(look: usize, air: &Air, face: Face, carry: bool, small: bool) -> Buf {
     let mut b = Buf::default();
+    let t = air.t;
     match look {
-        MOCHI => mochi(&mut b, pose, face, carry, small, t),
+        MOCHI => mochi(&mut b, air, face, carry, small),
         NOODLE => noodle(&mut b, face, carry, small, t),
-        ACORN => acorn(&mut b, pose, face, carry, small, t),
+        ACORN => acorn(&mut b, air, face, carry, small),
         KITE => kite(&mut b, face, carry, small, t),
         _ => puff(&mut b, face, carry, small, t),
     }
@@ -1144,9 +1286,9 @@ fn build(look: usize, pose: Pose, face: Face, carry: bool, small: bool, t: f64) 
 
 /// Where a look carries a named point, relative to its body centre (the look's own frame: facing left, so
 /// x grows toward the tail). Names: "seed" (where the carried seed hangs), "tail" (where the trail is shed),
-/// "mouth", "wing", "centre". Measured in the glide pose at t = 0 with the seed carried (what the scene uses).
+/// "mouth", "wing", "centre". Measured in a glide with the seed carried (what the scene uses).
 pub fn anchor(look: usize, small: bool, name: &str) -> Option<(f32, f32)> {
-    let b = build(look.min(N_LOOKS - 1), Pose::Glide, Face::Open, true, small, 0.0);
+    let b = build(look.min(N_LOOKS - 1), &Air::at(GLIDE), Face::Open, true, small);
     b.anch.iter().find(|a| a.0 == name).map(|a| (a.1.0 as f32, a.1.1 as f32))
 }
 
@@ -1335,8 +1477,8 @@ pub fn halo<P: Paint + ?Sized>(cv: &mut P, x: f32, y: f32, r: f32, c: Rgb, a: f3
 }
 
 // ---------------------------------------------------------------- one frame of the wyrm
-/// Draw look `look` at (x, y) (its body's centre) at time `t`. `d` = -1 faces left (as built), 1 mirrors it.
-/// `pose` None = the wing beat's pose for `t` (`wing_pose(t, 0)`). `hide(x, y)` hides screen pixels (behind
+/// Draw look `look` at (x, y) (its body's centre) at the moment `air`. `d` = -1 faces left (as built), 1
+/// mirrors it. `hide(x, y)` hides screen pixels (behind
 /// the crown). Returns where it landed. At night: the carried seed's honey halo, the kite's paper lantern and
 /// the Puffwisp's moonlight, nothing else; no glow by day.
 #[allow(clippy::too_many_arguments)]
@@ -1346,17 +1488,16 @@ pub fn wyrm<P: Paint + ?Sized>(
     l: &Light,
     x: f32,
     y: f32,
-    t: f64,
+    air: &Air,
     look: usize,
     d: i32,
     small: bool,
     face: Face,
     carry: bool,
-    pose: Option<Pose>,
     hide: Option<&dyn Fn(i32, i32) -> bool>,
     alpha: f32,
 ) -> Placed {
-    wyrm_lit(cv, l, x, y, t, look, d, small, face, carry, pose, hide, alpha, None)
+    wyrm_lit(cv, l, x, y, air, look, d, small, face, carry, hide, alpha, None)
 }
 
 /// `wyrm` with the light direction overridden (a unit screen vector toward the key light), as the
@@ -1368,20 +1509,18 @@ pub fn wyrm_lit<P: Paint + ?Sized>(
     l: &Light,
     x: f32,
     y: f32,
-    t: f64,
+    air: &Air,
     look: usize,
     d: i32,
     small: bool,
     face: Face,
     carry: bool,
-    pose: Option<Pose>,
     hide: Option<&dyn Fn(i32, i32) -> bool>,
     alpha: f32,
     light: Option<(f32, f32)>,
 ) -> Placed {
     let look = look.min(N_LOOKS - 1);
-    let pose = pose.unwrap_or_else(|| wing_pose(t, 0.0));
-    let b = build(look, pose, face, carry, small, t);
+    let b = build(look, air, face, carry, small);
     let mats = mats_for(look);
     if l.m.night() {
         // no glow of its own beyond what carries meaning, at rootop's 1x strength: the carried seed's honey halo,
@@ -1429,7 +1568,7 @@ fn chute_into(b: &mut Buf, look: usize, k: f64, tilt: i32, t: f64, small: bool) 
         }
         ACORN => {
             // a maple key that spins: its wing sweeps through poses held 0.27 s
-            let ph = ((t / HOLD).floor() as i64).rem_euclid(4) as usize;
+            let ph = ((t / 0.27).floor() as i64).rem_euclid(4) as usize;
             let ang = [60.0, 90.0, 120.0, 90.0][ph];
             let wd = [3.4, 1.6, 3.4, 1.6][ph];
             leaf(b, 0.5, -0.5, ang, 9.0 * s * (0.5 + 0.5 * k), wd * s, Mk::Wing, Shape::Samara, 0, true);
@@ -1673,9 +1812,9 @@ impl Paint for Rec {
 /// One pose of the wyrm as pixels relative to its origin (as `wyrm` paints it at (0, 0)), lit
 /// from `light` (the key light's direction). The night halos are not in it: see `halos`.
 #[allow(clippy::too_many_arguments)]
-pub fn baked(l: &Light, t: f64, look: usize, d: i32, small: bool, face: Face, carry: bool, pose: Pose, light: (f32, f32)) -> Vec<(i32, i32, Rgb)> {
+pub fn baked(l: &Light, air: &Air, look: usize, d: i32, small: bool, face: Face, carry: bool, light: (f32, f32)) -> Vec<(i32, i32, Rgb)> {
     let look = look.min(N_LOOKS - 1);
-    let b = build(look, pose, face, carry, small, t);
+    let b = build(look, air, face, carry, small);
     let mats = mats_for(look);
     let mut rec = Rec(vec![]);
     render(&b, &mut rec, l, 0.0, 0.0, d, &mats, None, 1.0, Some(light));
@@ -1690,7 +1829,7 @@ pub fn halos<P: Paint + ?Sized>(cv: &mut P, l: &Light, x: f32, y: f32, look: usi
         return;
     }
     let look = look.min(N_LOOKS - 1);
-    let b = build(look, Pose::Glide, Face::Open, carry, small, 0.0);
+    let b = build(look, &Air::at(GLIDE), Face::Open, carry, small);
     if carry && let Some(&(_, sa)) = b.anch.iter().find(|a| a.0 == "seed") {
         let (sax, say) = (sa.0 as f32, sa.1 as f32);
         halo(cv, (if d > 0 { x - sax - 1.0 } else { x + sax }) + 0.5, y + say + 0.5, 4.0, HONEY, 0.12 * alpha);
@@ -1780,28 +1919,18 @@ mod tests {
     }
 
     enum Cell {
-        Body { pose: Pose, face: Face, carry: bool, small: bool, t: f64 },
+        Body { t: f64, face: Face, carry: bool, small: bool },
         Seed { k: f32, tilt: i32, t: f64, small: bool },
     }
     fn cells() -> Vec<Cell> {
         use Cell::*;
-        let b = |pose, face, carry, small, t| Body { pose, face, carry, small, t };
-        let mut v = vec![
-            b(Pose::Up, Face::Open, true, false, 0.0),
-            b(Pose::Mid, Face::Open, true, false, 0.0),
-            b(Pose::Down, Face::Open, true, false, 0.0),
-            b(Pose::Glide, Face::Open, true, false, 0.0),
-            b(Pose::Glide, Face::Down, true, false, 0.0),
-            b(Pose::Glide, Face::Happy, false, false, 0.0),
-            b(Pose::Glide, Face::Blink, true, false, 0.0),
-        ];
-        for t in [0.4, 0.8, 1.2] {
-            v.push(b(Pose::Glide, Face::Open, true, false, t));
-        }
-        v.push(b(Pose::Up, Face::Open, true, true, 0.0));
-        v.push(b(Pose::Glide, Face::Open, true, true, 0.4));
-        v.push(b(Pose::Glide, Face::Happy, false, true, 0.8));
-        v.push(b(Pose::Glide, Face::Blink, true, true, 0.0));
+        let b = |t, face, carry, small| Body { t, face, carry, small };
+        // a whole beat, then the glide after it
+        let mut v: Vec<Cell> = (0..8).map(|i| b(0.92 * i as f64 / 8.0 + 0.92, Face::Open, true, false)).collect();
+        v.push(b(GLIDE, Face::Down, true, false));
+        v.push(b(GLIDE, Face::Happy, false, false));
+        v.push(b(1.2, Face::Open, true, true));
+        v.push(b(GLIDE, Face::Open, true, true));
         v.push(Seed { k: 0.2, tilt: 0, t: 0.0, small: false });
         v.push(Seed { k: 1.0, tilt: -1, t: 0.2, small: false });
         v.push(Seed { k: 1.0, tilt: 1, t: 0.4, small: false });
@@ -1842,9 +1971,9 @@ mod tests {
                     }
                     let (lx, ly) = (cx - x0 as f32, cy - y0 as f32);
                     match *c {
-                        Cell::Body { pose, face, carry, small, t } => {
+                        Cell::Body { t, face, carry, small } => {
                             let (ox, oy) = if small { SOFF[look] } else { OFF[look] };
-                            wyrm_lit(&mut sub, &l, lx + ox, ly + oy, t, look, -1, small, face, carry, Some(pose), None, 1.0, Some(light));
+                            wyrm_lit(&mut sub, &l, lx + ox, ly + oy, &Air::at(t), look, -1, small, face, carry, None, 1.0, Some(light));
                         }
                         Cell::Seed { k, tilt, t, small } => {
                             seed_drop(&mut sub, &l, look, (lx - 1.0).round(), (ly + 2.0).round(), k, tilt, t, small, 1.0);
@@ -1862,7 +1991,7 @@ mod tests {
     }
 
     /// the concept's motion check: at 16, 30 and 60 fps the seed steps at most 1 px a frame, a mote's drift is
-    /// well under 1 px, and every wing pose holds at least 0.25 s
+    /// well under 1 px
     #[test]
     fn motion_is_smooth_at_every_frame_rate() {
         for fps in [16.0f64, 30.0, 60.0] {
@@ -1880,29 +2009,38 @@ mod tests {
             }
             let mote = |a: f64| (3.0 * a + 1.4 * (a * 1.7).sin(), 4.2 * a);
             let mut worst = 0.0f64;
-            let mut holds = vec![];
-            let (mut last, mut run) = (None, 0usize);
             for i in 0..(60.0 * fps) as usize {
                 let t = i as f64 / fps;
                 let (age, age0) = (t % 3.0, ((t % 3.0) - 1.0 / fps).max(0.0));
                 worst = worst.max((mote(age).0 - mote(age0).0).abs()).max((mote(age).1 - mote(age0).1).abs());
-                let p = wing_pose(t, 0.0);
-                if Some(p) != last {
-                    if last.is_some() {
-                        holds.push(run as f64 / fps);
-                    }
-                    last = Some(p);
-                    run = 0;
-                }
-                run += 1;
             }
             assert!(worst < 0.6, "mote drift {worst} at {fps} fps");
-            let shortest = holds[1..].iter().cloned().fold(f64::MAX, f64::min);
-            assert!(shortest >= 0.25 - 1e-9, "shortest wing pose {shortest} s at {fps} fps");
         }
     }
     fn rnd_i(v: f32) -> i32 {
         (v as f64).round_ties_even() as i32
+    }
+
+    /// The flight is one continuous motion: at 16 fps no more than a pixel a frame for the body,
+    /// and the wings sweep, also into and out of every glide (the downstroke is quicker than the
+    /// recovery).
+    #[test]
+    fn the_stroke_never_jumps() {
+        let dt = 1.0 / 16.0;
+        let (mut body, mut arm) = (0.0f64, 0.0f64);
+        let (mut down, mut up) = (0, 0);
+        for i in 0..(40.0 / dt) as usize {
+            let (a, b) = (i as f64 * dt, (i + 1) as f64 * dt);
+            body = body.max((heave(b) - heave(a)).abs());
+            let (p, q) = (Air::at(a).wing(true), Air::at(b).wing(true));
+            arm = arm.max((p.arm - q.arm).abs()).max((p.hand_sw - q.hand_sw).abs());
+            if (q.arm - p.arm).abs() > 4.0 {
+                if q.arm < p.arm { down += 1 } else { up += 1 }
+            }
+        }
+        assert!(body <= 1.0, "the body steps {body:.2} px");
+        assert!(arm <= 45.0, "a wing steps {arm:.0} degrees");
+        assert!(up > down * 5 / 4, "the recovery ({up} frames) is slower than the downstroke ({down})");
     }
 
     #[test]
@@ -1912,7 +2050,7 @@ mod tests {
                 let l = Light::new(rig(0), 960.0, 300.0);
                 let draw = || {
                     let mut cv = BufF::new(80, 60);
-                    wyrm(&mut cv, &l, 40.0, 30.0, 1.3, look, -1, small, Face::Happy, true, None, None, 1.0);
+                    wyrm(&mut cv, &l, 40.0, 30.0, &Air::at(1.3), look, -1, small, Face::Happy, true, None, 1.0);
                     cv.px
                 };
                 assert_eq!(draw(), draw(), "look {look} is not a pure function");
@@ -1933,6 +2071,28 @@ mod tests {
         assert_eq!(draw(None), draw(None));
         assert!(draw(None) != BufF::new(400, 120).px);
         assert!(draw(Some(&|_, _| true)) == BufF::new(400, 120).px);
+    }
+
+    /// The Mochi's flight as a filmstrip (ignored): `WYRM_SHEET_DIR=dir [WYRM_FROM=s WYRM_STEP=s
+    /// WYRM_PITCH=p WYRM_ROLL=deg] cargo test --release wyrm_strip -- --ignored`
+    #[test]
+    #[ignore]
+    fn wyrm_strip() {
+        let num = |k: &str, d: f64| std::env::var(k).ok().and_then(|v| v.parse().ok()).unwrap_or(d);
+        let (n, per) = (48, 12);
+        let mut cv = BufF::new(64 * per, 56 * (n / per));
+        let l = Light::new(rig(num("WYRM_RIG", 1.0) as usize), 960.0, 300.0);
+        let bg = mix(l.m.sky[1], l.m.sky[2], 0.5);
+        cv.px.fill(bg);
+        for i in 0..n {
+            let air = Air { t: num("WYRM_FROM", 0.0) + i as f64 * num("WYRM_STEP", 1.0 / 16.0), pitch: num("WYRM_PITCH", 0.0), roll: num("WYRM_ROLL", 0.0) };
+            let (x, y) = ((i % per * 64 + 28) as f32, (i / per * 56 + 30) as f32);
+            wyrm_lit(&mut cv, &l, x, y, &air, MOCHI, -1, false, Face::Open, true, None, 1.0, Some((-0.5, -0.8)));
+        }
+        let mut out = format!("P6\n{} {}\n255\n", cv.w, cv.h).into_bytes();
+        out.extend(cv.px.iter().flat_map(|p| p.map(|c| c.clamp(0.0, 255.0).round() as u8)));
+        let dir = std::env::var("WYRM_SHEET_DIR").unwrap_or_else(|_| "/tmp".into());
+        std::fs::write(format!("{dir}/wyrm_strip.ppm"), out).unwrap();
     }
 
     #[test]

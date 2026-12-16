@@ -244,6 +244,27 @@ impl Grade {
         o = mix(o, YEL, 0.1 * self.desert);
         mix(o, self.bot, depth)
     }
+    /// A moonlit colour with the machine's heat and the drought in it (as `g` tints the rest).
+    fn weather(&self, c: Rgb) -> Rgb {
+        mix(mix(c, hex(0xD98A40), 0.16 * self.warm), YEL, 0.1 * self.desert)
+    }
+    /// The land by moonlight. Graded straight, the night's land came out a flat pale grey (snow
+    /// worst of all); now each plane is a deep blue of its own, the near ones darker, and `c`
+    /// only says where it is lighter or darker than its plane's own colour `of`, so slopes,
+    /// groves and snow keep their shapes. `near`: 0 at the horizon, 1 at the garden.
+    pub fn moon(&self, c: Rgb, of: Rgb, near: f32, snow: bool) -> Rgb {
+        let wn = self.w[3];
+        if wn <= 0.0 {
+            return c;
+        }
+        let luma = |c: Rgb| (c[0] * 0.3 + c[1] * 0.55 + c[2] * 0.15) / 255.0;
+        let plane = mix(hex(if snow { 0x46589a } else { 0x36497f }), hex(if snow { 0x1f2d60 } else { 0x15234a }), near);
+        // (a breath of its own colour, so green hills are not snowy ones)
+        let plane = mix(plane, sat(mix(of, plane, 0.5), 1.2), if snow { 0.0 } else { 0.1 });
+        let d = (luma(c) - luma(of)) * 3.4;
+        let lit = if d > 0.0 { mix(plane, hex(0x9db2f2), d.min(0.7)) } else { mix(plane, hex(0x0b1230), (-d).min(0.75)) };
+        mix(c, self.weather(lit), wn)
+    }
     /// The night share of the light (for glows that only show after dark).
     pub fn night(&self) -> f32 {
         self.w[3]
@@ -324,12 +345,87 @@ pub struct Planes {
     pub streaks: Layer,
 }
 
+/// The hills by moonlight: each is folded into rounded shoulders, one before the other, and every
+/// shoulder is drawn in a few clear tones: a bright crest, a lit face toward the moon, and a dark
+/// hollow where it goes down behind the next. (By day the hills are smooth; at night smooth ones
+/// were one flat blue.)
+struct Folds {
+    k: f32,
+    moon_x: f32,
+    /// crest, lit, mid, base, hollow: at the horizon and at the garden
+    tones: [[Rgb; 5]; 2],
+}
+
+impl Folds {
+    fn new(land: &Land, lk: &Look) -> Folds {
+        let far = [0x93a6e6, 0x6478be, 0x4f61a4, 0x3d4d8c, 0x2c3a72];
+        let near = [0x8295da, 0x5064ae, 0x394a8e, 0x273570, 0x17224c];
+        // (snow is brighter where the moon lies on it; grass keeps a breath of its green)
+        let (own, how) = if lk.season == Season::Winter { (hex(0xc2d0fa), [0.35, 0.22, 0.1, 0.0, 0.0]) } else { (hex(0x2a6a78), [0.1, 0.16, 0.2, 0.2, 0.12]) };
+        let set = |t: [u32; 5]| std::array::from_fn(|i| lk.grade.weather(mix(hex(t[i]), own, how[i])));
+        Folds { k: land.k, moon_x: lk.sun_x, tones: [set(far), set(near)] }
+    }
+    /// How far apart this hill's shoulders lie.
+    fn step(&self, hl: &Hill) -> f32 {
+        (10.0 + 5.0 * hl.near) * self.k
+    }
+    /// The top of shoulder `j` of hill `i` (0: the hill's own crest).
+    fn top(&self, i: usize, hl: &Hill, j: i32, x: f32) -> f32 {
+        if j == 0 {
+            return hl.top(x, self.k);
+        }
+        let (fj, seed) = (j as f32, i as f32 * 7.3 + j as f32 * 3.1);
+        let u = x / self.k;
+        // round knolls that meet in creases, no two alike
+        let u = u + 9.0 * (u * 0.031 + seed).sin();
+        let wide = 0.030 + 0.016 * hs(fj, i as f32 + 0.5);
+        let knoll = (u * wide + seed).sin().abs() * (0.75 + 0.25 * (u * 0.017 + seed * 2.0).sin());
+        hl.top(x, self.k) + self.step(hl) * (fj + 0.4 - 0.85 * knoll)
+    }
+    /// The shoulders of hill `i` at `x`, down to `y1`: where each begins, and how far it is turned
+    /// to the moon (neither way right under it).
+    fn column(&self, i: usize, hl: &Hill, x: f32, y1: i32) -> Vec<(i32, f32)> {
+        let h = 2.0 * self.k;
+        let side = (if self.moon_x > x { 1.0 } else { -1.0 }) * sm(0.0, 30.0 * self.k, (self.moon_x - x).abs());
+        let n = ((y1 as f32 - hl.top(x, self.k)) / self.step(hl) + 1.0).max(0.0) as i32;
+        (0..=n)
+            .map(|j| {
+                let slope = (self.top(i, hl, j, x + h) - self.top(i, hl, j, x - h)) / (2.0 * h);
+                (self.top(i, hl, j, x).round() as i32, (side * slope).clamp(-0.7, 0.7))
+            })
+            .collect()
+    }
+    /// The colour at (`x`, `y`), in a hill whose shoulders there are `col`.
+    fn at(&self, hl: &Hill, col: &[(i32, f32)], x: f32, y: i32) -> Rgb {
+        let (j, &(top, face)) = col.iter().enumerate().rev().find(|(_, q)| y >= q.0).unwrap_or((0, &(y, 0.0)));
+        let d = (y - top) as f32 / self.step(hl);
+        // (the edges between tones wander a little)
+        let (u, v) = (x / self.k, y as f32 / self.k);
+        let wander = 0.1 * (u * 0.23 + v * 0.11 + j as f32).sin() * (u * 0.07 - v * 0.31).sin();
+        let light = 0.6 + 0.75 * face - 0.62 * d + wander;
+        let tone = if ((y - top) as f32) < self.k {
+            if light > 0.4 { 0 } else { 2 }
+        } else if light > 0.6 {
+            1
+        } else if light > 0.36 {
+            2
+        } else if light > 0.08 {
+            3
+        } else {
+            4
+        };
+        mix(self.tones[0][tone], self.tones[1][tone], hl.near)
+    }
+}
+
 pub fn build(land: &Land, lk: &Look) -> Planes {
     let (w, gy) = (land.w, land.gy);
     let k = land.k;
     let wf = w as f32;
     let g = &lk.grade;
     let flat = |c: Rgb| if lk.flat { snap256(c) } else { c };
+    let snowy = lk.season == Season::Winter;
+    let night = g.night();
     let mut far = Layer::new(w, gy);
     let mut near = Layer::new(w, gy);
     let mut streaks = Layer::new(w, gy);
@@ -356,11 +452,13 @@ pub fn build(land: &Land, lk: &Look) -> Planes {
         }
     }
     // ---- the far range (snow on its peaks) and the forested ridge before it
-    let far_c = flat(season_tint(g.g(hex(0x5a78a8), 0.6), lk.season, Kind::Hill));
-    let snow = flat(g.g(hex(0xf2f6fb), 0.45));
-    let ridge_c = flat(season_tint(g.g(hex(0x3f6a5a), 0.5), lk.season, Kind::Hill));
-    let ridge_hi = flat(mix(ridge_c, WHITE, 0.08));
-    let ridge_dk = flat(mix(ridge_c, BLACK, 0.06));
+    let far_d = season_tint(g.g(hex(0x5a78a8), 0.6), lk.season, Kind::Hill);
+    let ridge_d = season_tint(g.g(hex(0x3f6a5a), 0.5), lk.season, Kind::Hill);
+    let far_c = flat(g.moon(far_d, far_d, 0.0, snowy));
+    let snow = flat(g.moon(g.g(hex(0xf2f6fb), 0.45), far_d, 0.0, snowy));
+    let ridge_c = flat(g.moon(ridge_d, ridge_d, 0.3, snowy));
+    let ridge_hi = flat(g.moon(mix(ridge_d, WHITE, 0.08 + 0.1 * night), ridge_d, 0.3, snowy));
+    let ridge_dk = flat(g.moon(mix(ridge_d, BLACK, 0.06 + 0.12 * night), ridge_d, 0.3, snowy));
     for x in 0..w {
         let xf = x as f32;
         let t = land.far_top(xf).round() as i32;
@@ -390,14 +488,20 @@ pub fn build(land: &Land, lk: &Look) -> Planes {
         let x = far_x + (lk.gate - far_x) * kk.powf(1.6) + (kk * 7.0).sin() * wf * 0.05 * (1.0 - kk * 0.5);
         (x, (0.4 + 3.2 * kk.powf(1.5)) * k)
     };
+    let folds = if night > 0.0 && !lk.flat { Some(Folds::new(land, lk)) } else { None };
     const GREENS: [u32; 4] = [0x5e8a58, 0x6a9a50, 0x587f4c, 0x72a052];
     for (i, hl) in land.hills.iter().enumerate() {
         let green = hex(GREENS[i % 4]);
         let dep = hl.depth;
-        let col = season_tint(g.g(green, dep), lk.season, Kind::Hill);
-        let lit_c = mix(col, g.g(hex(0xd8ecc0), dep), 0.18);
-        let shade_c = mix(col, g.g(hex(0x2a4a36), dep), 0.14);
-        let (fcol, ftop) = (flat(col), flat(mix(col, WHITE, 0.1)));
+        let day = season_tint(g.g(green, dep), lk.season, Kind::Hill);
+        // (by moonlight the slopes are lit and shaded more, and the crest catches the moon)
+        let moon = |c: Rgb| g.moon(c, day, 0.35 + 0.65 * hl.near, snowy);
+        let col = moon(day);
+        let lit_c = moon(mix(day, mix(g.g(hex(0xd8ecc0), dep), WHITE, 0.7 * night), 0.18));
+        let shade_c = moon(mix(day, g.g(hex(0x2a4a36), dep), 0.14 + 0.26 * night));
+        let crest = moon(mix(day, WHITE, 0.06 + 0.14 * night));
+        let crest_lit = moon(mix(day, WHITE, 0.12 + 0.24 * night));
+        let (fcol, ftop) = (flat(col), flat(moon(mix(day, WHITE, 0.1 + 0.1 * night))));
         for x in 0..w {
             let xf = x as f32;
             let top = hl.top(xf, k);
@@ -405,24 +509,34 @@ pub fn build(land: &Land, lk: &Look) -> Planes {
             let slope = (hl.top(xf + 6.0 * k, k) - hl.top(xf - 6.0 * k, k)) / (12.0 * k);
             let face = (if lk.sun_x > xf { slope } else { -slope }) * sm(0.0, 30.0 * k, (lk.sun_x - xf).abs());
             let kk = sm(0.05, 0.5, face.abs());
+            // (down to where a nearer hill covers this one)
+            let y1 = land.hills[i + 1..].iter().map(|h| h.top(xf, k).round() as i32).min().unwrap_or(gy);
+            let col_at = folds.as_ref().map(|f| (f, f.column(i, hl, xf, y1)));
             for y in t.max(0)..gy {
                 let c = if lk.flat {
                     if y == t { ftop } else { fcol }
                 } else if y == t {
-                    mix(col, WHITE, 0.06 + if face > 0.0 { 0.06 * kk } else { 0.0 })
+                    mix(crest, crest_lit, if face > 0.0 { kk } else { 0.0 })
                 } else if face > 0.0 {
                     mix(col, lit_c, kk * if (y - t) < (8.0 * k) as i32 { 1.0 } else { 0.55 })
                 } else {
                     mix(col, shade_c, kk)
                 };
+                let c = match &col_at {
+                    Some((f, col)) if y < y1 => mix(c, f.at(hl, col, xf, y), night),
+                    _ => c,
+                };
                 near.set(x, y, c);
             }
         }
         // groves of 3-7 round trees, bigger on nearer hills (the Guardian's own species far off)
-        let tcol = flat(season_tint(g.g(hex(0x3e6c44), dep * 0.9), lk.season, Kind::FarTree));
-        let thi = flat(mix(tcol, WHITE, 0.22));
-        let tdk = flat(mix(tcol, BLACK, 0.22));
-        let tlit = flat(mix(tcol, WHITE, 0.1));
+        let wood = season_tint(g.g(hex(0x3e6c44), dep * 0.9), lk.season, Kind::FarTree);
+        // (dark against the moonlit hill, whatever the season)
+        let grove = |c: Rgb| g.moon(mix(c, BLACK, 0.1 * night), mix(wood, day, 0.35 * night), 0.75 + 0.25 * hl.near, false);
+        let tcol = flat(grove(wood));
+        let thi = flat(grove(mix(wood, WHITE, 0.22 + 0.15 * night)));
+        let tdk = flat(grove(mix(wood, BLACK, 0.22)));
+        let tlit = flat(grove(mix(wood, WHITE, 0.1 + 0.1 * night)));
         // (bigger on nearer hills, and smaller in a short land, where they would crowd the beds)
         let r0 = (0.9 + 2.8 * hl.near) * k * (span / (60.0 * k)).clamp(0.4, 1.0);
         let groves = 2 + if wf > 300.0 * k { 1 } else { 0 };
@@ -450,7 +564,7 @@ pub fn build(land: &Land, lk: &Look) -> Planes {
         if i == n - 1 && n >= 2 {
             let lx = (wf * if land.portrait { 0.12 } else { 0.08 }).round();
             let ly = hl.top(lx, k);
-            let bark = flat(g.g(hex(0x5a463a), dep));
+            let bark = flat(mix(g.g(hex(0x5a463a), dep), hex(0x10162e), 0.5 * night));
             for kk in 0..(r0 * 1.2) as i32 {
                 for q in 0..k as i32 {
                     near.set(lx as i32 + q, (ly - kk as f32).round() as i32, bark);
@@ -461,7 +575,8 @@ pub fn build(land: &Land, lk: &Look) -> Planes {
         }
         // the footpath, where this hill shows (nearer hills cover it in turn)
         if path_on {
-            let pc = flat(g.g(mix(hex(0xc8b48a), green, 0.25), dep * 0.8));
+            // (by night a pale ribbon, not a dark crack)
+            let pc = flat(mix(g.g(mix(hex(0xc8b48a), green, 0.25), dep * 0.8), mix(col, hex(0xb4c4f4), 0.5), night));
             let y0 = (hl.base - hl.amp - 2.0 * k).max(horizon) as i32;
             for y in y0..gy {
                 let (px, pw) = path_at(y as f32);
@@ -482,7 +597,7 @@ pub fn build(land: &Land, lk: &Look) -> Planes {
                 let dy = y as f32 - ly;
                 for x in (lx0 + dy * 3.0) as i32..(lx1 - dy * 4.0) as i32 {
                     if (y as f32) > hl.top(x as f32, k) + k {
-                        let mut c = mix(g.bot, g.g(hex(0x2b5a6a), 0.0), 0.2 + 0.12 * dy / k);
+                        let mut c = mix(mix(g.bot, hex(0x5a78c4), 0.7 * night), g.g(hex(0x2b5a6a), 0.0), 0.2 + 0.12 * dy / k);
                         if y == ly as i32 + 1 && hs((x / 2) as f32, y as f32) < 0.3 {
                             c = mix(c, WHITE, 0.35);
                         }
@@ -564,6 +679,44 @@ pub fn hell(land: &Land, px: &mut [Rgb], cover: &mut [u8], haze: Rgb) {
         let floor = hl.top(x as f32, k).round() as i32;
         for y in top.max(0)..=floor {
             put(x, y, if y == top { hex(0x5c1818) } else { hex(0x1a0608) }, 3);
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// The land of a 128-column window, all night or all day.
+    fn hills(season: Season, night: bool) -> (Land, Planes) {
+        let w = if night { [0.0, 0.0, 0.0, 1.0] } else { [0.0, 1.0, 0.0, 0.0] };
+        let grade = Grade { w, warm: 0.0, calm: 0.0, desert: 0.0, bot: hex(if night { 0x2a2f6a } else { 0xbfe0f4 }) };
+        let land = layout_at(256, 157, 133, false, 1);
+        let sky = |_: i32| hex(0x101840);
+        let lk = Look { grade, season, sun_x: 90.0, flat: false, gate: 190.0, tree_x: 230.0, crown_w: 60.0, sky: &sky, quiet: true };
+        let p = build(&land, &lk);
+        (land, p)
+    }
+
+    /// By moonlight the hills are deep blue in every season (snow came out a pale grey), and not
+    /// one flat blue: there is bright crest, lit slope and dark hollow in them.
+    #[test]
+    fn the_night_hills_are_deep_blue_and_folded() {
+        for season in [Season::Spring, Season::Summer, Season::Autumn, Season::Winter] {
+            let (land, p) = hills(season, true);
+            let luma = |c: &Rgb| c[0] * 0.3 + c[1] * 0.55 + c[2] * 0.15;
+            let top = (land.hills[0].base as i32 * land.w) as usize;
+            let px: Vec<&Rgb> = p.near.px[top..].iter().flatten().collect();
+            let n = px.len() as f32;
+            assert!(n > 5000.0, "{season:?}: {n} px of hill");
+            let mean = px.iter().map(|c| luma(c)).sum::<f32>() / n;
+            assert!(mean < 95.0, "{season:?}: a pale night, luma {mean:.0}");
+            let blue = px.iter().filter(|c| c[2] > c[0] + 30.0).count() as f32 / n;
+            assert!(blue > 0.95, "{season:?}: only {:.0}% blue", blue * 100.0);
+            let share = |f: &dyn Fn(f32) -> bool| px.iter().filter(|c| f(luma(c))).count() as f32 / n;
+            let (bright, dark) = (share(&|l| l > 110.0), share(&|l| l < 52.0));
+            assert!(bright > 0.02 && bright < 0.3, "{season:?}: {:.0}% bright", bright * 100.0);
+            assert!(dark > 0.08, "{season:?}: {:.0}% in shadow", dark * 100.0);
         }
     }
 }
