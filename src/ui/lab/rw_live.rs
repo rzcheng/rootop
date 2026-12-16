@@ -64,7 +64,6 @@ pub(crate) struct LiveTx {
     pub y: i32,
     pub s: String,
     pub c: Rgb,
-    pub pill: f32,
     pub bold: bool,
 }
 
@@ -178,13 +177,17 @@ pub(crate) struct Live {
     /// the frame: the picture, and the words over it
     pub cv: Canvas,
     pub tx: Vec<LiveTx>,
+    /// the signs and plates they are on (standard px, x0 y0 x1 y1): no other word may cover them
+    pub keep: Vec<[i32; 4]>,
+    /// how far into the night it is (0 to 1)
+    pub night: f32,
     /// someone walks (the view needs frames)
     pub moving: bool,
 }
 
 impl Default for Live {
     fn default() -> Live {
-        Live { z: None, k: 0, rw: None, sim: None, ids: vec![], cores: vec![], burn: vec![], burn_t: f64::NAN, chalk: (0, 0, 0.0), chalk_t: f64::NAN, duos: Duos::default(), #[cfg(test)] feet: vec![], ags: vec![], pace: vec![], tidy_t: 0.0, ground: Ground::default(), heat: (0.0, f64::NAN), cool: f64::NEG_INFINITY, wheel: (0.0, f64::NAN), calm_sig: 0, cv: Canvas::new(1, 1), tx: vec![], moving: false }
+        Live { z: None, k: 0, rw: None, sim: None, ids: vec![], cores: vec![], burn: vec![], burn_t: f64::NAN, chalk: (0, 0, 0.0), chalk_t: f64::NAN, duos: Duos::default(), #[cfg(test)] feet: vec![], ags: vec![], pace: vec![], tidy_t: 0.0, ground: Ground::default(), heat: (0.0, f64::NAN), cool: f64::NEG_INFINITY, wheel: (0.0, f64::NAN), calm_sig: 0, cv: Canvas::new(1, 1), tx: vec![], keep: vec![], night: 0.0, moving: false }
     }
 }
 
@@ -323,6 +326,11 @@ impl Live {
         }
         let top = rw.tiers.iter().find(|q| a.y as i32 <= q.1 + 1).map_or(rw.crust, |q| q.0);
         Some((a.x, a.y, top))
+    }
+    /// Whether agent `id` is in its place and has settled there.
+    pub fn settled(&self, id: &str, t: f64) -> bool {
+        let Some(i) = self.ids.iter().position(|x| x == id) else { return false };
+        self.sim.as_ref().is_some_and(|s| { let a = s.at(i, t); a.st == St::Parked && a.grip >= 1.0 })
     }
     /// Agent `id`'s body where it is drawn (standard px): its middle, its lowest line (its feet,
     /// or the berth, stool or chair it is up on), half its width and its height. Lying down it is
@@ -772,7 +780,6 @@ pub(crate) fn live_frame(l: &mut Live, z: LiveSize, k: i32, agents: &[LiveAg], m
         s.rw_agent_glow(&cx, i);
     }
     s.rw_duos(&cx, true);
-    s.rw_wait_chips(&cx);
     lap.at("front+light");
     for q in &rw.rooms {
         s.rw_bulbs(q, &cx);
@@ -794,32 +801,16 @@ pub(crate) fn live_frame(l: &mut Live, z: LiveSize, k: i32, agents: &[LiveAg], m
     lap.at("flaskvein");
     let open = ats.iter().any(|a| a.st == St::Walk && (a.x - rw.hatch as f32).abs() < 2.0 && a.y < rw.tiers[0].0 as f32 + 4.0);
     s.rw_hatch(rw, if open { 1.0 } else { 0.0 }, sim.wait_lit(t));
-    // room names, small, on each room's top beam
-    for q in &rw.rooms {
-        if q.r == R::Front {
-            continue;
-        }
-        let ly = ((q.ceil + 2 + 3) / 4) * 4;
-        let n = ats.iter().filter(|a| a.st == St::Parked && a.room == q.r).count();
-        let mut lx = q.x0 + 6 + (q.x0 + 6) % 2;
-        for sh in &rw.shafts {
-            if sh.bot >= q.fy && sh.top < q.fy && sh.x + 5 >= lx && sh.x - 5 <= lx + 2 * q.name.chars().count() as i32 + 4 {
-                lx = (sh.x + 7 + 1) / 2 * 2;
-            }
-        }
-        if s.clash_n(lx, ly, q.name.chars().count() as i32 + 3) {
-            continue;
-        }
-        s.tp(lx, ly, q.name, mix(DIM_T, wall_rw(q.r)[0], 0.15), 0.5);
-        if n > 0 {
-            s.tp(lx + 2 * q.name.chars().count() as i32 + 2, ly, &n.to_string(), SEC, 0.5);
-        }
-    }
-    // the porch's count, on its top beam: every one waiting, drawn or not
-    s.porch_line(rw, ask + turn, cx.oldest);
+    // the words: each room's name on its board, the porch's lit sign in front of everyone
+    s.rw_boards(&cx, &l.ground.boards);
+    // (every one waiting counts, drawn or not)
+    s.porch_sign(rw, ask + turn, cx.oldest, if calm { (ask + turn > 0) as i32 as f32 } else { sim.wait_lit(t) });
+    s.rw_wait_chips(&cx);
     lap.at("rest");
     l.moving = ats.iter().any(|a| a.st != St::Parked && a.st != St::Out);
-    l.tx = s.tx.drain(..).map(|x| LiveTx { x: x.x, y: x.y, s: x.s, c: x.c, pill: x.pill, bold: x.bold }).collect();
+    l.tx = s.tx.drain(..).map(|x| LiveTx { x: x.x, y: x.y, s: x.s, c: x.c, bold: x.bold }).collect();
+    l.night = nf;
+    l.keep = s.keep;
     l.cv = s.cv;
 }
 
@@ -831,17 +822,6 @@ fn ramp(x: f32, pts: &[(f32, f32)]) -> f32 {
 }
 
 impl Sc {
-    /// The porch's count, one line on its top beam from right of the hatch (over number 1): "N
-    /// need you · oldest 4m", or "all clear".
-    fn porch_line(&mut self, rw: &Rw, n: usize, oldest: f64) {
-        let Some(q) = rw.room(R::Front) else { return };
-        let (lx, ly) = (porch_line_x(rw, q), ((q.ceil + 2 + 3) / 4) * 4);
-        if n > 0 {
-            let a = format!("{n} need you"); self.tb(lx, ly, &a, AMBER, 0.0);
-            let b = if rw.z == Sz4::Mid { format!("· {}", age_s(oldest)) } else { format!("· oldest {}", age_s(oldest)) };
-            self.tp(lx + 2 * (a.chars().count() as i32 + 1), ly, &b, age_c(oldest), 0.0);
-        } else { self.tp(lx, ly, "all clear", hx(0x8acb6a), 0.0); }
-    }
     /// Heat comes up from the kilns (the eased strain, 0..3): a crimson underglow over the
     /// boiler band and the bottom tier's floor from level 1 (alpha 0.14), up to the bottom tier's
     /// mid-height by level 2 (0.22 at the floor, falling off as (1-d)²), to its ceiling on fire.
@@ -973,6 +953,12 @@ impl Stamp {
 }
 
 impl Sc {
+    /// the same, with `l` of its light
+    fn stamp_lit(&mut self, st: &Stamp, l: f32) {
+        for (i, v) in &st.0 {
+            self.cv.px[*i as usize..*i as usize + v.len()].iter_mut().zip(v).for_each(|(p, c)| *p = c.map(|x| x * l));
+        }
+    }
     fn stamp(&mut self, st: &Stamp) {
         for (i, v) in &st.0 {
             self.cv.px[*i as usize..*i as usize + v.len()].copy_from_slice(v);
@@ -1007,6 +993,8 @@ struct Ground {
     cracks: Vec<Vec<(f32, f32)>>,
     /// the memory vein's bed, and the roots over it
     vein: (Stamp, Stamp),
+    /// the rooms' name boards, and where each hangs
+    boards: Vec<(NameBoard, Stamp)>,
     w: i32,
     k: i32,
 }
@@ -1111,7 +1099,8 @@ impl Ground {
         }).collect();
         let (cols, rows) = z.cells();
         let vein = (Stamp::of(cols, rows, k, |s| s.rw_artery_still(rw, false)), Stamp::of(cols, rows, k, |s| s.rw_artery_still(rw, true)));
-        Ground { vein, lit: s.cv.px.clone(), flat: s.cv.px, lmap: vec![[1.0; 3]; n], keys: vec![u64::MAX; rw.rooms.len()], snap: vec![], drew: vec![], turf, shade, rim, cracks, w: s.cv.w, k }
+        let boards = name_boards(rw).into_iter().map(|b| (b, Stamp::of(cols, rows, k, |s| s.rw_board_still(&b, rw)))).collect();
+        Ground { vein, boards, lit: s.cv.px.clone(), flat: s.cv.px, lmap: vec![[1.0; 3]; n], keys: vec![u64::MAX; rw.rooms.len()], snap: vec![], drew: vec![], turf, shade, rim, cracks, w: s.cv.w, k }
     }
     /// Each room's light, again where it changed.
     fn relight(&mut self, s: &Sc, cx: &Cx) {

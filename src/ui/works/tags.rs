@@ -1,0 +1,559 @@
+//! The name tags in the rooms: over each worker, what it is on, in two or three words, on a small
+//! tag with its project's colour along the edge, tied to it by a string.
+//!
+//! Where they go is worked out a room at a time ([`solve`]): no tag over another, a sign, a ticket
+//! or a face; over the head where there is room, else on the floor's beam under the feet or beside
+//! it; a name is shortened by whole words, never cut; where there is no room for all, the least
+//! useful goes (a sleeper's before a worker's, never the picked one's while it can be helped).
+//! It is worked out again only when someone settles or leaves, and then a tag that can stay where
+//! it is does. One that goes, comes or moves fades.
+
+use super::board::Agent;
+use super::draw::{self, Px};
+use super::rooms::Frame;
+use super::rw;
+use crate::ui::color::{Rgb, hex, mix};
+use crate::ui::views::Pen;
+use ratatui::layout::Rect;
+use std::hash::{Hash, Hasher};
+
+/// A tag fades in, and out, this long (seconds).
+const FADE: f64 = 0.22;
+/// How far ahead of someone walking a tag makes way for their face (standard px).
+const WAY: i32 = 12;
+
+const CARD: Rgb = hex(0x1a1926);
+const PAPER: Rgb = hex(0xe6dcc4);
+const INK: Rgb = hex(0x241a14);
+
+/// A room's inside (standard px: x0, ceiling, x1, floor).
+type Inside = (i32, i32, i32, i32);
+
+/// Which side of its worker a tag is on.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+enum Side {
+    /// over the head, a string down to it at this standard px
+    Over(i32),
+    Under,
+    Beside,
+    /// as near as there is room, for the picked one (it has its brackets)
+    Near,
+}
+
+/// Where a tag goes: its first cell, its row, its words.
+#[derive(Clone, PartialEq, Debug)]
+struct Place {
+    x0: i32,
+    row: i32,
+    words: String,
+    side: Side,
+    /// the last row its string goes through
+    foot: i32,
+}
+
+impl Place {
+    fn len(&self) -> i32 {
+        self.words.chars().count() as i32
+    }
+    /// The tag's outside (standard px).
+    fn rect(&self) -> [i32; 4] {
+        [self.x0 * 2 - 2, self.row * 4, (self.x0 + self.len()) * 2 + 1, self.row * 4 + 4]
+    }
+    /// Whether the two cannot both be there: they touch, or one hangs over the other's string.
+    fn bars(&self, o: &Place) -> bool {
+        let touch = self.row == o.row && self.x0 < o.x0 + o.len() + 2 && o.x0 < self.x0 + self.len() + 2;
+        let over = |a: &Place, b: &Place| match a.side {
+            Side::Over(sx) => b.row > a.row && b.row <= a.foot && (b.x0 - 1..=b.x0 + b.len()).contains(&sx.div_euclid(2)),
+            _ => false,
+        };
+        touch || over(self, o) || over(o, self)
+    }
+}
+
+/// A worker that wants a tag.
+struct Who {
+    id: String,
+    /// its middle and its foot as drawn, half its width, its height (standard px)
+    x: i32,
+    y: i32,
+    hw: i32,
+    tall: i32,
+    /// the top of it, with what it holds up
+    top: i32,
+    room: Inside,
+    /// its place in the board's agents
+    i: usize,
+    /// its ticket is under its feet, and the line short enough for a name under that
+    low: bool,
+    /// what is lost if it has none
+    worth: f32,
+    /// its name, then shorter ones
+    names: Vec<String>,
+}
+
+/// The cells of the scene no tag may be on, and those it had better not be.
+struct Map {
+    w: i32,
+    h: i32,
+    cells: Vec<u8>,
+}
+/// a face, a sign, a ticket, another tag
+const NEVER: u8 = 1;
+/// a body
+const RATHER_NOT: u8 = 2;
+/// close over or under another word
+const CLOSE: u8 = 4;
+
+impl Map {
+    fn mark(&mut self, [x0, y0, x1, y1]: [i32; 4], what: u8) {
+        for y in y0.div_euclid(4).max(0)..=(y1 - 1).div_euclid(4).min(self.h - 1) {
+            for x in x0.div_euclid(2).max(0)..=(x1 - 1).div_euclid(2).min(self.w - 1) {
+                self.cells[(y * self.w + x) as usize] |= what;
+            }
+        }
+    }
+    fn at(&self, x: i32, y: i32) -> u8 {
+        if x < 0 || y < 0 || x >= self.w || y >= self.h { NEVER } else { self.cells[(y * self.w + x) as usize] }
+    }
+    /// What a tag on these cells would cover: None where it may not be.
+    fn cost(&self, x0: i32, n: i32, row: i32) -> Option<f32> {
+        let mut c = 0.0;
+        for x in x0 - 1..=x0 + n {
+            let q = self.at(x, row);
+            if q & NEVER != 0 {
+                return None;
+            }
+            c += if q & RATHER_NOT != 0 { 2.2 } else { 0.0 } + if q & CLOSE != 0 { 0.8 } else { 0.0 };
+        }
+        Some(c)
+    }
+}
+
+/// A name and the shorter ones it can go by, by whole words: "Port eval script", "eval script",
+/// "script". What is done goes first; what it is done to says more.
+fn cuts(name: &str, titled: bool) -> Vec<String> {
+    const SMALL: [&str; 14] = ["to", "up", "it", "in", "on", "of", "for", "and", "out", "off", "from", "with", "down", "new"];
+    let small = |w: &str| SMALL.contains(&w.to_lowercase().as_str());
+    let w: Vec<&str> = name.split_whitespace().collect();
+    let mut v = vec![w.join(" ")];
+    for i in 1..w.len() {
+        // (a lone short word says nothing, unless it is a name like "N+1")
+        let lone = i + 1 == w.len() && (!titled || (w[i].chars().count() < 5 && w[i].chars().all(|c| c.is_alphabetic())));
+        if !small(w[i]) && !lone {
+            v.push(w[i..].join(" "));
+        }
+    }
+    if v.len() == 1 && w.len() > 1 && small(w[1]) {
+        v.push(w[0].to_string());
+    }
+    v
+}
+
+/// What an agent's tag may say, the best first: the picked one's whole title if it fits.
+fn names(a: &Agent, picked: bool) -> Vec<String> {
+    let mut v = cuts(&draw::gist(&a.name), a.titled);
+    let whole = draw::terse(&a.name);
+    if picked && v[0] != whole {
+        v.insert(0, whole);
+    }
+    v
+}
+
+/// The row under a worker's feet: the floor's beam.
+fn under_row(q: &Who) -> i32 {
+    (q.y + if q.tall < 14 { 4 } else { 3 }).div_euclid(4)
+}
+
+/// Every place worth trying for `q`, the best first.
+fn places(map: &Map, q: &Who, was: Option<&Place>) -> Vec<(f32, Place)> {
+    let (rx0, rc, rx1, _) = q.room;
+    let (lo, hi) = ((rx0 + 3).div_euclid(2), (rx1 - 1).div_euclid(2));
+    let cx = q.x.div_euclid(2);
+    let lies = q.tall < 14;
+    let head = (q.top + 1).div_euclid(4) - 1;
+    let first = (rc - 4 + 3).div_euclid(4);
+    let mut v: Vec<(f32, Place)> = vec![];
+    for (k, s) in q.names.iter().enumerate() {
+        let n = s.chars().count() as i32;
+        // (one word of several says little)
+        let short = 7.0 * k as f32 + if k > 0 && !s.contains(' ') { 8.0 } else { 0.0 };
+        let mut add = |c: f32, x0: i32, row: i32, side: Side, foot: i32| {
+            if x0 < lo || x0 + n > hi {
+                return;
+            }
+            if let Some(over) = map.cost(x0, n, row) {
+                let p = Place { x0, row, words: s.clone(), side, foot };
+                // (where it was is where it is looked for)
+                let stay = if was == Some(&p) { -9.0 } else { 0.0 };
+                v.push((c + short + over + stay, p));
+            }
+        };
+        // (over or under it: centred, a little along either way, or by one end)
+        let mid = cx - n / 2;
+        let mut along: Vec<i32> = (-n / 6..=n / 6).map(|d| mid + 3 * d).chain([cx - n + 1, cx, lo, hi - n]).filter(|x| (cx - n + 1..=cx).contains(x)).collect();
+        if let Some(p) = was.filter(|p| p.words == *s) {
+            along.push(p.x0);
+        }
+        along.sort_unstable();
+        along.dedup();
+        let off = |x0: i32| (x0 * 2 + n - q.x).abs() as f32 * 0.3;
+        for row in (first..=head).rev() {
+            // (a sleeper's is close over it: there is another berth up there)
+            if lies && row < head {
+                break;
+            }
+            for &x0 in &along {
+                // the string: straight down where nothing is in its way, or a little along
+                let hung = |sx: &i32| {
+                    let c = sx.div_euclid(2);
+                    c >= x0 && c < x0 + n && (row + 1..=head).all(|r| map.at(c, r) & NEVER == 0)
+                };
+                // (each way it can hang: a neighbour's tag may need the room on one side of it)
+                for sx in [q.x, q.x + 4, q.x - 4].into_iter().filter(hung) {
+                    add((head - row) as f32 * 2.5 + off(x0) + (sx - q.x).abs() as f32 * 0.5, x0, row, Side::Over(sx), head);
+                }
+            }
+        }
+        let under = under_row(q);
+        for &x0 in &along {
+            add(6.0 + off(x0), x0, under, Side::Under, under);
+        }
+        for row in (q.y - q.tall + if lies { 1 } else { 5 }).div_euclid(4)..=(q.y - if lies { 1 } else { 5 }).div_euclid(4) {
+            for x0 in [(q.x + q.hw + 2).div_euclid(2) + 1, (q.x - q.hw - 1).div_euclid(2) - n - 1] {
+                add(10.0, x0, row, Side::Beside, row);
+            }
+        }
+        if q.low {
+            // (right under its own ticket, out past the porch's wall if it must)
+            for &x0 in along.iter().chain(&[cx - 1, cx - 2]).filter(|x| **x >= lo) {
+                if let Some(over) = map.cost(x0, n, under + 1) {
+                    v.push((12.0 + off(x0) + short + over, Place { x0, row: under + 1, words: s.clone(), side: Side::Under, foot: under + 1 }));
+                }
+            }
+        }
+    }
+    if v.is_empty() && q.worth >= PICKED {
+        for s in &q.names {
+            let n = s.chars().count() as i32;
+            // (a full porch has no room in it: just past its wall, or under its tickets)
+            for row in first..=under_row(q) + 1 {
+                for x0 in lo..=hi - n + 14 {
+                    if let Some(over) = map.cost(x0, n, row) {
+                        let d = ((x0 * 2 + n - q.x).abs() + (row * 4 + 2 - q.y + q.tall / 2).abs()) as f32;
+                        v.push((over + d, Place { x0, row, words: s.clone(), side: Side::Near, foot: row }));
+                    }
+                }
+            }
+        }
+    }
+    v.sort_by(|a, b| a.0.total_cmp(&b.0));
+    v.truncate(140);
+    v
+}
+
+/// Who gets which place in one room: the cheapest way found to place them all, going through them
+/// the most useful first and keeping the best few dozen part-ways. `was`: where each had it.
+fn solve(map: &Map, who: &[&Who], was: &[Option<&Place>]) -> Vec<Option<Place>> {
+    const WIDE: usize = 64;
+    let mut order: Vec<usize> = (0..who.len()).collect();
+    order.sort_by(|&a, &b| who[b].worth.total_cmp(&who[a].worth).then(who[a].x.cmp(&who[b].x)).then(who[a].id.cmp(&who[b].id)));
+    let opts: Vec<Vec<(f32, Place)>> = order.iter().map(|&i| places(map, who[i], was[i])).collect();
+    // (cost, which of each one's places)
+    let mut best: Vec<(f32, Vec<Option<usize>>)> = vec![(0.0, vec![])];
+    for (k, &i) in order.iter().enumerate() {
+        let mut next: Vec<(f32, Vec<Option<usize>>)> = vec![];
+        for (c, got) in &best {
+            let with = |o: Option<usize>| got.iter().copied().chain([o]).collect::<Vec<_>>();
+            next.push((c + who[i].worth, with(None)));
+            let set: Vec<&Place> = got.iter().enumerate().filter_map(|(j, o)| o.map(|o| &opts[j][o].1)).collect();
+            for (o, (pc, p)) in opts[k].iter().enumerate() {
+                if set.iter().any(|q| q.bars(p)) {
+                    continue;
+                }
+                // (a little air between rows, and the more there are the less one more is worth)
+                let crowd = 4.0 * set.len() as f32;
+                let near = set.iter().filter(|q| (q.row - p.row).abs() == 1 && q.x0 < p.x0 + p.len() && p.x0 < q.x0 + q.len()).count();
+                next.push((c + pc + crowd + 5.0 * near as f32, with(Some(o))));
+            }
+        }
+        next.sort_by(|a, b| a.0.total_cmp(&b.0));
+        next.truncate(WIDE);
+        best = next;
+    }
+    let mut out = vec![None; who.len()];
+    for (k, o) in best.swap_remove(0).1.into_iter().enumerate() {
+        out[order[k]] = o.map(|o| opts[k][o].1.clone());
+    }
+    out
+}
+
+/// A tag on the picture.
+#[derive(Clone, Debug)]
+struct Tag {
+    id: String,
+    at: Place,
+    /// the worker's middle and crown (standard px)
+    to: (i32, i32),
+    /// since when it is there; since when it is going
+    since: f64,
+    gone: Option<f64>,
+    /// how much of it shows (0 to 1): it makes way for someone walking by
+    way: f32,
+}
+
+/// What the tags keep between frames.
+#[derive(Default, Debug)]
+pub struct Tags {
+    on: Vec<Tag>,
+    key: u64,
+    t: Option<f64>,
+    /// last frame's words and where they were (cells: first, row, how many), for the tests
+    #[cfg(test)]
+    pub drawn: Vec<(String, String, i32, i32, i32)>,
+}
+
+impl Tags {
+    /// Nobody is shown (the open list): start again after it.
+    pub fn clear(&mut self) {
+        *self = Tags::default();
+    }
+}
+
+const PICKED: f32 = 2000.0;
+
+/// What a worker's tag is worth, against a longer string or a shorter name.
+fn worth(a: &Agent, picked: bool) -> f32 {
+    use super::board::{Doing, Prob};
+    match a.doing {
+        _ if picked => PICKED,
+        Doing::Wait(_) => 300.0,
+        _ if !matches!(a.prob, Prob::None) => 70.0,
+        Doing::Work(_) => 50.0,
+        Doing::Idle => 34.0,
+        Doing::Nap => 26.0,
+    }
+}
+
+/// Whether two boxes meet.
+fn meet(a: [i32; 4], b: [i32; 4]) -> bool {
+    a[0] < b[2] && b[0] < a[2] && a[1] < b[3] && b[1] < a[3]
+}
+
+/// The tags over the scene; `p` and `px` are the scene's. Returns what a click picks (absolute
+/// cells): the tags, then the workers themselves.
+pub fn draw(p: &mut Pen, px: &mut Px, f: &Frame, live: &rw::Live, tags: &mut Tags) -> Vec<(Rect, usize)> {
+    let (w, h) = (p.area.width as i32, p.area.height as i32);
+    let mut hits = vec![];
+    let mut bodies = vec![];
+    let mut who: Vec<Who> = vec![];
+    let mut walkers: Vec<[i32; 4]> = vec![];
+    // (the picked one, on its way somewhere: its tag goes along)
+    let mut along = None;
+    let mut seen = vec![];
+    let line = f.b.agents.iter().filter(|a| a.waiting().is_some()).count();
+    for (i, a) in f.b.agents.iter().enumerate() {
+        let Some(b) = live.body(&a.id, f.t) else { continue };
+        let [x, y, hw, tall] = [b.0, b.1, b.2, b.3].map(|q| q.round() as i32);
+        let lies = tall < 14;
+        let (bx, by) = ((x - hw + 2).max(0) / 2, (y - tall).max(0) / 4);
+        let (bw, bh) = if lies { (hw - 1, (y - 1) / 4 - by + 1) } else { (6, 5) };
+        bodies.push((Rect { x: p.area.x + bx as u16, y: p.area.y + by as u16, width: bw as u16, height: bh as u16 }, i));
+        let picked = f.sel == Some(i);
+        let room = live.inside(&a.id, f.t).filter(|_| live.settled(&a.id, f.t));
+        let Some(room) = room else {
+            walkers.push([x - 8 - WAY, y - tall, x + 8 + WAY, y]);
+            if picked {
+                along = Some((i, x, y - tall));
+            }
+            continue;
+        };
+        // (one that waits holds up a letter or a bell)
+        let top = y - tall - if a.waiting().is_some() && live.in_porch(&a.id, f.t) { 3 } else { 0 };
+        seen.push((x, y, hw, tall, top));
+        if picked || !a.name.starts_with('◆') {
+            let porch = a.waiting().is_some() && live.in_porch(&a.id, f.t);
+            who.push(Who { low: porch && (picked || line <= 3), id: a.id.clone(), x, y, hw, tall, top, room, worth: worth(a, picked), i, names: vec![] });
+        }
+    }
+
+    // work the places out again when anything they come from has changed
+    let mut key = std::collections::hash_map::DefaultHasher::new();
+    (w, h, &live.keep, &seen).hash(&mut key);
+    who.iter().for_each(|q| (&q.id, q.x, q.y, q.room, q.worth.to_bits(), &f.b.agents[q.i].name).hash(&mut key));
+    let key = key.finish() | 1;
+    let dt = tags.t.map_or(f64::INFINITY, |t| f.t - t);
+    // (the first frame, or a long time since the last: no fading)
+    let fresh = f.calm || !(0.0..2.0).contains(&dt);
+    tags.t = Some(f.t);
+    if key != tags.key {
+        tags.key = key;
+        who.iter_mut().for_each(|q| q.names = names(&f.b.agents[q.i], q.worth >= PICKED));
+        let mut map = Map { w, h, cells: vec![0; (w * h) as usize] };
+        for &[x0, y0, x1, y1] in &live.keep {
+            map.mark([x0 + 1, y0 + 1, x1 - 1, y1 - 1], NEVER);
+            map.mark([x0 + 1, y0 - 3, x1 - 1, y1], CLOSE);
+        }
+        for &(x, y, hw, tall, top) in &seen {
+            // the face (lying down, all of it), and what is held up
+            let lies = tall < 14;
+            map.mark([x - hw + 1, y - tall + 1, x + hw, y], RATHER_NOT);
+            map.mark([x - hw + 2, y - tall + 3, x + hw - 1, y - if lies { 0 } else { 1 }], NEVER);
+            if top < y - tall {
+                map.mark([x - hw, top + 1, x + hw + 1, y], NEVER);
+            }
+        }
+        let was: Vec<Tag> = std::mem::take(&mut tags.on);
+        let old = |id: &str| was.iter().find(|g| g.id == id && g.gone.is_none());
+        let mut rooms: Vec<Inside> = who.iter().map(|q| q.room).collect();
+        // (top down: a tag under someone's feet is close over the room below)
+        rooms.sort_by_key(|r| (r.1, r.0));
+        rooms.dedup();
+        for r in rooms {
+            let here: Vec<&Who> = who.iter().filter(|q| q.room == r).collect();
+            let had: Vec<Option<&Place>> = here.iter().map(|q| old(&q.id).map(|g| &g.at)).collect();
+            for (q, at) in here.iter().zip(solve(&map, &here, &had)) {
+                let Some(at) = at else { continue };
+                let r = at.rect();
+                map.mark(r, NEVER);
+                map.mark([r[0], r[1] - 4, r[2], r[3] + 4], CLOSE);
+                let stays = old(&q.id).filter(|g| g.at == at);
+                // (the picked one's is there at once: it answers a key)
+                let since = stays.map_or(if fresh || q.worth >= PICKED { f64::NEG_INFINITY } else { f.t + FADE }, |g| g.since);
+                tags.on.push(Tag { id: q.id.clone(), at, to: (q.x, q.top), since, gone: None, way: stays.map_or(1.0, |g| g.way) });
+            }
+        }
+        // (those not there any more fade before the new ones come)
+        if !fresh {
+            let left = was.into_iter().filter(|g| !tags.on.iter().any(|n| n.id == g.id && n.at == g.at)).map(|g| Tag { gone: g.gone.or(Some(f.t)), ..g });
+            let left: Vec<Tag> = left.filter(|g| g.since <= f.t).collect();
+            tags.on.extend(left);
+        }
+    }
+    tags.on.retain(|g| g.gone.is_none_or(|t0| f.t - t0 < FADE && !fresh));
+
+    #[cfg(test)]
+    tags.drawn.clear();
+    // the picked one's own, as it walks
+    if let Some((i, x, top)) = along {
+        let names = names(&f.b.agents[i], true);
+        let head = (top + 1).div_euclid(4) - 1;
+        let free = |r: [i32; 4]| r[0] >= 0 && r[2] <= w * 2 && !live.keep.iter().any(|k| meet(*k, r));
+        let tries = names.iter().flat_map(|s| [head, head - 1, head + 1].map(|row| (s, row)));
+        let put = tries
+            .map(|(s, row)| {
+                let n = s.chars().count() as i32;
+                Place { x0: (x.div_euclid(2) - n / 2).clamp(1, (w - n - 1).max(1)), row, words: s.clone(), side: Side::Over(x), foot: head }
+            })
+            .find(|q| free(q.rect()));
+        if let Some(at) = put {
+            let r = at.rect();
+            walkers.push(r);
+            let g = Tag { id: f.b.agents[i].id.clone(), at, to: (x, top), since: f64::NEG_INFINITY, gone: None, way: 1.0 };
+            paint(p, px, f, i, &g, (1.0, live.night));
+            hits.push((cell_rect(p, &g.at), i));
+            #[cfg(test)]
+            tags.drawn.push((g.id.clone(), g.at.words.clone(), g.at.x0, g.at.row, g.at.len()));
+        }
+    }
+    // (the tickets of those walking to the porch, too)
+    walkers.extend(live.tx.iter().map(|t| [t.x * 2, t.y * 4, (t.x + t.s.chars().count() as i32) * 2, t.y * 4 + 4]));
+    for g in &mut tags.on {
+        let Some(i) = f.b.agents.iter().position(|a| a.id == g.id) else { continue };
+        let on = !walkers.iter().any(|b| meet(*b, g.at.rect()));
+        let step = if fresh { 1.0 } else { (dt / FADE) as f32 };
+        g.way = (g.way + if on { step } else { -step }).clamp(0.0, 1.0);
+        let come = ((f.t - g.since) / FADE).clamp(0.0, 1.0) as f32;
+        let go = g.gone.map_or(1.0, |t0| 1.0 - ((f.t - t0) / FADE).clamp(0.0, 1.0) as f32);
+        let a = g.way * come * go;
+        if a <= 0.02 {
+            continue;
+        }
+        paint(p, px, f, i, g, (a, live.night));
+        if a > 0.5 {
+            hits.push((cell_rect(p, &g.at), i));
+            #[cfg(test)]
+            tags.drawn.push((g.id.clone(), g.at.words.clone(), g.at.x0, g.at.row, g.at.len()));
+        }
+    }
+    hits.extend(bodies);
+    hits
+}
+
+fn cell_rect(p: &Pen, at: &Place) -> Rect {
+    Rect { x: p.area.x + at.x0 as u16, y: p.area.y + at.row as u16, width: at.len() as u16, height: 1 }
+}
+
+/// One tag, `a` of it showing, `night` how far into the night it is: a dark card with a lit tab and a thin edge in its project's colour;
+/// one that waits on you, and the picked one, on paper.
+fn paint(p: &mut Pen, px: &mut Px, f: &Frame, i: usize, g: &Tag, (a, night): (f32, f32)) {
+    let ag = &f.b.agents[i];
+    let (body, light) = super::hues::pair(ag.hue);
+    let picked = f.sel == Some(i);
+    let wait = ag.waiting().is_some();
+    let paper = picked || wait;
+    let k = px.k;
+    let (w, h) = (px.cv.w, px.cv.h);
+    // (device px)
+    let mut fill = |x0: i32, y0: i32, x1: i32, y1: i32, c: Rgb, a: f32| {
+        for y in y0.max(0)..y1.min(h) {
+            for q in &mut px.cv.px[(y * w + x0.clamp(0, w)) as usize..(y * w + x1.clamp(0, w)) as usize] {
+                *q = mix(*q, c, a);
+            }
+        }
+    };
+    let [x0, y0, x1, y1] = g.at.rect().map(|v| v * k);
+    // (they dim with the rooms by night, paper less; what they say does not)
+    let lit = 1.0 - night * if paper { 0.16 } else { 0.32 };
+    let dim = |c: Rgb| c.map(|v| v * lit);
+    let edge = if wait { draw::age_c(ag.wait_age(f.now)) } else { dim(light) };
+    // the string
+    let (tx, top) = g.to;
+    let line = dim(mix(light, CARD, 0.25));
+    match g.at.side {
+        Side::Over(sx) => fill(sx * k, y1, sx * k + 1, (top + 2) * k, line, 0.85 * a),
+        Side::Under => fill(tx * k - 1, y0 - k, tx * k + k, y0, light, a),
+        Side::Near => {}
+        Side::Beside => {
+            let y = (y0 + y1) / 2;
+            let (l, r) = if x0 > tx * k { ((tx + 6) * k, x0) } else { (x1, (tx - 5) * k) };
+            fill(l, y, r, y + 1, line, 0.85 * a)
+        }
+    }
+    let card = dim(if paper { PAPER } else { mix(CARD, body, 0.26) });
+    let (body, pale) = (dim(body), dim(light));
+    let half = k - 1;
+    fill(x0, y0 - half, x1 - half, y1 + half, card, a * if paper { 1.0 } else { 0.88 });
+    if half > 0 {
+        // (its right corners cut)
+        fill(x1 - 1, y0, x1, y1, card, a * if paper { 1.0 } else { 0.88 });
+        fill(x0, y0 - 1, x1 - 1, y0, mix(card, pale, if paper { 0.0 } else { 0.4 }), a);
+        fill(x0, y1, x1 - 1, y1 + 1, if paper { body } else { mix(body, pale, 0.3) }, a);
+    }
+    fill(x0, y0 - half, x0 + k, y1 + half, edge, a);
+    if a > 0.45 {
+        let ink = if paper {
+            INK
+        } else if matches!(ag.doing, super::board::Doing::Work(_)) {
+            mix(mix(light, [255.0; 3], 0.66), card, 0.06)
+        } else {
+            mix(mix(light, [255.0; 3], 0.4), card, 0.22)
+        };
+        p.over(g.at.x0 as u16, g.at.row as u16, &g.at.words, mix(card, ink, (a - 0.45) / 0.55), paper);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn names_are_cut_by_whole_words() {
+        let c = |s, t| cuts(s, t).join(" | ");
+        assert_eq!(c("Port eval script", true), "Port eval script | eval script | script");
+        assert_eq!(c("Fix N+1", true), "Fix N+1 | N+1");
+        assert_eq!(c("Speed up search", true), "Speed up search | search");
+        assert_eq!(c("Migrate to new", true), "Migrate to new | Migrate");
+        assert_eq!(c("Dark mode", true), "Dark mode");
+        assert_eq!(c("web-app Codex 2", false), "web-app Codex 2 | Codex 2");
+    }
+}

@@ -41,6 +41,7 @@ include!("rw_earth.rs");
 include!("rw_vault.rs");
 include!("rw_kiln.rs");
 include!("rw_cab.rs");
+include!("rw_signs.rs");
 include!("rw_agents.rs");
 include!("rw_slate.rs");
 include!("rw_spring.rs");
