@@ -54,6 +54,7 @@ fn frame_at(c: &Crowd, procs: &[Proc], v: &mut View, (w, h): (u16, u16), l: &Loo
         garden: None,
         hour: l.hour,
         ground: None,
+        busy: Default::default(),
     };
     v.den.procs = procs.to_vec();
     let mut p = Pen { buf: &mut buf, area, pal: &pal, fade: 1.0 };
@@ -126,6 +127,21 @@ fn a_question_stops_the_clock() {
     let (work, wait) = f.shares().unwrap();
     let all = T0 - story.unwrap().beats[0].at;
     assert!((work + wait - all).abs() < 1e-6 && work > 0.0 && wait >= 95.0 - 1e-6, "{work} {wait} of {all}");
+}
+
+/// One you put off leaves the line, but its page still says what it asks, and until when.
+#[test]
+fn a_put_off_one_still_says_what_it_asks() {
+    let (c, id, procs) = crowd(0, "claude,ask");
+    let feed = Feed { sessions: &c.0, page: &c.1, projects: &c.2, total: &c.3, now: T0 };
+    let mut b = board::build(&feed, &mut Default::default());
+    let i = b.find(&id).unwrap();
+    let story = c.0[0].peek.as_ref().unwrap().story.as_deref();
+    let asks = data::matter(&Facts::of(&b, i, &c.1, story, &procs, 0.0, T0, true)).what;
+    (b.agents[i].doing, b.agents[i].put_off) = (board::Doing::Idle, Some(600.0));
+    let f = Facts::of(&b, i, &c.1, story, &procs, 0.0, T0, true);
+    assert_eq!(data::headline(&f), ("put off by you".to_string(), "10m more".to_string()));
+    assert_eq!(data::matter(&f).what, asks);
 }
 
 /// A stalled one names what it hangs on, a crashed one its error.
