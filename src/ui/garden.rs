@@ -1,5 +1,4 @@
-//! The Sprouts garden. A port of reference/garden-scene.html (+ water-tower.html and the
-//! event choreography of event-animations.html onto the 11×9 sprite).
+//! The Sprouts garden. See docs/garden.md.
 //! All motion is a function of real elapsed time `t` (seconds); nothing is random per frame.
 use super::canvas::{Canvas, jsround};
 use super::choreo::{Choreo, Kind};

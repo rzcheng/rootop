@@ -204,7 +204,7 @@ impl Default for Config {
             notify_terminal: false,
             progress: vec![],
             calm: false,
-            // 24 fps (2026-11-28), was 16: smoother motion; see SPEC "Frame rate" for the cost
+            // 24 fps (2026-11-28), was 16: smoother motion; docs/how-it-works.md has the cost
             fps: 24.0,
             fps_unfocused: 24.0,
             disk_skip: vec![

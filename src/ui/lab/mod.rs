@@ -1,5 +1,5 @@
 //! The agent lab: a band across the top of the Tokens page in graphics terminals, where each
-//! live agent session is a scientist at a bench (docs/concepts/agent-lab).
+//! live agent session is a scientist at a bench (docs/tokens-page.md).
 //!
 //! - **Who:** a species per agent: Claude a marigold, Codex a Venus flytrap, Gemini a star-cap
 //!   mushroom, all in round gold glasses. (Leaflings are the garden's processes, so no agent is

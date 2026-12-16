@@ -314,8 +314,10 @@ impl Sc {
             if a.st == St::Parked && a.room == R::Front {
                 match cx.sim.kind(R::Front, a.spot) {
                     Seat::Hall => { rest_age = rest_age.max(age); if q.rise(a.spot) == 0 { foot = Some(a.x); } }
+                    // (the front row's on the floor beam at its feet; the back row's on its owner: at its feet it
+                    // would be between two faces of the front row)
                     k => { shown += 1;
-                        let ly = if k == Seat::Step { ((q.fy - q.rise(a.spot) + 3).div_euclid(4)) * 4 } else { ((q.fy + 3).div_euclid(4)) * 4 };
+                        let ly = if k == Seat::Step { ((q.fy - q.rise(a.spot) + 3).div_euclid(4) - 1) * 4 } else { ((q.fy + 3).div_euclid(4)) * 4 };
                         let (lx, w) = chip(a.x, &s); if !self.clash_n(lx, ly, w) { self.ticket_plate(lx, ly, &s, age_c(age), k != Seat::Step, way(i, lx, ly, w, false)); self.keep.push([lx - 1, ly, lx + 2 * w + 1, ly + 4]); } }
                 }
                 continue;

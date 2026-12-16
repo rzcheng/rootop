@@ -7,7 +7,7 @@
 // The water moves in steps, 10 a second, as hand-drawn water does: whole glints come and go, and
 // only they are sent to the terminal, not every px of the pool every frame.
 
-const POOL: [Rgb; 5] = [hx(0x74aa9c), hx(0x4c8c82), hx(0x36726e), hx(0x28585a), hx(0x1c4248)];
+const POOL: [Rgb; 5] = [hx(0x9ae6d4), hx(0x52bcb0), hx(0x2c9696), hx(0x1c707e), hx(0x145264)];
 const FOAM: Rgb = hx(0xeefaf6);
 /// where the fall comes down (its middle, std px): between the two in the water, or by the far
 /// wall of a narrow room
@@ -88,7 +88,7 @@ impl Sc {
                 let lvl = base - if v > 1.0 { 1.0 } else if v < -1.1 { -0.7 } else { 0.0 }; let lvl = lvl.clamp(0.0, 4.0);
                 let c = if g > 1.78 { if lit > 0.2 { hx(0xfff4e4) } else { FOAM } } else { let i = (lvl as usize).min(3); mix(POOL[i], POOL[i + 1], lvl - i as f32) };
                 // (at night it keeps a little light of its own)
-                let c = if nf > 0.0 { mix(c, hx(0x7ae0d8), 0.10 * nf) } else { c };
+                let c = if nf > 0.0 { mix(c, hx(0x7af0e4), 0.14 * nf) } else { c };
                 let p = &mut self.cv.px[(gy * w + gx) as usize]; *p = mix(*p, c, al);
             }
         }
@@ -104,10 +104,13 @@ impl Sc {
         let (x0, x1, c, f) = (q.x0, q.x1, q.ceil, q.fy); let t = self.t; let one = 1.0 / self.k as f32; let wx = fall_x(q) as f32; let (top, foot) = (c + 4, f + WATER.0 + 2);
         // the water's light on the rock over it: a slow net of pale streaks
         let ts = ((t * 5.0).floor() / 5.0) as f32;
-        self.veil((x0 + 4, f - 17, x1 - 4, f + WATER.0), hx(0x9ae8d8), |x, y| {
-            let v = (x * 0.45 + ts * 0.8 + (y * 0.7 + ts * 0.5).sin() * 1.2).sin() + (x * 0.27 - ts * 0.6 + y * 0.35).sin();
-            if v > 1.25 { 0.16 * (1.0 - (f as f32 - 8.0 - y) / 9.0) } else { 0.0 }
-        });
+        // (low on the far bank, and thrown up on the ceiling between the stalactites)
+        for (y0, y1, a) in [(f - 13, f + WATER.0, 0.18f32), (c + 4, c + 11, 0.30)] {
+            self.veil((x0 + 4, y0, x1 - 4, y1), hx(0x9afce8), |x, y| {
+                let v = (x * 0.45 + ts * 0.8 + (y * 0.7 + ts * 0.5).sin() * 1.2).sin() + (x * 0.27 - ts * 0.6 + y * 0.35).sin();
+                if v > 1.15 { a * (1.0 - ((y - y0 as f32) / (y1 - y0) as f32 - 0.3).abs()) } else { 0.0 }
+            });
+        }
         self.rw_water(q, (f + WATER.0, f + WATER.1), (0.95, 0.95));
         // the fall: a ribbon that widens as it drops and frays at its edges, with strands that
         // run down it, faster the lower they are
