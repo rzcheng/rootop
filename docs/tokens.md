@@ -56,6 +56,7 @@ Codex logs (work chats included) mark each turn's start and end, so a Codex or C
 
 - **Work tokens** = input + output + cache writes. Cache reads are left out of the headline. In agent sessions they're usually over 90% of raw token volume and would drown out the real work.
 - **Attribution:** tokens go to the project folder each response was made in. A session that `cd`s into another project is split correctly.
+- **Finished turns** (for the Rootworks): a Claude Code or Codex turn that ran 20 seconds or more and ended by itself counts once for its project, for the day. Stopped turns, quick answers and sub-agents' own turns don't count. Gemini's logs don't say when a turn ends.
 - **Counted once:**
   - Streamed copies of one response are merged.
   - History copied into a resumed session isn't counted again.
