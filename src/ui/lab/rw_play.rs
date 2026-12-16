@@ -334,7 +334,7 @@ mod play_tests {
     #[test]
     fn what_a_worker_does_for_you_starts_and_ends_at_rest() {
         let mut s = Sc::new(120, 40, 2, false, 10.0);
-        let g = Sg { i: 0, kind: Kind::Marigold, x: 60.0, y: 60.0, t: 10.0, seed: 7, lf: life(7, 10.0, true, false), alpha: 1.0, grip: 1.0, seat: Seat::Stand, spot: 0, rise: 0, face: 0, pass: 0, hot: false };
+        let g = Sg { i: 0, kind: Kind::Marigold, look: Look::default(), dye: dye(NO_HUE), glim: Glim::PLAIN, x: 60.0, y: 60.0, t: 10.0, b: 10.0, vig: 0.5, seed: 7, lf: life(7, 10.0, true, false), meet: 0, low: false, alpha: 1.0, grip: 1.0, seat: Seat::Stand, spot: 0, rise: 0, face: 0, pass: 0, hot: false };
         let mut was: Option<f32> = None;
         for (n, len) in [(0, Play::WAVE), (1, Play::PAT), (2, Play::WHISTLE)] {
             for f in 0..=((len + 0.4) * 60.0) as i32 {
