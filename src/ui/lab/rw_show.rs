@@ -42,7 +42,7 @@ fn rw_frame(s: &mut Sc, rw: &Rw, sim: &Sim, ags: &[Ag], m: &Mach, gcv: &Canvas, 
     for (i, a) in ats.iter().enumerate() { if a.act == Act::Wait && a.st != St::Out { if ags[i].wk == Wk::Ask { ask += 1 } else { turn += 1 } } if a.st == St::Parked && a.room == rmap(rw.z, R::Meet) && a.act == Act::Work { subs += ags[i].s.sub; } }
     let mut cx = Cx { t0, rw, sim, ags, ats: &ats, m, t, ask, turn, oldest: 0.0, subs, chalk: chalker(rw, ags, &ats).map_or((0, 0, 0.0), |w| (w.0, w.1, 1.0)), duos: &[] };
     cx.oldest = (0..ags.len()).filter(|&i| ats[i].act == Act::Wait && ats[i].st != St::Out).map(|i| cx.wait_age(i)).fold(0.0, f64::max);
-    for q in &rw.rooms { s.rw_room_static(q, rw); s.rw_room_anim(q, &cx); s.rw_room_lamps(q); }
+    for q in &rw.rooms { s.rw_chamber2(q); s.rw_frame2(q); s.rw_room_static(q, rw); s.rw_room_anim(q, &cx); s.rw_room_lamps(q); }
     s.rw_shafts(rw);
     for q in &rw.rooms { s.rw_light_room(q, &cx, None); }
     s.rw_artery_still(rw, false); s.rw_artery(&cx, (&Stamp::default(), &Stamp::default())); s.rw_artery_still(rw, true); s.rw_net(&cx);
@@ -54,13 +54,13 @@ fn rw_frame(s: &mut Sc, rw: &Rw, sim: &Sim, ags: &[Ag], m: &Mach, gcv: &Canvas, 
     for q in &rw.rooms { s.rw_light_room(q, &cx, Some(&snap)); s.rw_bulbs(q, &cx); }
     for &i in &ord { s.rw_agent_glow(&cx, i); }
     s.rw_wait_chips(&cx);
-    s.rw_board(&cx); s.rw_boiler(&cx); s.rw_flask(&cx); s.rw_vein(&cx); s.rw_surface(&cx);
+    s.rw_board(&cx); s.rw_boiler(&cx); s.rw_still(&cx); s.rw_surface(&cx);
     let open = ats.iter().filter(|a| a.st == St::Walk && (a.x - rw.hatch as f32).abs() < 2.0 && a.y < rw.tiers[0].0 as f32 + 4.0).count() > 0;
     s.rw_hatch(rw, if open { 1.0 } else { 0.0 }, sim.wait_lit(t));
     // room names, small, on each room's top beam
     for q in &rw.rooms { if q.r == R::Front { continue; } let ly = ((q.ceil + 2 + 3) / 4) * 4; let n = ats.iter().filter(|a| a.st == St::Parked && a.room == q.r).count(); let mut lx = q.x0 + 6 + (q.x0 + 6) % 2; for sh in &rw.shafts { if sh.bot >= q.fy && sh.top < q.fy && sh.x + 5 >= lx && sh.x - 5 <= lx + 2 * q.name.chars().count() as i32 + 4 { lx = (sh.x + 7 + 1) / 2 * 2; } } if s.clash_n(lx, ly, q.name.chars().count() as i32 + 3) { continue; } s.tp(lx, ly, q.name, mix(DIM_T, wall_rw(q.r)[0], 0.15), 0.5); if n > 0 { s.tp(lx + 2 * q.name.chars().count() as i32 + 2, ly, &n.to_string(), SEC, 0.5); } }
     // the porch's board
-    s.porch_sign(rw, ask + turn, cx.oldest, (ask + turn > 0) as i32 as f32);
+    s.porch_sign(rw, ask + turn, cx.oldest, (ask + turn > 0) as i32 as f32, &mut Halo::default());
     if let Some(f) = FOCUS.with(|c| c.get()) { if f < ags.len() { s.rw_focus(&cx, f); } }
     // header and legend
     let cols = s.cols; let mut x = s.pt(1, 0, "rootop", LEAF_T) + 2; x = s.pt(x, 0, "lab", MINT) + 3;

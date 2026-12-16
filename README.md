@@ -52,7 +52,7 @@ rootop --demo
 
 Ghostty, kitty and WezTerm get the pixel-art garden: HD, the Sky Garden, when the cells are big (a Retina screen), and `--sd` (also `--lowres` or `--standard`) for the lighter standard look. Other terminals get a half-block version.
 
-`tab` / `1`–`8` views (ops, machine, runs, timeline, disk, tokens, both, works) · arrows or a click pick an agent in Works, `o` lists them all · `!` what needs you · `l` look closer · `[` `]` rewind · `R` replay · `g` garden size · `z` calm · `q` quit
+`tab` / `1`–`8` views (ops, machine, runs, timeline, disk, tokens, both, works) · in Works: arrows or a click pick an agent, `n` the next who needs you, `y` copies its resume command, `f` one project, `o` lists them all · `!` what needs you · `l` look closer · `[` `]` rewind · `R` replay · `g` garden size · `z` calm · `q` quit
 
 `--hz N` data updates per second (default 16) · `--fps N` animation frames (default 24) · `rootop --postcard` writes an animated GIF of your garden
 
@@ -65,11 +65,13 @@ roots = ["~/work"]
 session = "MY_AGENT_SESSION_ID"   # pid = "MY_AGENT_PID", name = "my-agent" are optional
 ```
 
-Report progress from any training loop (copy [`examples/rootop_progress.py`](examples/rootop_progress.py)):
+Report progress from any training loop (copy [`examples/rootop_progress.py`](examples/rootop_progress.py); [more](docs/progress.md)):
 
 ```python
 from rootop_progress import report
 report("lr 3e-4", step, total_steps, phase="adam", loss=float(loss))
 ```
 
-<sub>[How it works](docs/how-it-works.md) · [Agent attribution](docs/agent-attribution.md) · [Tokens](docs/tokens.md) · [Motion](docs/motion.md) · [Design](docs/design.md) · rootop never deletes anything and never stores message text · MIT · the Sprouts are original characters</sub>
+The plain views use about 1% of one core. The pictures take a few percent, and the Works 5 to 15%: [what it costs](docs/how-it-works.md#what-it-costs).
+
+<sub>[All the docs](docs/README.md) · [How it works](docs/how-it-works.md) · [Views and keys](docs/views.md) · [Tokens](docs/tokens.md) · [Design](docs/design.md) · [Contributing](CONTRIBUTING.md) · rootop never deletes anything and never saves message text · MIT · the Sprouts are original characters</sub>

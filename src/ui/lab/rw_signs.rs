@@ -1,17 +1,12 @@
 // ================================================================ THE SIGNS: every word of the scene has something to be written on
-// A word is terminal text: a cell is 2×4 std px, its row starts on a multiple of 4. So each board, plate and slab
+// A word is terminal text: a cell is 2×4 std px, its row starts on a multiple of 4. So each board and plate
 // here is drawn round its cells, and the letters sit exactly in it. What stays put is drawn once a layout (`Stamp`).
 // - a name board hangs on two cords under each room's ceiling beam, in the room's colour, clear of pipes and ladders;
 // - the porch has the one lit sign of the whole view: amber, with its own glow, while anyone waits on you;
 // - a ticket is a small lit plate with its number, set at its waiter's feet;
-// - the machine's words are on flat stones in the soil.
 /// what a lit sign's letters are cut out of
 const SIGN_INK: Rgb = hx(0x2a1206);
 const SIGN_LIT: Rgb = hx(0xffd27a);
-/// the soil's flat stones, and the words on them: what it is, its figure
-const STONE: [Rgb; 4] = [hx(0x3c3c48), hx(0x262731), hx(0x1b1c25), hx(0x0c0c12)];
-const STONE_T: Rgb = hx(0x8d90a4);
-const STONE_N: Rgb = hx(0xd3d6e2);
 
 /// How a name board's ends are cut.
 #[derive(Clone, Copy, PartialEq)]
@@ -37,6 +32,22 @@ struct NameBoard { r: R, name: &'static str, x: i32, y: i32, n: i32 }
 impl NameBoard {
     /// the board's outside (std px)
     fn rect(&self) -> [i32; 4] { [self.x - 3, self.y - 1, self.x + 2 * self.n + 3, self.y + 5] }
+}
+/// The light a lit sign throws round it: how much of it falls on each px. Worked out once for a sign's size and
+/// place, then only breathed up and down.
+#[derive(Default)]
+struct Halo { of: ([i32; 4], i32), at: (usize, usize, usize), l: Vec<f32> }
+impl Halo {
+    /// how far it reaches (std px)
+    const R: i32 = 13;
+    fn fit(&mut self, r: [i32; 4], k: i32, (w, h): (i32, i32)) {
+        if self.of == (r, k) { return; }
+        let [x0, y0, x1, y1] = r.map(|v| v as f32); let (kf, far) = (k as f32, Self::R as f32);
+        let (a, b) = (((r[0] - Self::R) * k).max(0), ((r[1] - Self::R) * k).max(0)); let (c, d) = (((r[2] + Self::R) * k).min(w), ((r[3] + Self::R) * k).min(h));
+        self.of = (r, k); self.at = (a as usize, b as usize, (c - a).max(0) as usize); self.l.clear();
+        for y in b..d { for x in a..c { let (x, y) = ((x as f32 + 0.5) / kf, (y as f32 + 0.5) / kf); let (dx, dy) = ((x0 - x).max(x - x1).max(0.0), (y0 - y).max(y - y1).max(0.0));
+            let u = 1.0 - dx.hypot(dy) / far; self.l.push(if u > 0.0 && u < 1.0 { u * u } else { 0.0 }); } }
+    }
 }
 /// The first text row a board can hang on under ceiling `c`: just under the beam.
 fn board_row(c: i32) -> i32 { (c + 1 + 3).div_euclid(4) * 4 }
@@ -97,10 +108,10 @@ impl Sc {
         for (b, still) in boards {
             let [wood, _, ink] = board_look(b.r).0; let on = cx.lit(b.r); let [x0, _, _, y1] = b.rect();
             self.keep.push(b.rect());
-            // (darker in an empty room, and by night; its letters are always there to read)
-            self.stamp_lit(still, (0.7 + 0.3 * on) * (1.0 - 0.28 * self.nf));
+            // (darker in an empty room; by night a dark slate, as the walls go dark round it. Its letters stay bright)
+            self.stamp_lit(still, (0.9 + 0.22 * on) * (1.0 - 0.57 * self.nf));
             let here: Vec<usize> = (0..cx.ags.len()).filter(|&i| cx.ats[i].st == St::Parked && cx.ats[i].room == b.r).collect();
-            self.tp(b.x, b.y, b.name, mix(mix(ink, wood, 0.38), ink, on), 0.0);
+            self.tp(b.x, b.y, b.name, mix(mix(ink, wood, 0.16), mix(ink, WHITE, 0.35), on), 0.0);
             if !here.is_empty() && b.n > b.name.chars().count() as i32 { self.tb(b.x + 2 * (b.n - 1), b.y, &here.len().to_string(), mix(ink, WHITE, 0.5), 0.0); }
             for (j, &i) in here.iter().enumerate().take(((2 * b.n + 2) / 3) as usize) { let x = x0 + 3 + 3 * j as i32; let (body, light) = cx.ags[i].hue;
                 self.r(x, y1 - 1, x + 2, y1, light); if self.k == 2 { self.fra(x as f32, y1 as f32 - 0.5, x as f32 + 2.0, y1 as f32, body, 1.0); } }
@@ -110,11 +121,12 @@ impl Sc {
     /// The porch's sign, on the beam over its line: how many need you and the oldest wait. Lit, with the light of
     /// it on the wood and the earth round it, while anyone waits (the one place in the view that shines amber); a
     /// plain dark board that says "all clear" when nobody does. In front of everything: nobody's letter covers it.
-    fn porch_sign(&mut self, rw: &Rw, n: usize, oldest: f64, on: f32) {
+    fn porch_sign(&mut self, rw: &Rw, n: usize, oldest: f64, on: f32, halo: &mut Halo) {
         let Some(q) = rw.room(R::Front) else { return };
         let (long, lx) = (q.x1 - porch_line_x(rw, q) >= 56, porch_line_x(rw, q));
         let cells = if long { 24 } else { 16 };
-        let ly = (q.ceil - 2).div_euclid(4) * 4;
+        // (under the memory vein and its words, over the back row's heads)
+        let ly = ((q.ceil - 2 + 3).div_euclid(4) * 4).max(Self::vein_y(rw) + 8);
         let on = if n > 0 { on.max(0.35) } else { on };
         let say = if n == 0 { "all clear".to_string() } else if long { format!("{n} need you · oldest {}", age_s(oldest)) } else { format!("{n} need you · {}", age_s(oldest)) };
         let len = say.chars().count() as i32; let cells = cells.max(len);
@@ -122,9 +134,8 @@ impl Sc {
         let c = age_c(oldest); let k = self.k; let one = 1.0 / k as f32;
         // the light of it
         let breath = if self.calm { 1.0 } else { 0.9 + 0.1 * (self.t * 1.6).sin() as f32 };
-        if on > 0.01 { const R0: i32 = 13; let (fx0, fx1, fy0, fy1) = (x0 as f32, x1 as f32, y0 as f32, y1 as f32); let a0 = (0.5 - 0.2 * self.nf) * on * breath;
-            self.each((x0 - R0, y0 - R0, x1 + R0, y1 + R0), |p, x, y, _, _| { let dx = (fx0 - x).max(x - fx1).max(0.0); let dy = (fy0 - y).max(y - fy1).max(0.0); let d = dx * dx + dy * dy; if d > (R0 * R0) as f32 || d == 0.0 { return; } let u = 1.0 - d.sqrt() / R0 as f32; let a = a0 * u * u;
-                *p = [(p[0] + c[0] * a).min(255.0), (p[1] + c[1] * a * 0.82).min(255.0), (p[2] + c[2] * a * 0.6).min(255.0)]; }); }
+        if on > 0.01 { halo.fit([x0, y0, x1, y1], k, (self.cv.w, self.cv.h)); let a = (0.5 - 0.2 * self.nf) * on * breath; let add = [c[0] * a, c[1] * a * 0.82, c[2] * a * 0.6]; let (hx0, hy0, hw) = halo.at; let w = self.cv.w as usize;
+            for (j, l) in halo.l.chunks_exact(hw.max(1)).enumerate() { let o = (hy0 + j) * w + hx0; for (p, u) in self.cv.px[o..o + hw].iter_mut().zip(l) { *p = [(p[0] + add[0] * u).min(255.0), (p[1] + add[1] * u).min(255.0), (p[2] + add[2] * u).min(255.0)]; } } }
         // two iron straps up into the earth, the bronze frame, the glass
         let frame = mix(hx(0x2c2420), hx(0x9a5420), on);
         for x in [x0 + 5, x1 - 7] { self.r(x, y0 - 3, x + 2, y0, mix(STEEL[1], INK, 0.3)); self.r(x, y0 - 3, x + 1, y0, STEEL[2]); }
@@ -161,28 +172,6 @@ impl Sc {
         if foot { let m = ((x0 + x1) * 0.5).floor(); self.fra(m - 0.5, y0 - 0.5, m + 1.0, y0, c, a); if self.k == 2 { self.fra(m, y0 - 1.0, m + 0.5, y0 - 0.5, c, a); } }
         if a > 0.5 { self.tb(lx, ly, s, SIGN_INK, 0.0); }
     }
-
-    /// Words on a flat stone in the soil, from the cell at (`lx`, `ly`), a line a row: (word, the px it starts at from
-    /// `lx`, its colour).
-    fn soil_slab(&mut self, lx: i32, ly: i32, cells: i32, lines: &[Vec<(String, i32, Rgb)>]) {
-        let (x0, x1, y0, y1) = (lx - 3, lx + 2 * cells + 3, ly - 1, ly + 4 * lines.len() as i32 + 1); let one = 1.0 / self.k as f32; let (w, h) = ((x1 - x0) as f32, (y1 - y0) as f32);
-        self.each((x0, y0, x1, y1), |p, x, y, gx, gy| {
-            let (u, v) = (x - x0 as f32, y - y0 as f32);
-            // (a stone, not a box: its corners worn round, a chip off its edge here and there)
-            let c = (3.0 - v.min(h - v)).max(0.0) / 3.0; let e = u.min(w - u) - 2.4 * (1.0 - (1.0 - c * c).max(0.0).sqrt());
-            if e < 0.0 { return; }
-            let g = hsh(gx * 3 + 11, gy * 7 + x0); let c = mix(STONE[1], STONE[2], v / h);
-            *p = if v < one { if hsh(gx / 3, x0) > 0.2 { STONE[0] } else { STONE[1] } } else if h - v < one || e < one { STONE[3] } else if g > 0.95 { mix(c, STONE[0], 0.45) } else if g < 0.05 { mix(c, INK, 0.3) } else { c }; });
-        for (j, l) in lines.iter().enumerate() { for (s, dx, c) in l { self.tp(lx + dx, ly + 4 * j as i32, s, *c, 0.0); } }
-        self.keep.push([x0, y0, x1, y1]);
-    }
-    /// One line of them: each word a space after the last.
-    fn soil_words(&mut self, lx: i32, ly: i32, words: &[(&str, Rgb)]) {
-        let mut n = 0; let l = words.iter().map(|(s, c)| { let x = 2 * n; n += s.chars().count() as i32 + 1; (s.to_string(), x, *c) }).collect();
-        self.soil_slab(lx + lx.rem_euclid(2), ly, n - 1, &[l]);
-    }
-    /// The soil band's text row under the turf at `crust`.
-    fn soil_row(crust: i32) -> i32 { (crust + 2 + 3).div_euclid(4) * 4 }
 }
 
 #[cfg(test)]

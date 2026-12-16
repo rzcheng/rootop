@@ -3,7 +3,7 @@
 //! A source says where its logs live, which files to read and how a file is written
 //! (append-only lines, or a whole JSON document rewritten on each update), and turns a line or
 //! document into usage rows. Everything else (finding files, tailing, de-duplication, pacing,
-//! the cache, the summary) is shared. See docs/research/token-usage.md, "Adding an agent".
+//! the cache, the summary) is shared. See docs/tokens.md, "Adding an agent".
 //!
 //! Privacy: sources parse only counters, model, working directory, timestamps and ids. Message
 //! text is never kept, logged or cached.

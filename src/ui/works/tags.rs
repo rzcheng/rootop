@@ -4,7 +4,8 @@
 //! Where they go is worked out a room at a time ([`solve`]): no tag over another, a sign, a ticket
 //! or a face; over the head where there is room, else on the floor's beam under the feet or beside
 //! it; a name is shortened by whole words, never cut; where there is no room for all, the least
-//! useful goes (a sleeper's before a worker's, never the picked one's while it can be helped).
+//! useful goes (a sleeper's before a worker's, never the picked one's while it can be helped). The
+//! porch's line is named whole or not at all: they have their numbers.
 //! It is worked out again only when someone settles or leaves, and then a tag that can stay where
 //! it is does. One that goes, comes or moves fades.
 
@@ -83,7 +84,9 @@ struct Who {
     room: Inside,
     /// its place in the board's agents
     i: usize,
-    /// its ticket is under its feet, and the line short enough for a name under that
+    /// it waits in the porch's line (and is not the picked one)
+    line: bool,
+    /// it is the picked one, with its ticket under its feet: its name can go under that
     low: bool,
     /// what is lost if it has none
     worth: f32,
@@ -101,8 +104,12 @@ struct Map {
 const NEVER: u8 = 1;
 /// a body
 const RATHER_NOT: u8 = 2;
+/// a window worth seeing
+const VIEW: u8 = 8;
 /// close over or under another word
 const CLOSE: u8 = 4;
+/// the cords a board hangs on
+const CORDS: u8 = 16;
 
 impl Map {
     fn mark(&mut self, [x0, y0, x1, y1]: [i32; 4], what: u8) {
@@ -123,7 +130,10 @@ impl Map {
             if q & NEVER != 0 {
                 return None;
             }
-            c += if q & RATHER_NOT != 0 { 2.2 } else { 0.0 } + if q & CLOSE != 0 { 0.8 } else { 0.0 };
+            c += if q & RATHER_NOT != 0 { 2.2 } else { 0.0 }
+                + if q & CLOSE != 0 { 0.8 } else { 0.0 }
+                + if q & CORDS != 0 { 1.4 } else { 0.0 }
+                + if q & VIEW != 0 { 4.0 } else { 0.0 };
         }
         Some(c)
     }
@@ -149,12 +159,17 @@ fn cuts(name: &str, titled: bool) -> Vec<String> {
     v
 }
 
-/// What an agent's tag may say, the best first: the picked one's whole title if it fits.
-fn names(a: &Agent, picked: bool) -> Vec<String> {
+/// What an agent's tag may say, the best first: the picked one's whole title if it fits; of one in
+/// the porch's `line` never one word of several.
+fn names(a: &Agent, picked: bool, line: bool) -> Vec<String> {
     let mut v = cuts(&draw::gist(&a.name), a.titled);
     let whole = draw::terse(&a.name);
     if picked && v[0] != whole {
         v.insert(0, whole);
+    }
+    if line {
+        let full = v[0].clone();
+        v.retain(|s| *s == full || s.contains(' '));
     }
     v
 }
@@ -175,8 +190,8 @@ fn places(map: &Map, q: &Who, was: Option<&Place>) -> Vec<(f32, Place)> {
     let mut v: Vec<(f32, Place)> = vec![];
     for (k, s) in q.names.iter().enumerate() {
         let n = s.chars().count() as i32;
-        // (one word of several says little)
-        let short = 7.0 * k as f32 + if k > 0 && !s.contains(' ') { 8.0 } else { 0.0 };
+        // (one word of several says little: in a full room it is the first to go)
+        let short = 7.0 * k as f32 + if k > 0 && !s.contains(' ') { 18.0 } else { 0.0 };
         let mut add = |c: f32, x0: i32, row: i32, side: Side, foot: i32| {
             if x0 < lo || x0 + n > hi {
                 return;
@@ -224,10 +239,11 @@ fn places(map: &Map, q: &Who, was: Option<&Place>) -> Vec<(f32, Place)> {
             }
         }
         if q.low {
-            // (right under its own ticket, out past the porch's wall if it must)
+            // (the picked one has its brackets: right under its own ticket will do, out past the
+            // porch's wall if it must; anyone else's there would be under two tickets)
             for &x0 in along.iter().chain(&[cx - 1, cx - 2]).filter(|x| **x >= lo) {
                 if let Some(over) = map.cost(x0, n, under + 1) {
-                    v.push((12.0 + off(x0) + short + over, Place { x0, row: under + 1, words: s.clone(), side: Side::Under, foot: under + 1 }));
+                    v.push((40.0 + off(x0) + short + over, Place { x0, row: under + 1, words: s.clone(), side: Side::Under, foot: under + 1 }));
                 }
             }
         }
@@ -342,6 +358,7 @@ fn meet(a: [i32; 4], b: [i32; 4]) -> bool {
 /// The tags over the scene; `p` and `px` are the scene's. Returns what a click picks (absolute
 /// cells): the tags, then the workers themselves.
 pub fn draw(p: &mut Pen, px: &mut Px, f: &Frame, live: &rw::Live, tags: &mut Tags) -> Vec<(Rect, usize)> {
+    let mut lap = rw::Lap::start();
     let (w, h) = (p.area.width as i32, p.area.height as i32);
     let mut hits = vec![];
     let mut bodies = vec![];
@@ -350,7 +367,6 @@ pub fn draw(p: &mut Pen, px: &mut Px, f: &Frame, live: &rw::Live, tags: &mut Tag
     // (the picked one, on its way somewhere: its tag goes along)
     let mut along = None;
     let mut seen = vec![];
-    let line = f.b.agents.iter().filter(|a| a.waiting().is_some()).count();
     for (i, a) in f.b.agents.iter().enumerate() {
         let Some(b) = live.body(&a.id, f.t) else { continue };
         let [x, y, hw, tall] = [b.0, b.1, b.2, b.3].map(|q| q.round() as i32);
@@ -372,7 +388,20 @@ pub fn draw(p: &mut Pen, px: &mut Px, f: &Frame, live: &rw::Live, tags: &mut Tag
         seen.push((x, y, hw, tall, top));
         if picked || !a.name.starts_with('◆') {
             let porch = a.waiting().is_some() && live.in_porch(&a.id, f.t);
-            who.push(Who { low: porch && (picked || line <= 3), id: a.id.clone(), x, y, hw, tall, top, room, worth: worth(a, picked), i, names: vec![] });
+            who.push(Who {
+                line: porch && !picked,
+                low: porch && picked && y >= room.3 - 2,
+                id: a.id.clone(),
+                x,
+                y,
+                hw,
+                tall,
+                top,
+                room,
+                worth: worth(a, picked),
+                i,
+                names: vec![],
+            });
         }
     }
 
@@ -387,12 +416,14 @@ pub fn draw(p: &mut Pen, px: &mut Px, f: &Frame, live: &rw::Live, tags: &mut Tag
     tags.t = Some(f.t);
     if key != tags.key {
         tags.key = key;
-        who.iter_mut().for_each(|q| q.names = names(&f.b.agents[q.i], q.worth >= PICKED));
+        who.iter_mut().for_each(|q| q.names = names(&f.b.agents[q.i], q.worth >= PICKED, q.line));
         let mut map = Map { w, h, cells: vec![0; (w * h) as usize] };
         for &[x0, y0, x1, y1] in &live.keep {
-            map.mark([x0 + 1, y0 + 1, x1 - 1, y1 - 1], NEVER);
-            map.mark([x0 + 1, y0 - 3, x1 - 1, y1], CLOSE);
+            // (down to its foot: a board's pips are there)
+            map.mark([x0 + 1, y0 + 1, x1 - 1, y1], NEVER);
+            map.mark([x0 + 1, y0 - 3, x1 - 1, y0], CORDS);
         }
+        live.glass.iter().for_each(|g| map.mark(*g, VIEW));
         for &(x, y, hw, tall, top) in &seen {
             // the face (lying down, all of it), and what is held up
             let lies = tall < 14;
@@ -409,9 +440,16 @@ pub fn draw(p: &mut Pen, px: &mut Px, f: &Frame, live: &rw::Live, tags: &mut Tag
         rooms.sort_by_key(|r| (r.1, r.0));
         rooms.dedup();
         for r in rooms {
-            let here: Vec<&Who> = who.iter().filter(|q| q.room == r).collect();
-            let had: Vec<Option<&Place>> = here.iter().map(|q| old(&q.id).map(|g| &g.at)).collect();
-            for (q, at) in here.iter().zip(solve(&map, &here, &had)) {
+            let mut here: Vec<&Who> = who.iter().filter(|q| q.room == r).collect();
+            let place = |here: &[&Who]| solve(&map, here, &here.iter().map(|q| old(&q.id).map(|g| &g.at)).collect::<Vec<_>>());
+            let mut got = place(&here);
+            // (the line at the porch is named whole or not at all: each has its number, and the list
+            // says whose it is; two names of six would only look like a choice)
+            if here.iter().zip(&got).any(|(q, at)| q.line && at.is_none()) {
+                here.retain(|q| !q.line);
+                got = place(&here);
+            }
+            for (q, at) in here.iter().zip(got) {
                 let Some(at) = at else { continue };
                 let r = at.rect();
                 map.mark(r, NEVER);
@@ -435,7 +473,7 @@ pub fn draw(p: &mut Pen, px: &mut Px, f: &Frame, live: &rw::Live, tags: &mut Tag
     tags.drawn.clear();
     // the picked one's own, as it walks
     if let Some((i, x, top)) = along {
-        let names = names(&f.b.agents[i], true);
+        let names = names(&f.b.agents[i], true, false);
         let head = (top + 1).div_euclid(4) - 1;
         let free = |r: [i32; 4]| r[0] >= 0 && r[2] <= w * 2 && !live.keep.iter().any(|k| meet(*k, r));
         let tries = names.iter().flat_map(|s| [head, head - 1, head + 1].map(|row| (s, row)));
@@ -464,18 +502,19 @@ pub fn draw(p: &mut Pen, px: &mut Px, f: &Frame, live: &rw::Live, tags: &mut Tag
         g.way = (g.way + if on { step } else { -step }).clamp(0.0, 1.0);
         let come = ((f.t - g.since) / FADE).clamp(0.0, 1.0) as f32;
         let go = g.gone.map_or(1.0, |t0| 1.0 - ((f.t - t0) / FADE).clamp(0.0, 1.0) as f32);
-        let a = g.way * come * go;
-        if a <= 0.02 {
+        let shown = g.way * come * go;
+        if shown <= 0.02 {
             continue;
         }
-        paint(p, px, f, i, g, (a, live.night));
-        if a > 0.5 {
+        paint(p, px, f, i, g, (shown, live.night));
+        if shown > 0.5 {
             hits.push((cell_rect(p, &g.at), i));
             #[cfg(test)]
             tags.drawn.push((g.id.clone(), g.at.words.clone(), g.at.x0, g.at.row, g.at.len()));
         }
     }
     hits.extend(bodies);
+    lap.at("tags");
     hits
 }
 
@@ -483,14 +522,17 @@ fn cell_rect(p: &Pen, at: &Place) -> Rect {
     Rect { x: p.area.x + at.x0 as u16, y: p.area.y + at.row as u16, width: at.len() as u16, height: 1 }
 }
 
-/// One tag, `a` of it showing, `night` how far into the night it is: a dark card with a lit tab and a thin edge in its project's colour;
-/// one that waits on you, and the picked one, on paper.
+/// One tag, `a` of it showing, `night` how far into the night it is: a dark card with a lit tab and
+/// a thin edge in its project's colour; one that waits on you, and the picked one, on paper.
 fn paint(p: &mut Pen, px: &mut Px, f: &Frame, i: usize, g: &Tag, (a, night): (f32, f32)) {
     let ag = &f.b.agents[i];
     let (body, light) = super::hues::pair(ag.hue);
     let picked = f.sel == Some(i);
     let wait = ag.waiting().is_some();
     let paper = picked || wait;
+    // (those of other projects step back while one is in focus)
+    let near = if picked { 1.0 } else { f.near(ag) };
+    let a = a * (0.55 + 0.45 * near);
     let k = px.k;
     let (w, h) = (px.cv.w, px.cv.h);
     // (device px)
@@ -503,7 +545,7 @@ fn paint(p: &mut Pen, px: &mut Px, f: &Frame, i: usize, g: &Tag, (a, night): (f3
     };
     let [x0, y0, x1, y1] = g.at.rect().map(|v| v * k);
     // (they dim with the rooms by night, paper less; what they say does not)
-    let lit = 1.0 - night * if paper { 0.16 } else { 0.32 };
+    let lit = 1.0 - night * if paper { 0.26 } else { 0.42 };
     let dim = |c: Rgb| c.map(|v| v * lit);
     let edge = if wait { draw::age_c(ag.wait_age(f.now)) } else { dim(light) };
     // the string
@@ -538,7 +580,7 @@ fn paint(p: &mut Pen, px: &mut Px, f: &Frame, i: usize, g: &Tag, (a, night): (f3
         } else {
             mix(mix(light, [255.0; 3], 0.4), card, 0.22)
         };
-        p.over(g.at.x0 as u16, g.at.row as u16, &g.at.words, mix(card, ink, (a - 0.45) / 0.55), paper);
+        p.over(g.at.x0 as u16, g.at.row as u16, &g.at.words, mix(card, draw::back(card, ink, near), ((a - 0.45) / 0.55 / (0.2 + 0.8 * near)).min(1.0)), paper);
     }
 }
 

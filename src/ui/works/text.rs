@@ -1,8 +1,10 @@
-//! Below 120×40: the board's answers as plain text. Who needs you (numbered, with the ask), the
-//! quiet problems, everyone as a dot per agent by project, the machine and today's spend.
+//! Below 120×40: the board's answers as plain text. Who needs you (numbered, with the ask), then
+//! everyone else, a line each where there is room (what is wrong or what they do now, for how long,
+//! their context), else the quiet problems and a dot per agent by project; the machine and today.
 
 use super::board::{self, Board, Doing, Prob, Wait};
 use super::draw::{self, AMBER, CHALK, CRASH_T, DIM, FAINT, LIMIT_T, PAGE, PROB_T, SEC, TXT, age_c};
+use super::hues;
 use crate::ui::color::{Rgb, mix};
 use crate::ui::views::Pen;
 use ratatui::layout::Rect;
@@ -22,6 +24,17 @@ pub struct Text<'a> {
     pub show_cost: bool,
     /// "cpu 47% · mem 24.1/36G · …" (empty: unknown)
     pub machine: &'a str,
+    /// the project in focus
+    pub focus: Option<&'a str>,
+    /// the picked one's resume command was just copied
+    pub copied: bool,
+}
+
+impl Text<'_> {
+    /// A colour on `bg`, further back for those out of focus.
+    fn ink(&self, a: &board::Agent, c: Rgb, bg: Rgb) -> Rgb {
+        if self.focus.is_some_and(|p| p != a.project) { draw::back(bg, c, 0.42) } else { c }
+    }
 }
 
 /// The quiet problems as short phrases ("img-lazy limit 14:05").
@@ -47,7 +60,6 @@ pub fn draw(p: &mut Pen, f: &Text) -> Vec<(Rect, usize)> {
     if h == 0 {
         return hits;
     }
-    draw::top_line(p, &f.b.top, f.show_cost, 0, w);
     let bot = h.saturating_sub(if h >= 14 { 1 } else { 0 });
     let b = f.b;
     let mut y = 2u16.min(bot);
@@ -55,7 +67,8 @@ pub fn draw(p: &mut Pen, f: &Text) -> Vec<(Rect, usize)> {
         p.put_bg(1, y, s, c, PAGE, true);
     };
     // what must fit under the tickets: the agents (a row a project) and the focus line
-    let tail = b.groups.len() as u16 + 1 + if f.sel.is_some() { 1 } else { 0 };
+    let pick = if f.sel.is_some() { 2 } else { 0 };
+    let tail = b.groups.len() as u16 + 1 + pick;
     // NEED YOU
     if y < bot {
         if b.tickets.is_empty() {
@@ -71,7 +84,7 @@ pub fn draw(p: &mut Pen, f: &Text) -> Vec<(Rect, usize)> {
             if more && show > 1 && show + 1 > room {
                 show -= 1;
             }
-            let (nw, pw) = if w >= 70 { (14usize, 11usize) } else { (12, 0) };
+            let (nw, pw) = if w >= 70 { (if w >= 96 { 28usize } else { 20 }, 11usize) } else { (16, 0) };
             for (n, &i) in b.tickets.iter().take(show).enumerate() {
                 if y >= bot {
                     break;
@@ -90,15 +103,17 @@ pub fn draw(p: &mut Pen, f: &Text) -> Vec<(Rect, usize)> {
                 };
                 let bg = if f.sel == Some(i) { mix(PAGE, draw::CHALK, 0.10) } else { PAGE };
                 p.put_bg(0, y, &" ".repeat(w as usize), TXT, bg, false);
+                let [ac, hue, tc, dc] = [ac, hues::pair(a.hue).1, TXT, DIM].map(|c| f.ink(a, c, bg));
+                p.put_bg(1, y, "▌", hue, bg, false);
                 let mut x = p.put_bg(2, y, &format!("{}", n + 1), ac, bg, true) + 1;
                 x = p.put_bg(x, y, g, ac, bg, true) + 1;
-                x = p.put_bg(x, y, &draw::pad(&a.name, nw), TXT, bg, false) + 1;
+                x = p.put_bg(x, y, &draw::pad(&draw::terse(&a.name), nw), tc, bg, true) + 1;
                 if pw > 0 {
-                    x = p.put_bg(x, y, &draw::pad(&a.project, pw), DIM, bg, false) + 1;
+                    x = p.put_bg(x, y, &draw::pad(&a.project, pw), dc, bg, false) + 1;
                 }
                 let ages = board::age(age);
                 let aw = w.saturating_sub(x + ages.chars().count() as u16 + 2) as usize;
-                p.put_bg(x, y, &draw::pad(&line, aw), if ask { CHALK } else { SEC }, bg, false);
+                p.put_bg(x, y, &draw::pad(&line, aw), f.ink(a, if ask { CHALK } else { SEC }, bg), bg, false);
                 p.put_bg(w - 1 - ages.chars().count() as u16, y, &ages, ac, bg, false);
                 hits.push((Rect { x: p.area.x, y: p.area.y + y, width: w, height: 1 }, i));
                 y += 1;
@@ -111,9 +126,22 @@ pub fn draw(p: &mut Pen, f: &Text) -> Vec<(Rect, usize)> {
             }
         }
     }
+    // everyone else, a line each, if they all fit
+    let rest: Vec<usize> = board::listed(b, f.focus).into_iter().filter(|q| q.1.is_none()).map(|q| q.0).collect();
+    let lines = w >= 60 && !rest.is_empty() && y + 2 + rest.len() as u16 + pick + 1 < bot;
+    if lines {
+        y += 1;
+        label(p, y, "AGENTS", SEC);
+        y += 1;
+        for &i in &rest {
+            agent_line(p, f, i, y, w);
+            hits.push((Rect { x: p.area.x, y: p.area.y + y, width: w, height: 1 }, i));
+            y += 1;
+        }
+    }
     // QUIET
     let q = quiet(b);
-    if !q.is_empty() && y + 1 + tail < bot {
+    if !lines && !q.is_empty() && y + 1 + tail < bot {
         y += 1;
         label(p, y, "QUIET", PROB_T);
         let mut x = LX;
@@ -131,7 +159,7 @@ pub fn draw(p: &mut Pen, f: &Text) -> Vec<(Rect, usize)> {
         y += 1;
     }
     // AGENTS: a dot per agent, by project
-    if y + 1 < bot && !b.groups.is_empty() {
+    if !lines && y + 1 < bot && !b.groups.is_empty() {
         y += 1;
         label(p, y, "AGENTS", SEC);
         let mut i = 0usize;
@@ -139,7 +167,9 @@ pub fn draw(p: &mut Pen, f: &Text) -> Vec<(Rect, usize)> {
             if y >= bot {
                 break;
             }
-            p.put_bg(LX, y, &draw::pad(&grp.name, 11), DIM, PAGE, false);
+            let near = if f.focus.is_some_and(|p| p != grp.name) { 0.42 } else { 1.0 };
+            p.put_bg(LX - 1, y, "▌", mix(PAGE, hues::pair(grp.hue).1, near), PAGE, false);
+            p.put_bg(LX, y, &draw::pad(&grp.name, 11), mix(PAGE, DIM, near), PAGE, false);
             let mut x = LX + 12;
             let start = i;
             for _ in 0..grp.n {
@@ -152,7 +182,7 @@ pub fn draw(p: &mut Pen, f: &Text) -> Vec<(Rect, usize)> {
                 }
                 let on = draw::lamp_on(a, f.t, f.calm);
                 let c = f.lamps.get(i).copied().unwrap_or_else(|| draw::lamp_c(a, f.now));
-                let c = mix(mix(c, PAGE, 0.6), c, on);
+                let c = f.ink(a, mix(mix(c, PAGE, 0.6), c, on), PAGE);
                 let dot = if a.doing == Doing::Nap { "○" } else { "●" };
                 let picked = f.sel == Some(i);
                 let bg = if picked { mix(PAGE, CHALK, 0.25) } else { PAGE };
@@ -164,29 +194,51 @@ pub fn draw(p: &mut Pen, f: &Text) -> Vec<(Rect, usize)> {
             y += 1;
         }
     }
-    // the picked one, in a line
+    // the picked one, in two lines: who and how it is, then what it asks or said last
     if let Some(i) = f.sel
         && y < bot
     {
         let a = &b.agents[i];
         let ((s, c), _) = draw::status(a, f.now);
+        let room = (w as usize).saturating_sub(40).max(16);
         let mut x = p.put_bg(1, y, "▸", CHALK, PAGE, true) + 1;
-        x = p.put_bg(x, y, &a.name, TXT, PAGE, true) + 2;
-        x = p.put_bg(x, y, &a.project, DIM, PAGE, false) + 2;
+        x = p.put_bg(x, y, draw::pad(&a.name, room).trim_end(), TXT, PAGE, true) + 2;
         x = p.put_bg(x, y, &s, c, PAGE, false) + 2;
         if let Some(c) = a.ctx {
             let cc = if c >= 0.75 { draw::ctx_c(c) } else { SEC };
             x = p.put_bg(x, y, &format!("ctx {:.0}%", c * 100.0), cc, PAGE, false) + 2;
         }
-        let rest = if a.waiting() == Some(Wait::Ask) { board::ask_line(a) } else { a.last_msg.clone().unwrap_or_default() };
-        if !rest.is_empty() && x + 4 < w {
-            p.put_bg(x, y, &draw::pad(&rest, (w - x - 1) as usize), SEC, PAGE, false);
+        let mut more = vec![(a.project.clone(), hues::pair(a.hue).1)];
+        more.extend(a.cost.filter(|_| f.show_cost).map(|c| (format!("≈{}", board::money(c)), DIM)));
+        more.extend(a.branch.clone().map(|b| (b, DIM)));
+        for (s, c) in more {
+            if x + (s.chars().count() as u16) < w {
+                x = p.put_bg(x, y, &s, c, PAGE, false) + 2;
+            }
         }
         y += 1;
+        let rest = match a.waiting() {
+            Some(Wait::Ask) => board::ask_line(a),
+            _ => a.last_msg.clone().unwrap_or_default(),
+        };
+        let keys = if f.copied {
+            "y copied"
+        } else if super::resume::command(&a.provider, &a.id).is_some() {
+            "y copy resume"
+        } else {
+            ""
+        };
+        if y < bot {
+            let room = (w as usize).saturating_sub(3 + keys.len() + 3);
+            p.put_bg(3, y, draw::pad(&rest, room).trim_end(), if a.waiting() == Some(Wait::Ask) { CHALK } else { SEC }, PAGE, false);
+            p.put_bg(w.saturating_sub(keys.len() as u16 + 1), y, keys, if f.copied { draw::CLEAR_T } else { FAINT }, PAGE, false);
+            y += 1;
+        }
     }
     // the machine, then today
     let today = {
-        let mut s = format!("{} tokens", fmt_tok(b.top.tokens));
+        let mut s = if b.top.done > 0 { format!("{} turns done · ", b.top.done) } else { String::new() };
+        s.push_str(&format!("{} tokens", fmt_tok(b.top.tokens)));
         if f.show_cost
             && let Some(c) = b.top.cost_today
         {
@@ -216,6 +268,32 @@ pub fn draw(p: &mut Pen, f: &Text) -> Vec<(Rect, usize)> {
         p.put_bg(1, h - 1, &draw::pad("make the window bigger for the Rootworks (120x38 or more)", w.saturating_sub(2) as usize), FAINT, PAGE, false);
     }
     hits
+}
+
+/// Someone who isn't waiting, on one line: its project's mark, its lamp, what it is on, what it is
+/// at and for how long, its context.
+fn agent_line(p: &mut Pen, f: &Text, i: usize, y: u16, w: u16) {
+    let a = &f.b.agents[i];
+    let bg = if f.sel == Some(i) { mix(PAGE, CHALK, 0.10) } else { PAGE };
+    let quiet = matches!(a.doing, Doing::Idle | Doing::Nap) && a.prob == Prob::None;
+    let lamp = f.lamps.get(i).copied().unwrap_or_else(|| draw::lamp_c(a, f.now));
+    let c = draw::status(a, f.now).0.1;
+    let [hue, lamp, tc, dc, fc, c] = [hues::pair(a.hue).1, lamp, if quiet { DIM } else { SEC }, DIM, FAINT, c].map(|c| f.ink(a, c, bg));
+    p.put_bg(0, y, &" ".repeat(w as usize), TXT, bg, false);
+    p.put_bg(1, y, "▌", hue, bg, false);
+    p.put_bg(4, y, "•", lamp, bg, false);
+    let (nw, pw) = if w >= 96 { (44usize, 13usize) } else { (28, 0) };
+    let mut x = p.put_bg(6, y, &draw::pad(&draw::terse(&a.name), nw), tc, bg, false) + 1;
+    if pw > 0 {
+        x = p.put_bg(x, y, &draw::pad(&a.project, pw), dc, bg, false) + 1;
+    }
+    p.put_bg(x, y, &draw::pad(&board::now_at(a), 14), c, bg, false);
+    let ages = board::age(board::now_for(a, f.now));
+    p.put_bg(w - 8 - ages.chars().count() as u16, y, &ages, fc, bg, false);
+    if let Some(q) = a.ctx {
+        let s = format!("{:.0}%", q * 100.0);
+        p.put_bg(w - 1 - s.len() as u16, y, &s, f.ink(a, if q >= 0.75 { draw::ctx_c(q) } else { FAINT }, bg), bg, false);
+    }
 }
 
 fn fmt_tok(v: u64) -> String {
