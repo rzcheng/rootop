@@ -105,9 +105,8 @@ impl Sc {
         let vx = x1 - 10; self.r(vx, y - 3, vx + 3, y - 1, if m.press == 0 { OLD_BRASS[2] } else if m.press == 1 { hx(0xc07090) } else { ALERT });
         if m.press > 0 { self.puffa(vx + 1, y - 4, 0.0, 0.5 * m.press as f32); self.puffa(vx + 1, y - 4, 0.5, 0.5 * m.press as f32); }
         if m.press == 2 { for x in (x0..x1).step_by(2) { self.pa1(x, y + 3, ALERT, 0.5 + 0.3 * (self.t * 3.0).sin() as f32); } }
-        let s = format!("mem {:.1}/{:.0}G", m.mem, m.mem_tot); let pc = if m.press == 0 { DIM_T } else { ALERT };
-        let lx = (x1 - 2 * s.chars().count() as i32 - 14) / 2 * 2; let ly = self.soil_plate(lx, rw.crust, &s, SEC); if m.press > 0 { self.soil_plate(lx - 20, rw.crust, if m.press == 1 { "squeezed" } else { "pressure!" }, pc); }
-        let _ = ly;
+        let v = format!("{:.1}/{:.0}G", m.mem, m.mem_tot); let mut w = vec![("mem", STONE_T), (v.as_str(), STONE_N)]; if m.press > 0 { w.push((if m.press == 1 { "squeezed" } else { "pressure!" }, ALERT)); }
+        let n: i32 = w.iter().map(|w| w.0.chars().count() as i32 + 1).sum(); self.soil_words((x1 - 2 * n - 12) / 2 * 2, Self::soil_row(rw.crust), &w);
     }
     // ------------------------------------------------------------ network: capsules up and down the periscope room's two tubes (fixed spacing and speed; size = rate)
     fn rw_net(&mut self, cx: &Cx) {
@@ -117,16 +116,9 @@ impl Sc {
         for (x, rate, up) in [(xa, o, true), (xb, i, false)] { if rate < 0.02 { continue; } let sz = ((rate.ln_1p() / 3.0).clamp(0.15, 1.0) * 3.0).round() as i32 + 1; let br = (rate.ln_1p() / 3.0).clamp(0.3, 1.0);
             let span = (ybot - ytop) as f64; let mut j = 0.0; while j < span { let u = (j + self.t * 12.0).rem_euclid(span); let y = if up { ybot as f64 - u } else { ytop as f64 + u } as i32;
                 self.r(x, y, x + 1, y + sz, mix(COPPER[1], COPPER[3], br)); j += 9.0; } }
-        let s = format!("net ↑{:.1} ↓{:.1}MB/s", o, i); let lx = (xa - 6 - 2 * s.chars().count() as i32) / 2 * 2; self.soil_plate(lx, rw.crust, &s, SEC);
-    }
-    /// A label on a riveted plate set in the soil band, on the first text row clear of the turf
-    /// below `crust` (never on the grass): returns the row's y.
-    fn soil_plate(&mut self, lx: i32, crust: i32, s: &str, c: Rgb) -> i32 {
-        let ly = (crust + 2 + 3).div_euclid(4) * 4; let w = 2 * s.chars().count() as i32;
-        let (a, b) = (lx - 2, lx + w + 2);
-        self.r(a, ly - 1, b, ly + 5, hx(0x2a2622)); self.r(a, ly - 1, b, ly, hx(0x4a443c)); self.r(a, ly + 4, b, ly + 5, hx(0x1a1714));
-        for x in [a, b - 1] { self.p1(x, ly + 1, STEEL[2]); }
-        self.tp(lx, ly, s, c, 0.0); ly
+        // (between the periscope's tube and these two: a shorter unit where that is narrow)
+        let n = |u: &str| format!("net ↑{o:.1} ↓{i:.1}{u}").chars().count() as i32; let u = ["MB/s", "M", ""].into_iter().find(|u| xa - 6 - 2 * n(u) >= rw.scope + 6).unwrap_or("");
+        self.soil_words((xa - 4 - 2 * n(u)) / 2 * 2, Self::soil_row(rw.crust), &[("net", STONE_T), (&format!("↑{o:.1}"), STONE_N), (&format!("↓{i:.1}{u}"), STONE_N)]);
     }
     // ------------------------------------------------------------ the flask: today's tokens, fed by the vault
     fn rw_flask(&mut self, cx: &Cx) {
@@ -138,14 +130,16 @@ impl Sc {
         self.ell(fx as f32 + 0.5, fy as f32, r, r * 0.9, &|nx, ny, d, _, _| Some(if d > 0.86 { GLASS_MID } else if ny > lvl { if nx + ny < -0.4 { hx(0x9ae0bc) } else if ny > 0.55 { hx(0x2a6a5a) } else if ny > 0.15 { hx(0x4a9a7a) } else { hx(0x7ac8a0) } } else if nx < -0.4 && ny < -0.2 { mix(GLASS_IN, WHITE, 0.2) } else { GLASS_IN }));
         if f > 0.0 { self.glow(fx as f32 + 0.5, fy as f32 + 2.0, 14.0, hx(0x7ac8a0), 0.10 + 0.08 * f); }
         // today: the total, then each project's share
-        let y_t = ((y0 + 6) / 4) * 4; let mut xx = self.pt_px(x0 + 4, y_t, &m.tok, TXT); xx = self.pt_px(xx + 2, y_t, "tokens", DIM_T); xx = self.pt_px(xx + 2, y_t, &m.usd, SEC); self.pt_px(xx + 2, y_t, "today", FAINT);
+        let y_t = ((y0 + 6) / 4) * 4; let w = |s: &str| 2 * (s.chars().count() as i32 + 1);
+        let mut lines = vec![vec![("tokens".to_string(), 0, STONE_T), (m.tok.clone(), 14, STONE_N), (m.usd.clone(), 14 + w(&m.tok), STONE_N), ("today".to_string(), 14 + w(&m.tok) + w(&m.usd), STONE_T)]];
         let total: f32 = m.usd.trim_start_matches(|c: char| !c.is_ascii_digit()).parse().unwrap_or(0.0);
         let mut projs: Vec<(&str, f32)> = vec![]; for a in cx.ags { if let Some(p) = projs.iter_mut().find(|p| p.0 == a.s.project) { p.1 += a.cost; } else { projs.push((a.s.project, a.cost)); } }
         let sum: f32 = projs.iter().map(|p| p.1).sum();
-        let side = if rwz_mid() { 1 } else { 2 }; projs.sort_by(|a, b| if rwz_mid() { b.1.total_cmp(&a.1) } else { std::cmp::Ordering::Equal });
-        if sum > 0.0 && total > 0.0 && !rwz_mid() { for (j, (p, c)) in projs.iter().enumerate().take(2 * side) { let (col, row) = (j % side, j / side); let px = x0 + 4 + col as i32 * 36; let py = y_t + 4 + row as i32 * 4;
+        if sum > 0.0 && total > 0.0 && !rwz_mid() { for row in projs.chunks(2).take(2) { let mut l = vec![]; for (col, (p, c)) in row.iter().enumerate() {
             let c = c / sum * total; let v = if c >= 10.0 { format!("${c:.0}") } else { format!("${c:.2}") }; let room = 15usize.saturating_sub(v.chars().count()).max(3); let p: String = if p.chars().count() > room { p.chars().take(room - 1).chain(['…']).collect() } else { p.to_string() };
-            let e = self.pt_px(px, py, &p, DIM_T); self.pt_px(e + 2, py, &v, SEC); } }
+            let x = 34 * col as i32; l.push((v, x + w(&p), STONE_N)); l.push((p, x, STONE_T)); } lines.push(l); } }
+        let cells = lines.iter().flatten().map(|l| l.1 / 2 + l.0.chars().count() as i32).max().unwrap_or(0);
+        self.soil_slab(x0 + 4 + (x0 + 4).rem_euclid(2), y_t, cells, &lines);
     }
     // ------------------------------------------------------------ the garden's share: the periscope's head, the vent, the bees
     fn rw_surface(&mut self, cx: &Cx) {

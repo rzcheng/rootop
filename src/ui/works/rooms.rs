@@ -2,7 +2,7 @@
 //! whoever is here, so who is in them is shown without taking any of it:
 //! - a slim list in the sky, a line per session (those waiting on you first), only as tall as it
 //!   needs to be, up to a cap;
-//! - over each worker, what it is on, in two or three words.
+//! - over each worker, what it is on, in two or three words ([`super::tags`]).
 //!
 //! `o`, or a click on "+N more", opens the whole list over the rooms, and closes it again.
 //!
@@ -11,7 +11,6 @@
 
 use super::board::{Agent, Board, Wait};
 use super::draw::{self, Px, pad, terse};
-use super::rw;
 use crate::ui::color::{Rgb, hex, mix};
 use crate::ui::views::Pen;
 use ratatui::layout::Rect;
@@ -21,9 +20,6 @@ pub const ALL: usize = usize::MAX;
 
 const PANEL: Rgb = hex(0x120e0a);
 const EDGE: Rgb = hex(0x7a6c48);
-
-/// A room's inside (standard px: x0, ceiling, x1, floor).
-type Inside = (i32, i32, i32, i32);
 
 /// What one frame needs.
 pub struct Frame<'a> {
@@ -155,7 +151,7 @@ pub fn card_at(w: u16, sky: u16) -> Option<Rect> {
 
 /// Draw the sessions over the scene: `p` and `px` are the scene's (its first row is under the
 /// view's top line). Returns the hit boxes (absolute cells).
-pub fn draw(p: &mut Pen, px: &mut Px, f: &Frame, live: &rw::Live) -> Vec<(Rect, usize)> {
+pub fn draw(p: &mut Pen, px: &mut Px, f: &Frame) -> Vec<(Rect, usize)> {
     let mut hits = vec![];
     let w = p.area.width;
     let all = order(f.b);
@@ -163,7 +159,6 @@ pub fn draw(p: &mut Pen, px: &mut Px, f: &Frame, live: &rw::Live) -> Vec<(Rect, 
         whole(p, px, f, &all, &mut hits);
         return hits;
     }
-    names(p, px, f, live, &mut hits);
     // the corner of the sky
     let abs = |r: Rect, p: &Pen| Rect { x: p.area.x + r.x, y: p.area.y + r.y, ..r };
     let n = all.len() as u16;
@@ -230,124 +225,6 @@ fn whole(p: &mut Pen, px: &mut Px, f: &Frame, all: &[(usize, Option<usize>)], hi
         line(p, f, (x, y, cw - 2), i, num);
         hits.push((Rect { x: p.area.x + x, y: p.area.y + y, width: cw - 1, height: 1 }, i));
     }
-}
-
-/// A name by each worker you can see: over its head, whole where there is room, shorter or a row
-/// higher where a neighbour's is in the way, never over a face.
-fn names(p: &mut Pen, px: &mut Px, f: &Frame, live: &rw::Live, hits: &mut Vec<(Rect, usize)>) {
-    let (w, h) = (p.area.width as i32, p.area.height as i32);
-    let mut taken = vec![false; (w * h) as usize];
-    let mark = |t: &mut Vec<bool>, x0: i32, y: i32, x1: i32| {
-        (x0.max(0)..x1.min(w)).for_each(|x| {
-            if y >= 0 && y < h {
-                t[(y * w + x) as usize] = true
-            }
-        })
-    };
-    for tx in &live.tx {
-        mark(&mut taken, tx.x - 1, tx.y, tx.x + tx.s.chars().count() as i32 + 1);
-    }
-    // (who, its body's middle and foot as drawn, its height, its room's inside)
-    let mut who: Vec<(usize, i32, i32, i32, Inside)> = vec![];
-    let mut bodies = vec![];
-    for (i, a) in f.b.agents.iter().enumerate() {
-        let (Some((x, y, hw, tall)), Some(r)) = (live.body(&a.id, f.t), live.inside(&a.id, f.t)) else { continue };
-        let [x, y, hw, tall] = [x, y, hw, tall].map(|q| q.round() as i32);
-        // its face and crown (lying down, all of it)
-        let lies = tall < 14;
-        for cy in (y - tall + 3).div_euclid(4)..=(y - if lies { 1 } else { 5 }).div_euclid(4) {
-            mark(&mut taken, (x - hw + 2).div_euclid(2), cy, (x + hw).div_euclid(2));
-        }
-        // (in the porch they have their numbers, and the lines in the sky say who they are)
-        let seated = a.waiting().is_some() && live.in_porch(&a.id, f.t);
-        if !seated || f.sel == Some(i) {
-            who.push((i, x, y, tall, r));
-        }
-        // (the worker itself can be clicked; its name first)
-        let (bx, by) = ((x - hw + 2).max(0) / 2, (y - tall).max(0) / 4);
-        let (bw, bh) = if lies { (hw - 1, (y - 1) / 4 - by + 1) } else { (6, 5) };
-        bodies.push((Rect { x: p.area.x + bx as u16, y: p.area.y + by as u16, width: bw as u16, height: bh as u16 }, i));
-    }
-    // those waiting first, then left to right
-    who.sort_by_key(|q| (f.sel != Some(q.0), f.b.agents[q.0].waiting().is_none(), q.4.1, q.1));
-    // the labels so far (first column, row, columns), and the stems from them to their workers
-    let mut put_at: Vec<(i32, i32, i32)> = vec![];
-    let mut stems: Vec<(i32, i32, i32)> = vec![];
-    let busy: Vec<usize> = who.iter().map(|q| who.iter().filter(|o| o.4 == q.4).count()).collect();
-    for ((i, x, y, tall, (rx0, rc, rx1, _)), busy) in who.into_iter().zip(busy) {
-        let a = &f.b.agents[i];
-        let picked = f.sel == Some(i);
-        if !picked && (busy > 3 || a.name.starts_with('◆')) {
-            continue;
-        }
-        let name = if !picked { draw::gist(&a.name) } else { terse(&a.name) };
-        let len = name.chars().count();
-        let head = (y - tall - 1).div_euclid(4) - 1;
-        let (lo, hi) = ((rx0 + 1).div_euclid(2) + 1, rx1.div_euclid(2) - 1);
-        // (a sleeper in its bunk with no room over it: just under it, never across the one above)
-        let (lies, under) = (tall < 14, (y + 4).div_euclid(4));
-        let rows = [head + 1, head, if lies { under } else { head }, head - 1, head - 2];
-        let mut put = None;
-        'fit: for n in [24usize, 18, 14, 11, 8, 6].into_iter().filter(|&n| picked || n >= len.min(18)) {
-            let s = pad(&name, n.min(len));
-            let m = s.chars().count() as i32;
-            for &r in &rows {
-                // (in its room, and over its feet)
-                if r * 4 < rc - 4 || (r * 4 >= y && r != under) {
-                    continue;
-                }
-                // centred, or slid along so it stays near its worker
-                for dx in [0, -1, 1, -2, 2, -3, 3, -5, 5] {
-                    let x0 = ((x.div_euclid(2)) - m / 2).clamp(lo, (hi - m).max(lo)) + dx;
-                    if x0 < lo || x0 + m > hi || (x0 - 1..x0 + m + 1).any(|c| c < 0 || c >= w || taken[(r * w + c) as usize]) {
-                        continue;
-                    }
-                    // (over its own worker, and nothing between the two)
-                    let free = |sx: &i32| {
-                        let c = sx.div_euclid(2);
-                        c >= x0 && c < x0 + m && !put_at.iter().any(|q| q.1 > r && q.1 <= head + 1 && c >= q.0 - 1 && c <= q.0 + q.2)
-                    };
-                    let stem = [x, x + 2, x - 2, x + 4, x - 4].into_iter().find(free);
-                    let over = |q: &(i32, i32, i32)| q.0 >= x0 - 1 && q.0 <= x0 + m && r > q.1 && r <= q.2;
-                    let through = |sx: i32| lies && (r + 1..=head).any(|q| taken[(q * w + sx.div_euclid(2)) as usize]);
-                    if r < y.div_euclid(4) && (stem.is_none_or(through) || stems.iter().any(over)) {
-                        continue;
-                    }
-                    put = Some((x0, r, s, m, stem.unwrap_or(x)));
-                    break 'fit;
-                }
-            }
-        }
-        let Some((x0, r, s, m, sx)) = put else { continue };
-        mark(&mut taken, x0 - 1, r, x0 + m + 1);
-        let k = px.k;
-        put_at.push((x0, r, m));
-        if r <= head && !(lies && picked) {
-            // a thin stem down to its crown (a picked sleeper has its brackets, close under it)
-            stems.push((sx.div_euclid(2), r, head + 1));
-            px.r(sx, (r + 1) * 4, sx + 1, y - tall + 4, draw::LINE);
-        }
-        for py in r * 4 * k..(r + 1) * 4 * k {
-            for qx in (x0 * 2 - 1) * k..((x0 + m) * 2 + 1) * k {
-                if qx >= 0 && py >= 0 && qx < px.cv.w && py < px.cv.h {
-                    let j = (py * px.cv.w + qx) as usize;
-                    // (the picked one's name is a light plate)
-                    px.cv.px[j] = if picked { draw::LINE } else { mix(px.cv.px[j], [10.0, 12.0, 8.0], 0.68) };
-                }
-            }
-        }
-        let wait = a.waiting().is_some();
-        let c = if picked {
-            PANEL
-        } else if wait {
-            draw::age_c(a.wait_age(f.now))
-        } else {
-            draw::TXT
-        };
-        p.over(x0 as u16, r as u16, &s, c, wait || f.sel == Some(i));
-        hits.push((Rect { x: p.area.x + x0 as u16, y: p.area.y + r as u16, width: m as u16, height: 1 }, i));
-    }
-    hits.extend(bodies);
 }
 
 #[cfg(test)]

@@ -137,14 +137,14 @@ impl Sc {
         let (px, py) = (cx1 - 6, ct - 3); let pu = if m.swapping > 0.0 { ((t * 2.5).sin() * 0.5 + 0.5) as f32 } else { 0.3 };
         self.r(px, py, px + 2, ct - 1, WOOD[2]); self.ln((px as f32 + 1.0, py as f32), (px as f32 - 8.0, py as f32 - 1.0 - pu * 3.0), WOOD[3], 0.8);
         if m.swapping > 0.0 { for j in 0..3 { let u = ((t * 1.5) + j as f64 / 3.0).fract() as f32; self.pa1(px + 1, ct + 1 + (u * (lv - ct as f32)) as i32, hx(0xa8e0f0), 0.9); } }
-        self.tp(cx0 - 1, y1 - 4, &format!("swap {:.1}/{:.0}G", m.swap, m.swap_tot), if m.swapping > 0.0 { ALERT } else { SEC }, 0.0);
+        self.soil_words(cx0 - 1, y1 - 4, &[("swap", STONE_T), (&format!("{:.1}/{:.0}G", m.swap, m.swap_tot), if m.swapping > 0.0 { ALERT } else { STONE_N })]);
         // the kilns: the heat in the clay is the core's own load; the fire burns at least as the
         // strain says (ember beds at 0, up into the flues on fire)
         let h = m.heat.clamp(0.0, 3.0);
         for (ci, (kn, &(_, load))) in kilns(rw, m.cores.iter().map(|c| c.0)).iter().zip(&m.cores).enumerate() { self.rw_kiln(kn, load.clamp(0.0, 1.0), load.max(0.25 + 0.25 * h), ci); }
         let fx0 = x0 + if small(rw) { 34 } else { 46 };
-        let s = format!("cpu {:.0}% · load {:.1} · {} procs", m.cpu * 100.0, m.load, m.procs); let c = if m.cpu > 0.75 { ALERT } else { SEC }; self.tp(fx0, y1 - 4, &s, c, 0.0);
-        let np = m.cores.iter().filter(|c| c.0).count(); let pe = if np == m.cores.len() { format!("{np} cores") } else { format!("{np}P {}E", m.cores.len() - np) }; self.tp(fx0 + 2 * s.chars().count() as i32 + 4, y1 - 4, &pe, FAINT, 0.0);
+        let np = m.cores.iter().filter(|c| c.0).count(); let pe = if np == m.cores.len() { format!("{np} cores") } else { format!("{np}P {}E", m.cores.len() - np) };
+        self.soil_words(fx0, y1 - 4, &[("cpu", STONE_T), (&format!("{:.0}%", m.cpu * 100.0), if m.cpu > 0.75 { ALERT } else { STONE_N }), ("load", STONE_T), (&format!("{:.1}", m.load), STONE_N), ("procs", STONE_T), (&m.procs.to_string(), STONE_N), (&pe, STONE_T)]);
     }
 
     /// One kiln alight: the clay hot up to `load`, a fire of `fire` in its mouth.

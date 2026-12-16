@@ -23,6 +23,7 @@ mod draw;
 pub mod hues;
 pub mod layout;
 mod rooms;
+mod tags;
 mod text;
 
 use crate::ui::App;
@@ -65,6 +66,8 @@ pub struct View {
     spots: Vec<rooms::Spot>,
     /// the slim list's height (rows): what it grows from, to, and since when
     list: (f32, f32, f64),
+    /// the names over the workers, between frames
+    tags: tags::Tags,
     /// the Rootworks scene, between frames
     live: rw::Live,
     /// the bare scene stays in `live.cv` after a frame, for a test that looks at it
@@ -91,6 +94,7 @@ impl Default for View {
             all: false,
             spots: vec![],
             list: (0.0, 0.0, f64::NEG_INFINITY),
+            tags: tags::Tags::default(),
             live: rw::Live::default(),
             #[cfg(test)]
             keep: false,
@@ -363,24 +367,11 @@ pub fn draw(p: &mut Pen, inp: &Inputs, v: &mut View) {
         let under_card = |x: i32, y: i32, n: i32| {
             focus.is_some_and(|(_, r, _)| y >= r.y as i32 - 1 && y <= (r.y + r.height) as i32 && x <= (r.x + r.width) as i32 + 2 && x + n >= r.x as i32 - 1)
         };
-        // the scene's words: a dark pill under those that ask for one, the picture showing round
-        // the letters
+        // the scene's words: each on the sign, plate or stone drawn for it (`rw_signs`), the
+        // picture showing round the letters
         for tx in &v.live.tx {
             let n = tx.s.chars().count() as i32;
-            if under_card(tx.x, tx.y, n) {
-                continue;
-            }
-            if tx.pill > 0.0 {
-                for py in tx.y * 4 * k..(tx.y + 1) * 4 * k {
-                    for px in tx.x * 2 * k - k..(tx.x + n) * 2 * k + k {
-                        if px >= 0 && py >= 0 && px < v.art.w && py < v.art.h {
-                            let i = (py * v.art.w + px) as usize;
-                            v.art.px[i] = mix(v.art.px[i], [10.0, 14.0, 8.0], tx.pill);
-                        }
-                    }
-                }
-            }
-            if tx.y >= 0 && tx.x >= 0 && tx.y < ih as i32 {
+            if tx.y >= 0 && tx.x >= 0 && tx.y < ih as i32 && !under_card(tx.x, tx.y, n) {
                 p.over(tx.x as u16, 1 + tx.y as u16, &tx.s, tx.c, tx.bold);
             }
         }
@@ -398,7 +389,14 @@ pub fn draw(p: &mut Pen, inp: &Inputs, v: &mut View) {
         let mut sub = Pen { buf: &mut *p.buf, area: pic, pal: p.pal, fade: p.fade };
         let f = rooms::Frame { b: &b, now, t: inp.t, calm: inp.calm, sel, lamps: &lamp_cols, sky, open: v.all, tall };
         let mut px = draw::Px { cv: &mut v.art, k };
-        let hits = rooms::draw(&mut sub, &mut px, &f, &v.live);
+        // (the names first: the list is over them, and the open one instead of them)
+        let mut hits = if v.all {
+            v.tags.clear();
+            vec![]
+        } else {
+            tags::draw(&mut sub, &mut px, &f, &v.live, &mut v.tags)
+        };
+        hits.extend(rooms::draw(&mut sub, &mut px, &f));
         if let Some((i, r, _)) = focus {
             // (round its body where it is drawn: up in its berth, not at the bunk's foot)
             if let Some((bx, by, hw, tall)) = v.live.body(&b.agents[i].id, inp.t) {
