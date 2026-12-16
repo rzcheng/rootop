@@ -253,6 +253,6 @@ This is the most expensive view: see [what it costs](how-it-works.md#what-it-cos
 - Each room's light is kept too, and worked out again only when something it comes from changes.
 - A frame restores only what the last frame drew over, then draws what moves.
 - Only the cells that changed go to the terminal, as a few small images over the first (`Kitty::patched` in `src/ui/kitty.rs`). A change too faint to see waits for a full pass, at most 48 frames away.
-- Calm mode seats everyone and redraws only when what it shows changes.
+- Calm mode is one still picture. It is drawn again only when what it shows changes, and then nobody else moves: everyone keeps the pose of the same moment. Those at work change rooms at most every 10 seconds, all at once. Who starts to wait, finishes, comes or goes shows at once.
 
 `tools/worksrun.py` measures a running rootop from the terminal's side: CPU, frames, bytes and key response. It runs on macOS only. The `works_bench` test times a frame. [CONTRIBUTING.md](../CONTRIBUTING.md#see-a-frame-without-a-terminal) has the variables that fix the demo's clock, its crowd and its waiters.
