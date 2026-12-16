@@ -15,7 +15,7 @@
 
 use super::board::{self, Board, Doing, Wait};
 use super::draw::Px;
-use super::plaques::{self, Plaque};
+use super::plaques::{self, Dear, Plaque};
 use super::{Inputs, Key, View, hues, rw};
 use crate::ui::views::Pen;
 use ratatui::crossterm::event::KeyCode;
@@ -33,7 +33,7 @@ const DWELL: f64 = 0.25;
 const VISIT: f64 = 7.0;
 const QUIET: f64 = 45.0;
 /// The sky stays at the hour you turned it to this long, then goes back.
-const SKY_STAY: f64 = 6.0;
+const SKY_STAY: f64 = 8.0;
 /// The lamps of a room come back on by themselves.
 const LAMPS_OUT: f64 = 5.0;
 /// How long a duck stays.
@@ -132,12 +132,22 @@ struct Film {
     frames: Vec<Vec<u16>>,
 }
 
-/// The last picture, small, on its white card.
+/// The last picture, small, on its white card (`at`: its cells, once it has a place).
 pub(super) struct Card {
     pub t0: f64,
+    pub at: Option<Rect>,
     pub w: i32,
     pub px: Vec<[f32; 3]>,
     pub film: bool,
+}
+
+/// The plaque that is up: what it is about and since when, what it says, and where it hangs.
+struct Up {
+    what: Thing,
+    at: rw::Place,
+    t0: f64,
+    says: Plaque,
+    spot: plaques::Spot,
 }
 
 /// What is under way (kept on the [`View`]).
@@ -153,6 +163,8 @@ pub struct Play {
     /// rooms whose lamps were flicked: how far out, and when they come back on
     dark_rooms: Vec<(usize, Glide, f64)>,
     asleep: Vec<Snooze>,
+    /// their cups and moons: how much of them is there
+    moons: Vec<(String, Glide)>,
     /// everyone on the last frame, as the list has them
     pub(super) folk: Vec<One>,
     pub(super) find: Option<Find>,
@@ -163,6 +175,10 @@ pub struct Play {
     night: Glide,
     /// the keys' board; the words over the picture
     pub(super) legend: Glide,
+    /// where it hangs, and the plaque; in a picture of so many cells
+    legend_at: Option<Rect>,
+    up: Option<Up>,
+    size: (u16, u16),
     words: Glide,
     /// the scene's boards: away while a picture is taken
     boards: Glide,
@@ -194,12 +210,16 @@ impl Default for Play {
             ducks: 0,
             dark_rooms: vec![],
             asleep: vec![],
+            moons: vec![],
             folk: vec![],
             find: None,
             need: false,
             levels: HashMap::new(),
             night: Glide::at_rest(0.0),
             legend: Glide::at_rest(0.0),
+            legend_at: None,
+            up: None,
+            size: (0, 0),
             words: Glide::at_rest(1.0),
             boards: Glide::at_rest(1.0),
             sky: Glide::at_rest(0.0),
@@ -245,6 +265,11 @@ impl Play {
     pub fn sky_turn(&self, t: f64) -> f64 {
         self.sky.at(t) as f64
     }
+    /// The turn it is on its way to, while it is not the clock's hour: its light goes there
+    /// gradually, what is painted of it (the HD look's) is made for that hour at once.
+    pub fn sky_to(&self, t: f64) -> Option<f64> {
+        (self.sky.to != 0.0 || self.sky.at(t) != 0.0).then_some(self.sky.to as f64)
+    }
     /// How much of the words is there (1 all).
     pub(super) fn words(&self, t: f64) -> f32 {
         self.words.at(t)
@@ -272,8 +297,26 @@ impl Play {
     pub(super) fn left(&self, id: &str) -> Option<f64> {
         self.asleep.iter().find(|s| s.id == id).map(|s| s.until - self.now)
     }
+    /// The cells of what hangs over the scene: the plaque, the board of keys, the last picture.
+    pub(super) fn hung(&self) -> Vec<Rect> {
+        self.up.iter().map(|u| u.spot.rect(u.says.tall())).chain(self.legend_at).chain(self.card.as_ref().and_then(|c| c.at)).collect()
+    }
+    /// Where the workers' names make way (standard px): for a board that hangs there, for the hand
+    /// that pats one of them.
+    pub(super) fn ways(&self, live: &rw::Live, t: f64) -> Vec<[i32; 4]> {
+        let mut v: Vec<[i32; 4]> = self.hung().iter().map(plaques::px_of).collect();
+        for (a, _) in &self.acts {
+            if let Act::Pat(id) = a
+                && let Some((x, y, _, tall)) = live.body(id, t)
+            {
+                let (x, top) = (x as i32, (y - tall) as i32);
+                v.push([x - 6, top - 14, x + 12, top + 2]);
+            }
+        }
+        v
+    }
     /// What has its plaque up: the pinned thing, else what the pointer rests on; and since when.
-    pub(super) fn asked(&self) -> Option<(Thing, rw::Place, f64)> {
+    fn asked(&self) -> Option<(Thing, rw::Place, f64)> {
         let over = self.over.filter(|o| self.t - o.2 >= DWELL && !matches!(o.0, Thing::Bell | Thing::Whistle | Thing::Spring | Thing::Lamp(_)));
         self.pinned.or(over.map(|o| (o.0, o.1, o.2 + DWELL)))
     }
@@ -325,9 +368,7 @@ impl Play {
     /// What the scene acts out this frame.
     pub(super) fn scene(&self, b: &Board, calm: bool) -> rw::Play {
         let mut p = rw::Play { bare: 1.0 - self.words.at(self.t) * self.boards.at(self.t), ..Default::default() };
-        for s in &self.asleep {
-            p.who.push((s.id.clone(), Bit::Cup));
-        }
+        p.who.extend(self.moons.iter().map(|(id, g)| (id.clone(), Bit::Cup(g.at(self.t)))));
         for (a, t0) in &self.acts {
             let (len, still) = a.len();
             let s = if calm { still } else { self.t - t0 } as f32;
@@ -401,7 +442,7 @@ fn small(cv: &crate::ui::canvas::Canvas, wide: i32) -> Card {
         s
     };
     let w = cv.w / d;
-    Card { t0: 0.0, w, px: (0..cv.h / d * w).map(|i| mean(i % w, i / w)).collect(), film: false }
+    Card { t0: 0.0, at: None, w, px: (0..cv.h / d * w).map(|i| mean(i % w, i / w)).collect(), film: false }
 }
 
 /// A colour in 16 bits: a film of the scene is held in little memory.
@@ -506,6 +547,15 @@ pub(super) fn step(v: &mut View, b: &Board, inp: &Inputs) {
         p.levels.entry(a.id.clone()).or_insert(Glide::at_rest(to)).go(to, was, EASE);
     }
     p.levels.retain(|id, _| b.agents.iter().any(|a| &a.id == id));
+    // a moon comes up for whoever is put off, and goes down again when they are back
+    for s in &p.asleep {
+        if !p.moons.iter().any(|m| m.0 == s.id) {
+            p.moons.push((s.id.clone(), Glide::at_rest(0.0)));
+        }
+    }
+    for (id, g) in &mut p.moons {
+        g.go(p.asleep.iter().any(|s| s.id == *id) as i32 as f32, was, EASE);
+    }
     // what goes back by itself
     if p.sky_back.is_nan() {
         p.sky_back = begin + SKY_STAY;
@@ -523,7 +573,8 @@ pub(super) fn step(v: &mut View, b: &Board, inp: &Inputs) {
     }
     // the clock of what just began
     let starts = [&mut p.night, &mut p.legend, &mut p.words, &mut p.boards, &mut p.sky].into_iter().chain(p.levels.values_mut());
-    for g in starts.chain(p.dark_rooms.iter_mut().map(|r| &mut r.1)).filter(|g| g.t0.is_nan()) {
+    let starts = starts.chain(p.dark_rooms.iter_mut().map(|r| &mut r.1)).chain(p.moons.iter_mut().map(|m| &mut m.1));
+    for g in starts.filter(|g| g.t0.is_nan()) {
         // (calm: there at once)
         g.t0 = if inp.calm { f64::NEG_INFINITY } else { begin };
     }
@@ -537,6 +588,7 @@ pub(super) fn step(v: &mut View, b: &Board, inp: &Inputs) {
         p.touched = t;
     }
     p.acts.retain(|(a, t0)| t - t0 < a.len().0);
+    p.moons.retain(|(_, g)| g.to > 0.0 || g.at(t) > 0.0);
     p.dark_rooms.retain(|(_, g, back)| t <= *back || g.at(t) > 0.0);
     if p.card.as_ref().is_some_and(|c| t - c.t0 > plaques::SHOWN) {
         p.card = None;
@@ -773,7 +825,13 @@ fn thing(v: &View, col: u16, row: u16) -> Option<(Thing, rw::Place)> {
     if !within(&r) || v.cover.iter().any(within) {
         return None;
     }
-    v.live.thing_at((col - r.x) as i32 * 2 + 1, (row - r.y) as i32 * 4 + 2)
+    let x = (col - r.x) as i32 * 2;
+    let (what, mut at) = v.live.thing_at(x + 1, (row - r.y) as i32 * 4 + 2)?;
+    // (the vein runs from wall to wall: what it says hangs by where you point)
+    if what == Thing::Vein {
+        (at.0, at.2) = ((x - 3).max(at.0), (x + 5).min(at.2));
+    }
+    Some((what, at))
 }
 
 /// The pointer moved to an absolute cell. True: something else of the scene is under it now.
@@ -974,15 +1032,72 @@ fn says(play: &Play, live: &rw::Live, w: Thing, b: &Board, inp: &Inputs) -> Opti
     })
 }
 
+/// What no board should hide, and how dear it is: who waits on you, then everyone's face, the signs,
+/// the list and the card (`over`, cells of the scene), what is written, the leaflings on their
+/// bench, and whatever else than `what` can be pointed at.
+fn dear(live: &rw::Live, b: &Board, t: f64, over: &[Rect], what: Option<Thing>) -> Vec<Dear> {
+    // (the list, with the ends of its ropes)
+    let mut v: Vec<Dear> = over.iter().map(|r| (plaques::px_of(&Rect { height: r.height + 1, ..*r }), 300.0)).collect();
+    for a in &b.agents {
+        let Some((x, y, hw, tall)) = live.body(&a.id, t) else { continue };
+        let [x0, y0, x1, y1] = [x - hw, y - tall, x + hw, y].map(|q| q.round() as i32);
+        // (its face, with what it has on its head or holds up; its feet matter less)
+        let (face, up) = if a.waiting().is_some() { (2.5 * plaques::FACE, 8) } else { (plaques::FACE, 3) };
+        v.extend([([x0, y0 - up, x1, y1 - 3], face), ([x0, y1 - 3, x1, y1], 12.0)]);
+    }
+    // (the porch's sign is 8 px tall, a ticket 4, a room's board between)
+    let sign = |r: &[i32; 4]| match r[3] - r[1] {
+        8.. => 1.5 * plaques::FACE,
+        ..=4 => 150.0,
+        _ => 40.0,
+    };
+    v.extend(live.keep.iter().map(|r| (*r, sign(r))));
+    v.extend(live.tx.iter().map(|x| ([x.x * 2, x.y * 4, (x.x + x.s.chars().count() as i32) * 2, x.y * 4 + 4], 25.0)));
+    if let Some(s) = &live.life.sky {
+        let y = live.crust_y();
+        v.push(([0, y - 26, s.beds, y - 2], 140.0));
+    }
+    v.extend(live.things().into_iter().filter(|q| Some(q.0) != what).map(|(_, r)| ([r.0, r.1, r.2, r.3], 12.0)));
+    v
+}
+
+/// What hangs over the scene this frame and where, worked out before its words are written so that
+/// none is cut in half. Each keeps its place while it is up.
+pub(super) fn hang(v: &mut View, b: &Board, inp: &Inputs, size: (u16, u16), over: &[Rect]) {
+    let (t, all) = (inp.t, v.all);
+    let (p, live) = (&mut v.play, &v.live);
+    if p.size != size {
+        (p.size, p.up, p.legend_at) = (size, None, None);
+        p.card.iter_mut().for_each(|c| c.at = None);
+    }
+    let was = p.up.take();
+    if let Some((what, at, t0)) = p.asked().filter(|_| !all && p.words(t) >= 1.0)
+        && let Some(says) = says(p, live, what, b, inp)
+    {
+        let was = was.filter(|u| (u.what, u.at) == (what, at));
+        let spot = match &was {
+            Some(u) if u.says.tall() == says.tall() => u.spot,
+            _ => plaques::spot(at, says.tall(), size, &dear(live, b, t, over, Some(what)), was.as_ref().map(|u| u.spot)),
+        };
+        p.up = Some(Up { what, at, t0, says, spot });
+    }
+    if p.legend.to == 0.0 && p.legend.at(t) <= 0.01 {
+        p.legend_at = None;
+    } else if p.legend_at.is_none() {
+        p.legend_at = Some(plaques::legend_at(size, &dear(live, b, t, over, None)));
+    }
+    if let Some(c) = p.card.as_mut().filter(|c| c.at.is_none()) {
+        c.at = Some(plaques::picture_at(c, 1 + inp.hd as i32, size, &dear(live, b, t, over, None)));
+    }
+}
+
 /// The boards that are up over the scene, the pictures and the flash, in the scene's area `p`.
 /// Returns the cells they cover.
-pub(super) fn boards(p: &mut Pen, px: &mut Px, play: &Play, live: &rw::Live, b: &Board, inp: &Inputs, (sky, card): (u16, Option<Rect>)) -> Vec<Rect> {
+pub(super) fn boards(p: &mut Pen, px: &mut Px, play: &Play, b: &Board, inp: &Inputs, (sky, card): (u16, Option<Rect>)) -> Vec<Rect> {
     let (t, w, h) = (inp.t, p.area.width, p.area.height);
     let mut cover = vec![];
-    if let Some((what, at, t0)) = play.asked().filter(|_| play.words(t) >= 1.0)
-        && let Some(s) = says(play, live, what, b, inp)
-    {
-        cover.push(plaques::plaque(p, px, &s, at, plaques::plaque_at(t, t0, inp.calm)));
+    if let Some(u) = &play.up {
+        cover.push(plaques::plaque(p, px, &u.says, u.at, u.spot, plaques::plaque_at(t, u.t0, inp.calm)));
     }
     if let Some(f) = &play.find {
         cover.push(plaques::find(p, px, f, &play.folk, b, (inp.feed.now, t, inp.calm), plaques::find_at(w, h, sky)));
@@ -993,11 +1108,12 @@ pub(super) fn boards(p: &mut Pen, px: &mut Px, play: &Play, live: &rw::Live, b: 
         plaques::sundial(p, px, (8, card.map_or(0, |r| r.y + r.height + 1)), inp.hour, inp.hour - turn, (turn.abs() as f32 * 2.5).min(1.0));
     }
     if let Some(c) = &play.card {
-        plaques::picture(px, c, t, inp.calm, sky);
+        plaques::picture(px, c, t, inp.calm);
     }
     let open = play.legend.at(t);
-    if open > 0.01 {
-        cover.push(plaques::legend(p, px, open, sky));
+    if let Some(r) = play.legend_at.filter(|_| open > 0.01) {
+        plaques::legend(p, px, open, r);
+        cover.push(r);
     }
     if !inp.calm {
         plaques::flash(px, t - play.flash);

@@ -388,7 +388,6 @@ impl Live {
         match sim.kind(a.room, a.spot) { Seat::Bunk(up) if a.st == St::Parked => Some(up), _ => None }
     }
     /// Where the soil starts (standard px of the scene).
-    #[cfg(test)]
     pub fn crust_y(&self) -> i32 { self.rw.as_ref().map_or(0, |r| r.crust) }
     /// Whether `id` is in its place in the porch.
     pub fn in_porch(&self, id: &str, t: f64) -> bool {
@@ -402,7 +401,8 @@ impl Live {
         Some((q.x0 + 3, q.ceil + 3, q.x1 - 3, q.fy))
     }
     /// Start the walking world over, everyone in their place (where they already are, if they
-    /// were placed before: nobody jumps; `snap`, calm: the porch straight into ticket order).
+    /// were placed before: nobody jumps; `snap`, calm: where they belong by now, and the porch
+    /// straight into ticket order).
     fn rebuild(&mut self, t: f64, snap: bool) {
         let rw = self.rw.as_ref().unwrap();
         let old = self.sim.take();
@@ -413,7 +413,8 @@ impl Live {
             q.push(Who { id: intern(&self.ids[i]), start: Ev { t: t - 1000.0, room: Some(room), pour: false, act: p.act, ac: p.ac }, evs: vec![] });
             keep.push(old.as_ref().and_then(|s| {
                 let a = s.at(i, t);
-                (a.st == St::Parked).then_some((a.room, a.spot))
+                let stays = !snap || a.room == room || s.q[i].start.room == Some(room);
+                (a.st == St::Parked && stays).then_some((a.room, a.spot))
             }));
         }
         let mut sim = Sim::new(rw.world(), q);
@@ -425,7 +426,8 @@ impl Live {
                 }
             }
         }
-        // anyone pushed out of a place someone kept: a free one in the same room
+        // anyone pushed out of a place someone kept: a free one in the same room, or in the next
+        // it would go to (not up the hatch while there is one)
         for i in 0..sim.q.len() {
             let mine = (sim.asg[i][0].1, sim.asg[i][0].2);
             if keep[i] == Some(mine) {
@@ -433,10 +435,9 @@ impl Live {
             }
             let clash = (0..sim.q.len()).any(|j| j != i && (sim.asg[j][0].1, sim.asg[j][0].2) == mine);
             if clash {
-                let r = mine.0;
-                let cap = *sim.w.cap.get(&r).unwrap_or(&0);
-                let free = (0..cap).find(|&s| (0..sim.q.len()).all(|j| (sim.asg[j][0].1, sim.asg[j][0].2) != (r, s)));
-                sim.asg[i] = vec![(f64::MIN, if free.is_some() { r } else { R::Out }, free.unwrap_or(0))];
+                let st = sim.q[i].start;
+                let (r, s) = sim.assign(i, mine.0, st.act, st.ac, t).unwrap_or((R::Out, 0));
+                sim.asg[i] = vec![(f64::MIN, r, s)];
             }
         }
         // the porch in ticket order, straight away for whoever had no place yet

@@ -1857,6 +1857,10 @@ pub fn snapshot_png(cfg: Config, view: usize, cols: u16, rows: u16, path: &str) 
     if let Ok(k) = std::env::var("ROOTOP_SNAP_WORKS") {
         works::script(&mut app.works, &k);
         term.draw(|f| views::draw(f, &mut app)).unwrap();
+        // (the HD sky fades to an hour it is turned to; a still has it there)
+        if app.works.play.sky_turn(app.t) != 0.0 {
+            app.hd.fresh();
+        }
     }
     let audit = std::env::var("ROOTOP_SNAP_AUDIT").is_ok();
     if audit {

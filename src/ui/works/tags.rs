@@ -587,6 +587,8 @@ pub fn draw(p: &mut Pen, px: &mut Px, f: &Frame, live: &rw::Live, tags: &mut Tag
             tags.drawn.push((g.id.clone(), g.at.words.clone(), g.at.x0, g.at.row, g.at.len()));
         }
     }
+    // (and a board that hangs there, or a hand that pats someone)
+    walkers.extend(f.play.ways(live, f.t));
     // (the tickets of those walking to the porch, too)
     walkers.extend(live.tx.iter().map(|t| [t.x * 2, t.y * 4, (t.x + t.s.chars().count() as i32) * 2, t.y * 4 + 4]));
     for g in &mut tags.on {

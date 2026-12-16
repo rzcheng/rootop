@@ -8,8 +8,8 @@ pub(crate) enum Bit {
     Wave(f32),
     /// a hand pats its head
     Pat(f32),
-    /// put off for a while: it has a cup of something hot, and a small moon
-    Cup,
+    /// put off for a while: it has a cup of something hot and a small moon, so much of them (0..1)
+    Cup(f32),
 }
 /// What a thing in the scene does, and how long ago it began (seconds).
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -42,15 +42,16 @@ impl Play {
     /// the same, by the workers' places in the scene
     fn cast(&self, ids: &[String], rw: &Rw) -> Acting {
         if self.who.is_empty() && self.shows.is_empty() { return Acting::default(); }
-        let mut bits = vec![None; ids.len()];
-        for (id, b) in &self.who { if let Some(i) = ids.iter().position(|x| x == id) { bits[i] = Some(*b); } }
+        // (a pat does not take its cup away)
+        let (mut bits, mut moons) = (vec![None; ids.len()], vec![None; ids.len()]);
+        for (id, b) in &self.who { if let Some(i) = ids.iter().position(|x| x == id) { if let Bit::Cup(v) = b { moons[i] = Some(*v); } else { bits[i] = Some(*b); } } }
         let blow = self.shows.iter().find_map(|s| if let Show::Whistle(u) = s { whistle_at(rw).map(|(x, y)| (x, y, *u)) } else { None });
-        Acting { bits, shows: self.shows.clone(), blow }
+        Acting { bits, moons, shows: self.shows.clone(), blow }
     }
 }
 /// [`Play`] as the drawing reads it.
 #[derive(Clone, Default)]
-struct Acting { bits: Vec<Option<Bit>>, shows: Vec<Show>, /** the whistle: where it is, and how long ago it blew */ blow: Option<(f32, f32, f32)> }
+struct Acting { bits: Vec<Option<Bit>>, /** who is put off, and how much of its moon is up */ moons: Vec<Option<f32>>, shows: Vec<Show>, /** the whistle: where it is, and how long ago it blew */ blow: Option<(f32, f32, f32)> }
 
 /// how fast the whistle goes through the rooms (std px a second)
 const SOUND: f32 = 150.0;
@@ -69,8 +70,8 @@ const HAND: [Pixels; 2] = [
     &["...............ssS", "..............ssSS", ".............ssSS.", "............cccC..", ".......hwwwwwwg...", "....hhwwwwwwwwwg..", "..hwwwwwwwwwwwwg..", ".hwwwwwwwwwwwwwg..", ".wwwdwwwwwwwwwwg..", "hwwdwwwdwwwwwwwg..", "wwgdwwwdwwwdwwg...", ".g.hwwgdwwwdwwg...", "...wwg.dwwg.wwg...", "....g...wg..wg....", ".........g........"],
 ];
 const HEART: [Pixels; 2] = [&["a.a", "aab", ".b."], &[".aa.bb.", "awaabbb", "aaaaabb", ".aaabb.", "..abb..", "...b..."]];
-/// the moon of one that is put off
-const SLIVER: [Pixels; 2] = [&[".ab", "ab.", "ab.", ".bb"], &["..aab.", ".aab..", "aab...", "aab...", "aaab.b", ".aaabb", "..bb.."]];
+/// the moon of one that is put off, with a star, on a round of night sky
+const MOON: [Pixels; 2] = [&["..nnn..", ".nannn.", "naannsn", "naannnn", "naaannn", ".naaab.", "..nnn.."], &["....nnnn....", "..nnnnnnnn..", ".nnaannnnnn.", ".naabnnnnnn.", "nnaannnnsnnn", "naaannnsssnn", "naaabnnnsnnn", "nnaaabnnnnnn", ".naaaabbbnn.", ".nnnaaaabnn.", "..nnnnnnnn..", "....nnnn...."]];
 const CUP: [Pixels; 2] = [&["wkw.", "wwwg", "bbb."], &["wkkkkw..", "wwwwwwgg", "wbbbbw.g", "wwwwwwgg", ".wwwwg..", "gggggggg"]];
 /// a duck, looking right; what the seventh one wears
 const DUCK: [Pixels; 2] = [&["...ll..", "...leo.", "l..ll..", "llllbb.", ".lbblb.", "..bbb.."], &["......llll...", ".....lwllll..", ".....lllell..", ".....lllllooo", ".....llllloO.", ".l....lllb...", ".ll..lllllb..", "llllllllllbb.", "lllbbbblllbb.", ".llbllllblbb.", ".bllbbbbllb..", "..bbbbbbbb..."]];
@@ -86,7 +87,7 @@ impl Sc {
     }
     fn bit(&self, i: usize) -> Option<Bit> { self.play.bits.get(i).copied().flatten() }
     /// whether worker `i` was put off (it was not answered)
-    fn put_off(&self, i: usize) -> bool { self.bit(i) == Some(Bit::Cup) }
+    fn put_off(&self, i: usize) -> bool { self.play.moons.get(i).is_some_and(|m| m.is_some()) }
 
     /// The pose a worker is about to be drawn in, with what it does for you in it. Its feet stay
     /// in their place: it only goes up and down.
@@ -141,11 +142,13 @@ impl Sc {
             Show::Bell(u) => if let Some(q) = cx.rw.room(R::Front) { let (x, y) = bell_at(q); for j in 0..4 { self.ring_out((x, y), (u - 0.16 * j as f32) * 34.0, 44.0, 0.75, (q.x0 + 2, q.ceil + 2, q.x1 - 2, q.fy), 1.0); } },
             Show::Whistle(u) => self.blast(cx, u),
             Show::Stoke(i, u) => self.stoke(cx, i, u),
-            Show::Duck(n, u, left) => if let Some(q) = cx.rw.room(R::Lounge) { self.a_duck(q, n, u, left); },
-            Show::Dark(..) => {}
+            Show::Duck(..) | Show::Dark(..) => {}
         } }
-        for i in 0..self.play.bits.len() { let (Some(b), Some((x, y, lie))) = (self.play.bits[i], self.head_at(cx, i)) else { continue };
-            match b { Bit::Pat(s) => self.patted(cx, i, s, (x, y, lie)), Bit::Cup => self.cup_and_moon(cx, i, (x, y, lie)), Bit::Wave(_) => {} } }
+        // (the ducks of the far row first)
+        if let Some(q) = cx.rw.room(R::Lounge) { for far in [true, false] { for s in self.play.shows.clone() { if let Show::Duck(n, u, left) = s && duck_place(n).1 == far { self.a_duck(q, n, u, left); } } } }
+        for i in 0..self.play.bits.len() { let Some(at) = self.head_at(cx, i) else { continue };
+            if let Some(v) = self.play.moons[i] { self.cup_and_moon(cx, i, at, v); }
+            if let Some(Bit::Pat(s)) = self.play.bits[i] { self.patted(cx, i, s, at); } }
     }
 
     /// Sound, going out from a point: a thin broken ring `r` across, gone at `far`.
@@ -180,7 +183,8 @@ impl Sc {
             self.fra(lx - w / 2.0, ly - h / 2.0, lx + w / 2.0, ly + h / 2.0 + one, hx(0x8a6a58), 1.0); self.fra(lx - w / 2.0, ly - h / 2.0, lx + w / 2.0, ly - h / 2.0 + one, hx(0xb89484), 1.0); return; }
         let v = s - 0.5; let leap = swell(v, Play::STOKE - 0.5, 0.12, 1.2);
         self.each((kn.x, kn.foot - kn.open, kn.x + kn.w, kn.foot), |p, px, py, _, _| { if kn.in_mouth(px, py, 0.0) <= 1.0 { let up = (foot - py) / open; let f = leap * (1.15 - up + 0.25 * (px * 2.0 + v * 22.0).sin()).clamp(0.0, 1.0); *p = mix(*p, if f > 0.75 { hx(0xffeee8) } else if f > 0.4 { hx(0xff8a90) } else { hx(0xd03c58) }, f * 0.9); } });
-        self.glow(x, foot - open * 0.5, 13.0, hx(0xe0607a), 0.34 * leap);
+        // (its light on the brick round it, thinning out to nothing)
+        let (my, r) = (foot - open * 0.5, 14.0); self.each(((x - r) as i32, (my - r) as i32, (x + r) as i32 + 1, kn.foot), |p, px, py, _, _| { let u = 1.0 - (px - x).hypot(py - my) / r; if u > 0.0 { let a = 0.38 * leap * u * u; *p = [p[0] + 224.0 * a, p[1] + 96.0 * a, p[2] + 122.0 * a].map(|v| v.min(255.0)); } });
         for j in 0..14 { let w = v / (0.7 + 0.6 * hsh(j, 621)); if w >= 1.0 { continue; }
             let (from, vx, vy) = if j % 3 == 0 { (kn.top as f32, (hsh(j, 622) - 0.5) * 8.0, 9.0) } else { (foot - open * 0.6, (hsh(j, 622) - 0.5) * 26.0, 13.0 * hsh(j, 623) + 5.0) };
             let (px, py) = (x + vx * w, from - vy * w * (2.0 - w * 1.3)); self.fpa(px, py, mix(hx(0xfff0ec), hx(0xe0506a), w), 1.0 - w * w); }
@@ -191,10 +195,10 @@ impl Sc {
         const COAT: [(u32, u32); 6] = [(0xd8e4ea, 0xf8fcff), (0x5aa8a0, 0x8ad8cc), (0xa888c8, 0xd0b4ec), (0x6a92c8, 0x9cc0f0), (0xd08aa4, 0xf4b8cc), (0x7ab07a, 0xa8dca0)];
         let (x0, x1, f) = (q.x0 as f32 + 8.0, q.x1 as f32 - 12.0, q.fy as f32); let one = 1.0 / self.k as f32; let king = n % 7 == 6;
         let (body, light) = if king { (hx(0x5a4a86), hx(0x8474b8)) } else { let c = COAT[(n % 7) as usize]; (hx(c.0), hx(c.1)) };
-        // each in its own stretch of the water, drifting
-        let home = x0 + (x1 - x0) * ((n as f32 * 0.382 + 0.30).fract() * 0.9 + 0.05);
+        // each in its own stretch of the water, drifting a little; every other one further out
+        let (at, far) = duck_place(n); let home = x0 + (x1 - x0) * at; let f = if far { f - 1.5 } else { f };
         let drop = 0.8; let wet = (s - drop).max(0.0); let side = if hsh(n, 631) > 0.5 { 1.0 } else { -1.0 };
-        let sway = (wet * 0.22).sin(); let x = (home + side * 7.0 * sway).clamp(x0, x1); let line = f - 1.0;
+        let sway = (wet * 0.22).sin(); let x = (home + side * 0.03 * (x1 - x0) * sway).clamp(x0, x1); let line = f - 1.0;
         let y = if s < drop { let u = s / drop; let a = q.ceil as f32 + 6.0; a + (line - a) * u * u } else { let dip = (-wet * 2.6).exp() * (wet * 9.0).cos() * 1.6; line + dip - if (wet * 1.1 + n as f32).sin() > 0.35 { one } else { 0.0 } };
         let gone = (1.0 - left / 1.1).clamp(0.0, 1.0); let y = y + 6.0 * gone * gone;
         let back = (wet * 0.22).cos() * side < 0.0; let bx = (x / one).floor() * one;
@@ -224,16 +228,21 @@ impl Sc {
         let u = (s - 0.95) / 1.2; if (0.0..1.0).contains(&u) { let a = (u * 6.0).min(1.0) * (1.0 - u).min(0.35) / 0.35; self.pixels(HEART, (x + 6.0 + (u * 5.0).sin() * 0.8, y + 1.0 - 7.0 * sstep(u)), a, &[('a', hx(0xf090b4)), ('b', hx(0xc45c8c)), ('w', hx(0xffe4ee))]); }
     }
 
-    /// Put off: a cup that steams by its side, and a thin moon over its shoulder.
-    fn cup_and_moon(&mut self, cx: &Cx, i: usize, (x, y, lie): (f32, f32, f32)) {
+    /// Put off: a moon over its shoulder, `v` of it, and a cup that steams by its side. Neither while it still
+    /// stands in the porch's line, where they would be over a neighbour.
+    fn cup_and_moon(&mut self, cx: &Cx, i: usize, (x, y, lie): (f32, f32, f32), v: f32) {
         let a = &cx.ats[i]; let t = self.t as f32; let bob = if self.calm { 0.0 } else { (t * 1.1).sin() * 0.5 };
-        let moon = [('a', hx(0xdce8ff)), ('b', hx(0x8ea8dc))]; self.glow(x - 8.0, y + 2.0 + bob, 5.0, hx(0x9cb8f0), 0.16); self.pixels(SLIVER, (x - 9.5, y + 0.5 + bob), 0.95, &moon);
-        if a.st != St::Parked || lie > 0.5 { return; }
-        // (in the water the cup floats on its saucer)
-        let (cxx, cy) = (x + 5.0, y + 11.0 - if self.k == 2 { 0.0 } else { 0.5 }); self.pixels(CUP, (cxx, cy), 1.0, &[('w', hx(0xe8ecf4)), ('g', hx(0x98a0b8)), ('b', hx(0x6a8cc8)), ('k', hx(0x4a3840))]);
-        for j in 0..3 { let u = if self.calm { 0.2 + 0.25 * j as f32 } else { (t * 0.45 + j as f32 / 3.0).fract() }; self.fpa(cxx + 1.5 + (u * 6.0 + j as f32 * 2.0).sin() * 0.8, cy - 0.5 - 5.0 * u, hx(0xf0f4f8), 0.6 * (1.0 - u) * (u * 5.0).min(1.0)); }
+        let v = if a.st == St::Parked && a.room == R::Front { v * (1.0 - a.grip) } else { v }; if v <= 0.0 { return; }
+        self.pixels(MOON, (x - 12.5, y - 2.0 + bob), v, &[('a', hx(0xf6f4ea)), ('b', hx(0xb0bae6)), ('n', hx(0x1c2450)), ('s', hx(0xc4d4ff))]);
+        if a.st != St::Parked || a.room == R::Front || lie > 0.5 { return; }
+        // (in the water the cup floats on its saucer; it has it once it has settled)
+        let v = v * a.grip; let (cxx, cy) = (x + 5.0, y + 11.0 - if self.k == 2 { 0.0 } else { 0.5 }); self.pixels(CUP, (cxx, cy), v, &[('w', hx(0xe8ecf4)), ('g', hx(0x98a0b8)), ('b', hx(0x6a8cc8)), ('k', hx(0x4a3840))]);
+        for j in 0..3 { let u = if self.calm { 0.2 + 0.25 * j as f32 } else { (t * 0.45 + j as f32 / 3.0).fract() }; self.fpa(cxx + 1.5 + (u * 6.0 + j as f32 * 2.0).sin() * 0.8, cy - 0.5 - 5.0 * u, hx(0xf0f4f8), 0.6 * v * (1.0 - u) * (u * 5.0).min(1.0)); }
     }
 }
+/// where in the water duck `n` is, from the one wall to the other (0..1), and whether it is in the far row: seven
+/// places, so no two are in one
+fn duck_place(n: i32) -> (f32, bool) { let i = [3, 5, 1, 4, 2, 6, 0][n.rem_euclid(7) as usize]; (i as f32 / 6.0 * 0.94 + 0.03, i % 2 == 1) }
 /// how far down the patting hand is (0 off, 1 on the head): three pats
 fn pat_down(s: f32) -> f32 { let u = (s - 0.22) / 0.42; if (0.0..3.0).contains(&u) { (u.fract() * std::f32::consts::PI).sin().powf(0.8) } else { 0.0 } }
 
@@ -327,7 +336,13 @@ mod play_tests {
 
     #[test]
     fn patterns_are_whole() {
-        for two in [HAND, HEART, SLIVER, CUP, DUCK, CROWN] { for p in two { assert!(p.iter().all(|r| r.len() == p[0].len()), "{p:?}"); } }
+        for two in [HAND, HEART, MOON, CUP, DUCK, CROWN] { for p in two { assert!(p.iter().all(|r| r.len() == p[0].len()), "{p:?}"); } }
+    }
+
+    #[test]
+    fn seven_ducks_have_a_place_each() {
+        let mut v: Vec<(f32, bool)> = (0..7).map(duck_place).collect(); v.sort_by(|a, b| a.0.total_cmp(&b.0));
+        assert!(v.windows(2).all(|w| w[1].0 - w[0].0 > 0.15 && w[0].1 != w[1].1), "in two rows, none behind another: {v:?}");
     }
 
     /// Nobody jumps: what the bell, the whistle and a pat add to a pose starts and ends at
