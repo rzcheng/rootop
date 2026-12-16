@@ -184,6 +184,54 @@ fn live_agents(b: &Board, f: &Feed, now: f64, t: f64) -> Vec<rw::LiveAg> {
         .collect()
 }
 
+/// Today for the still under the rooms: its tokens by the hour, and each project's share of them.
+/// The hours' sums are the page's; whose they are comes from the listed sessions' timelines (what
+/// nobody listed spent has no owner). `hour`: the local time.
+fn live_day(b: &Board, f: &Feed, hour: f64) -> rw::LiveDay {
+    let p = f.page;
+    let today = crate::tokens::util::Days::new().of(f.now);
+    let mut d = rw::LiveDay { now: hour as f32, rate: b.top.rate, ..Default::default() };
+    // (the page was built on the last change: past midnight its last day is yesterday)
+    let Some(hours) = p.hours.last().filter(|_| p.today == today) else { return d };
+    let top = hours.iter().copied().max().unwrap_or(0);
+    d.peak = draw::short_tokens(top);
+    // what each hour usually has: its mean over the days before that had any work
+    let before: Vec<&[u64; 24]> = p.hours[..p.hours.len() - 1].iter().filter(|h| h.iter().any(|&t| t > 0)).collect();
+    let often: [f32; 24] = std::array::from_fn(|h| before.iter().map(|d| d[h] as f32).sum::<f32>() / before.len().max(1) as f32);
+    let most = often.iter().copied().fold(top.max(1) as f32, f32::max);
+    d.usual = p.day.usual as f32 / p.daily.iter().copied().max().unwrap_or(0).max(b.top.tokens).max(1) as f32;
+    let mut whose: Vec<(&str, [f32; 24])> = vec![];
+    let start = crate::tokens::page::day_start(today, f.now);
+    for s in p.sess.iter().filter(|s| s.last >= start) {
+        for (i, slot) in s.tl.s.iter().enumerate().filter(|(_, s)| s.work > 0) {
+            let h = (s.tl.t0 + (i as f64 + 0.5) * s.tl.w - start) / 3600.0;
+            if !(0.0..24.0).contains(&h) {
+                continue;
+            }
+            let k = whose.iter().position(|w| w.0 == s.project).unwrap_or_else(|| {
+                whose.push((&s.project, [0.0; 24]));
+                whose.len() - 1
+            });
+            whose[k].1[h as usize] += slot.work as f32;
+        }
+    }
+    let sum = |w: &[f32; 24]| w.iter().sum::<f32>();
+    whose.sort_by(|a, b| sum(&b.1).total_cmp(&sum(&a.1)).then(a.0.cmp(b.0)));
+    whose.truncate(rw::LiveDay::WHO);
+    let total: f32 = hours.iter().map(|&h| h as f32).sum::<f32>().max(1.0);
+    for h in 0..24 {
+        d.hours[h] = hours[h] as f32 / most;
+        d.often[h] = often[h] / most;
+    }
+    for (name, by) in &whose {
+        // a project that is not on the board has the colour it would get there
+        let hue = b.groups.iter().find(|g| &g.name == name).map_or_else(|| hues::own(name), |g| g.hue);
+        let part: [f32; 24] = std::array::from_fn(|h| (by[h] / (hours[h] as f32).max(1.0)).min(1.0));
+        d.who.push(rw::DayOf { name: name.to_string(), hue: hues::pair(hue), tok: draw::short_tokens(sum(by) as u64), all: (sum(by) / total).min(1.0), part });
+    }
+    d
+}
+
 /// The machine as the scene needs it (today's tokens and spend come from the board).
 pub fn live_mach(s: &crate::collect::Snapshot, heat: f32) -> rw::LiveMach {
     let g = |b: u64| b as f32 / (1u64 << 30) as f32;
@@ -231,7 +279,11 @@ pub fn demo_mach(t: f64, heat: f32) -> rw::LiveMach {
         parts: [9.0 + 9.0 * base, 4.1, 3.4, 1.5 + 1.0 * base],
         swap: 0.6 + 2.0 * base,
         swap_tot: 4.0,
-        gpu: 0.1 + 0.6 * base,
+        gpu: (0.1 + 0.6 * base + 0.12 * (t * 0.21).sin() as f32).clamp(0.0, 1.0),
+        net: 0.6 + 2.0 * base + 0.5 * (t * 0.31).sin() as f32,
+        net_in: 1.4 + 5.0 * base + 1.1 * (t * 0.23 + 2.0).sin() as f32,
+        press: (h > 2.3) as u8 + (h > 2.85) as u8,
+        swapping: (h > 2.3) as u8 as f32,
         heat: h,
         procs: 480 + (300.0 * base) as u32,
         ..Default::default()
@@ -316,6 +368,7 @@ pub fn draw(p: &mut Pen, inp: &Inputs, v: &mut View) {
         m.usd = b.top.cost_today.map_or(String::new(), board::money);
         let most = inp.feed.page.daily.iter().copied().max().unwrap_or(0).max(b.top.tokens).max(1);
         m.tok_f = (b.top.tokens as f32 / most as f32).clamp(0.0, 1.0);
+        m.day = live_day(&b, &inp.feed, inp.hour);
         let ags = live_agents(&b, &inp.feed, now, inp.t);
         let blank;
         let garden = match inp.garden {
@@ -483,6 +536,7 @@ pub fn draw_view(buf: &mut Buffer, area: Rect, app: &mut App, fade: f32) {
     // --demo: a made-up crowd of 30 (the summary's own two sessions are too few to show the board);
     // ROOTOP_DEMO_WAITERS=n: exactly n of them wait on you
     let now = if app.script.is_some() { demo_now(app.m.snap.when) } else { app.m.snap.when };
+    let hour = crate::ui::skyclock::hour_at(app.m.snap.when.max(1.0));
     let crowd = app.script.as_ref().map(|_| {
         let mut c = demo::crowd(now);
         if let Some(n) = std::env::var("ROOTOP_DEMO_AGENTS").ok().and_then(|v| v.parse().ok()) {
@@ -491,6 +545,7 @@ pub fn draw_view(buf: &mut Buffer, area: Rect, app: &mut App, fade: f32) {
         if let Some(n) = std::env::var("ROOTOP_DEMO_WAITERS").ok().and_then(|v| v.parse().ok()) {
             demo::set_waiters(&mut c.0, n, now);
         }
+        demo::day(&mut c.1, &c.3, now, hour as u8);
         c
     });
     let tok = &app.tok;
@@ -509,7 +564,7 @@ pub fn draw_view(buf: &mut Buffer, area: Rect, app: &mut App, fade: f32) {
         // (the demo acts its machine from the strain level, never the real one's)
         mach: if crowd.is_some() { demo_mach(app.t, app.heat) } else { live_mach(&app.m.snap, app.heat) },
         garden: z.map(|_| &app.cv),
-        hour: crate::ui::skyclock::hour_at(app.m.snap.when.max(1.0)),
+        hour,
         ground: z.map(|_| ground),
     };
     let pal: &Palette = &app.pal;

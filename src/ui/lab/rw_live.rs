@@ -55,6 +55,8 @@ pub(crate) struct LiveMach {
     pub usd: String,
     /// today's tokens against the busiest recent day
     pub tok_f: f32,
+    /// today by the hour and the project, for the still
+    pub day: LiveDay,
 }
 
 /// A word over the scene (cells, from the scene's top left).
@@ -80,6 +82,8 @@ pub(crate) struct LiveSize {
     sky: i32,
     /// where the crust starts (standard px), under the ground the Sky Garden drew
     crust: i32,
+    /// how high the machine under the rooms is (standard px): taller where the sky has rows to spare
+    band: i32,
 }
 
 impl LiveSize {
@@ -94,10 +98,11 @@ impl LiveSize {
             return None;
         }
         // the soil over the rooms (the memory pipe), the floors, the boiler line
-        let sky = |n: i32| (1..rows).rev().find(|&g| ground(g * 4) + 12 + n * 37 + 20 <= rows * 4).unwrap_or(1);
-        let floors = if cols * 2 < WIDE && sky(3) >= 12 { 3 } else { 2 };
-        let sky = sky(floors);
-        Some(LiveSize { cols, rows, floors, sky, crust: ground(sky * 4) })
+        let sky = |n: i32, band: i32| (1..rows).rev().find(|&g| ground(g * 4) + 12 + n * 37 + band <= rows * 4).unwrap_or(1);
+        let floors = if cols * 2 < WIDE && sky(3, 20) >= 12 { 3 } else { 2 };
+        let band = 20 + 4 * ((sky(floors, 20) - 16) / 3).clamp(0, 3);
+        let sky = sky(floors, band);
+        Some(LiveSize { cols, rows, floors, sky, crust: ground(sky * 4), band })
     }
     /// The scene's size in cells.
     pub fn cells(self) -> (i32, i32) {
@@ -118,6 +123,13 @@ impl LiveSize {
     pub fn rooms(self) -> usize {
         rw_of(self).rooms.len()
     }
+    /// How many kilns stand for `p` performance and `e` efficiency cores.
+    #[cfg(test)]
+    pub fn kilns(self, p: usize, e: usize) -> usize {
+        let rw = rw_of(self);
+        let v = kiln_spots(&rw, (0..p + e).map(|i| i < p));
+        v.iter().filter(|k| k.0 + k.1 <= gem_at(&rw).0).count()
+    }
     /// Where the crust starts (standard px).
     #[cfg(test)]
     pub fn crust(self) -> i32 {
@@ -127,8 +139,8 @@ impl LiveSize {
 
 fn rw_of(z: LiveSize) -> Rw {
     let (w, h) = (z.cols * 2, z.rows * 4);
-    let top = h - 20 - z.floors * 37;
-    rw_open(w, h, z.crust.min(top - 10), z.floors)
+    let top = h - z.band - z.floors * 37;
+    rw_open(w, h, z.crust.min(top - 10), z.floors, z.band)
 }
 
 #[derive(Clone, Debug)]
@@ -151,9 +163,12 @@ pub(crate) struct Live {
     ids: Vec<String>,
     /// the kinds of core the ground was painted for (true: performance)
     cores: Vec<bool>,
-    /// each core's load as its kiln shows it, eased, and when it last was
-    burn: Vec<f32>,
-    burn_t: f64,
+    /// the machine's numbers as the scene shows them, eased (see `Mach::glides`), and when they
+    /// last were
+    glide: Vec<f32>,
+    glide_t: f64,
+    /// drops the still has let fall (its drip quickens with the burn rate without a jump)
+    drip: f64,
     /// who the slate's lines follow (seed, seat) and how far, 0 to 1; when that was last eased
     chalk: (u32, usize, f32),
     chalk_t: f64,
@@ -184,7 +199,7 @@ pub(crate) struct Live {
 
 impl Default for Live {
     fn default() -> Live {
-        Live { z: None, k: 0, rw: None, sim: None, ids: vec![], cores: vec![], burn: vec![], burn_t: f64::NAN, chalk: (0, 0, 0.0), chalk_t: f64::NAN, duos: Duos::default(), #[cfg(test)] feet: vec![], ags: vec![], pace: vec![], tidy_t: 0.0, ground: Ground::default(), heat: (0.0, f64::NAN), cool: f64::NEG_INFINITY, wheel: (0.0, f64::NAN), calm_sig: 0, cv: Canvas::new(1, 1), tx: vec![], moving: false }
+        Live { z: None, k: 0, rw: None, sim: None, ids: vec![], cores: vec![], glide: vec![], glide_t: f64::NAN, drip: 0.0, chalk: (0, 0, 0.0), chalk_t: f64::NAN, duos: Duos::default(), #[cfg(test)] feet: vec![], ags: vec![], pace: vec![], tidy_t: 0.0, ground: Ground::default(), heat: (0.0, f64::NAN), cool: f64::NEG_INFINITY, wheel: (0.0, f64::NAN), calm_sig: 0, cv: Canvas::new(1, 1), tx: vec![], moving: false }
     }
 }
 
@@ -276,6 +291,9 @@ fn mach_of(m: &LiveMach) -> Mach {
         tok: m.tok.clone(),
         usd: m.usd.clone(),
         tok_f: m.tok_f,
+        squeeze: m.press as f32,
+        drip: 0.0,
+        day: m.day.clone(),
     }
 }
 
@@ -523,7 +541,7 @@ pub(crate) fn live_frame(l: &mut Live, z: LiveSize, k: i32, agents: &[LiveAg], m
         for c in &m.cores {
             ((c.1 * 20.0) as i32).hash(&mut h);
         }
-        ((m.mem * 10.0) as i32, (m.swap * 10.0) as i32, &m.tok, &m.usd, (m.heat * 4.0) as i32).hash(&mut h);
+        ((m.mem * 10.0) as i32, (m.swap * 10.0) as i32, &m.tok, &m.usd, (m.heat * 4.0) as i32, (m.gpu * 20.0) as i32, m.day.now as i32).hash(&mut h);
         let sig = h.finish() | 1;
         if sig == l.calm_sig && l.z == Some(z) && l.k == k {
             return;
@@ -685,17 +703,21 @@ pub(crate) fn live_frame(l: &mut Live, z: LiveSize, k: i32, agents: &[LiveAg], m
     }
     let mut mach = mach_of(m);
     mach.heat = l.heat.0;
-    // (each core's load glides, so the heat in its kiln's clay climbs and falls and never jumps)
-    if calm || l.burn.len() != mach.cores.len() || l.burn_t.is_nan() {
-        l.burn = mach.cores.iter().map(|c| c.1).collect();
+    // (every number glides: the fires, the sap and the water climb and fall and never jump; the
+    // cores the quickest)
+    let (nc, dt) = (mach.cores.len(), (t - l.glide_t).clamp(0.0, 1.0));
+    let mut now = mach.glides();
+    if calm || l.glide.len() != now.len() || l.glide_t.is_nan() {
+        l.glide = now.iter().map(|v| **v).collect();
     } else {
-        let u = 1.0 - (-((t - l.burn_t).clamp(0.0, 1.0)) as f32 / 0.35).exp();
-        for (b, c) in l.burn.iter_mut().zip(&mut mach.cores) {
-            *b += (c.1 - *b) * u;
-            c.1 = *b;
+        for (i, (e, v)) in l.glide.iter_mut().zip(&mut now).enumerate() {
+            *e += (**v - *e) * (1.0 - (-dt as f32 / if i < nc { 0.35 } else { 0.8 }).exp());
+            **v = *e;
         }
+        l.drip += dt * mach.day.drops();
     }
-    l.burn_t = t;
+    mach.drip = l.drip;
+    l.glide_t = t;
     // the slate keeps its last full board while nobody is at it, and eases to its writer's
     let who = chalker(rw, ags, &ats);
     let (seed, spot, on) = &mut l.chalk;
@@ -781,8 +803,7 @@ pub(crate) fn live_frame(l: &mut Live, z: LiveSize, k: i32, agents: &[LiveAg], m
     s.rw_heat(&cx);
     s.rw_boiler(&cx);
     lap.at("boiler");
-    s.rw_flask(&cx);
-    s.rw_vein(&cx);
+    s.rw_still(&cx);
     s.rw_surface(&cx);
     // the sky and the fire on the ground between the rooms, then what glows through it
     let w4 = crate::ui::hd::rig::weights(hour);
@@ -872,7 +893,7 @@ impl Sc {
         let on = sstep(((h - 2.2) / 0.8).clamp(0.0, 1.0));
         let kf = k as f32;
         // (the memory vein's own band: the cracks pass behind it)
-        let vein = |x: f32, y: f32| { let o = ((x * 0.031).sin() * 1.6 + (x * 0.083 + 1.3).sin() * 0.7).round(); let y0 = (rw.crust + 6) as f32 + o; y >= y0 - 1.0 && y < y0 + 4.0 && x < (rw.vault.0 + 6) as f32 };
+        let vein = |x: f32, y: f32| { let y0 = (Self::vein_y(rw) + Self::vein_bend(x as i32)) as f32; y >= y0 - 1.0 && y < y0 + 5.0 && x < (rw.vault.0 + 6) as f32 };
         if on > 0.01 {
             let breath = if self.calm { 1.0 } else { 0.8 + 0.2 * (t * std::f64::consts::TAU * 0.25).sin() as f32 };
             let since = t - self.cool; let wave = if since >= 0.0 && since < 3.0 && h < 2.6 { since as f32 / 3.0 } else { -1.0 };
