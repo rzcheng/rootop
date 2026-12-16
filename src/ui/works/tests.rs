@@ -314,9 +314,11 @@ fn calm_mode_moves_only_what_changed() {
         let a = at(&mut v, &c, 30.0, 0.2);
         let b = at(&mut v, &c, 47.3, 0.9);
         // (a kiln's fire: nothing from the lowest rooms up is another picture)
-        let first = a.iter().zip(&b).position(|(a, b)| a != b).expect("the kiln shows it") as i32 / v.art.w;
         let low = v.live.rooms().iter().map(|r| r.2.1).max().unwrap() * if hd { 2 } else { 1 };
-        assert!(first >= low, "hd {hd}: something moves at row {first}, over the lowest rooms ({low})");
+        let off: Vec<(i32, i32)> = (0..a.len()).filter(|&i| a[i] != b[i]).map(|i| (i as i32 % v.art.w, i as i32 / v.art.w)).collect();
+        assert!(!off.is_empty(), "hd {hd}: the kiln shows it");
+        let over: Vec<_> = off.iter().filter(|p| p.1 < low).collect();
+        assert!(over.is_empty(), "hd {hd}: {} px over the lowest rooms ({low}) change, from {:?}", over.len(), &over[..over.len().min(30)]);
         // one turns to other work, one starts to wait
         let mut busy = (0..c.s.len()).filter(|&i| c.s[i].state == AgentState::Working && c.s[i].agent == "claude" && c.s[i].activity != Activity::Running);
         let (i, j) = (busy.next().unwrap(), busy.next().unwrap());
