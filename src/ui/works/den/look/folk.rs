@@ -290,11 +290,11 @@ struct Look {
     mouth: u8,
 }
 
-fn look(pose: Pose, seed: u32, t: f64, since: f64, calm: bool) -> Look {
+fn look(pose: Pose, seed: u32, t: f64, at: &At, calm: bool) -> Look {
     let s = |per: f64| (t * std::f64::consts::TAU / per).sin() as f32;
     // along a line (0..1) and back to the next one's start
     let along = |per: f64| {
-        let u = if calm { 0.4 } else { (since / per).fract() as f32 };
+        let u = if calm { 0.4 } else { (at.since / per).fract() as f32 };
         if u < 0.84 { u / 0.84 } else { 1.0 - ease((u - 0.84) / 0.16) }
     };
     let (gaze, mouth) = match pose {
@@ -302,7 +302,8 @@ fn look(pose: Pose, seed: u32, t: f64, since: f64, calm: bool) -> Look {
         Pose::Done => ((0.0, 0.0), 0),
         Pose::Write => ((-0.5 + 0.8 * along(3.2), 0.9), 2),
         Pose::Read => ((-0.6 + 1.2 * along(2.6), 0.95), 2),
-        Pose::Run => ((0.85, 0.25 + 0.2 * s(3.0)), 2),
+        // (to its screen)
+        Pose::Run => ((0.85, if at.narrow { -0.5 } else { 0.25 } + 0.2 * s(3.0)), 2),
         Pose::Think => ((0.55, -0.85), 2),
         Pose::Web => ((0.9, 0.35), 3),
         Pose::Lead => ((0.8 + 0.2 * s(4.0), 0.0), 0),
@@ -310,7 +311,7 @@ fn look(pose: Pose, seed: u32, t: f64, since: f64, calm: bool) -> Look {
         Pose::Idle => ((0.5 * s(11.0), 0.1), 0),
         Pose::Nap => ((0.0, 0.5), 3),
         Pose::Stall => ((0.0, 0.3), 2),
-        Pose::Limit => ((0.9, 0.3), 2),
+        Pose::Limit => ((-0.9, 0.3), 2),
         Pose::Crash => ((0.0, 0.2), 2),
     };
     // a blink every four seconds or so, shut for a moment
@@ -448,6 +449,10 @@ pub struct At {
     pub back: f32,
     pub front: f32,
     pub r: f32,
+    /// the desk's left end, and where the room ends at the right
+    pub ends: (f32, f32),
+    /// little room at its right: the glass stands close, its screen hangs on the wall
+    pub narrow: bool,
     /// how far into this pose (seconds): what it does starts over with it
     pub since: f64,
 }
@@ -481,7 +486,7 @@ impl Folk {
         lay(p.cv, spr, ox, oy, (at.back * k as f32).round() as i32);
         let cx = (ox as f32) / k as f32 + 2.0 * r;
         // the face
-        let l = look(pose, w.seed, t, at.since, calm);
+        let l = look(pose, w.seed, t, at, calm);
         let fy = cy - if w.kind == Kind::Mushroom { -0.10 * r } else { 0.16 * r };
         face(p, (cx, fy), r, &l, mix(base(w.kind), WHITE, 0.6));
         if pose == Pose::Crash {
@@ -529,14 +534,23 @@ impl Folk {
                 let wide = pw * (0.86 + 0.14 * (row / rows));
                 let tip = (px - 0.84 * wide + 1.68 * wide * u, y0 + (row + 0.75) / (rows + 1.0) * (y1 - y0));
                 arm(p, ls, (px - 0.72 * r, desk + 0.02 * r), r, &skin, -1.0);
-                let hand = (tip.0 + 0.22 * r, tip.1 - 0.12 * r + 0.02 * r * sn(0.35, 0.0));
-                // the quill
-                let top = (hand.0 + 0.42 * r, hand.1 - 0.92 * r);
-                p.line((hand.0, hand.1), tip, one * 0.7, hex(0x3a3448));
-                let f = tones(mix(w.hue.1, WHITE, 0.45));
-                let ang = (top.1 - hand.1).atan2(top.0 - hand.0).to_degrees();
-                blade(p, (hand.0 + 0.05 * r, hand.1 - 0.1 * r), ang, (0.98 * r, 0.15 * r), &f, 0.42, true);
+                // the quill: one straight line from its nib through the hand, and low enough to pass
+                // under the face
+                let ang = if w.kind == Kind::Mushroom { -13.0f32 } else { -33.0 };
+                let (dy, dx) = ang.to_radians().sin_cos();
+                let hand = (tip.0 + 0.27 * r * dx, tip.1 + 0.27 * r * dy + 0.02 * r * sn(0.35, 0.0));
                 arm(p, rs, hand, r, &skin, 1.0);
+                p.line(tip, hand, one * 0.9, hex(0x3a3448));
+                let f = tones(mix(w.hue.1, WHITE, 0.45));
+                let (root, size) = ((hand.0 + 0.04 * r * dx, hand.1 + 0.04 * r * dy), (0.88 * r, 0.16 * r));
+                for (x, y) in [(one, 0.0), (-one, 0.0), (0.0, one), (0.0, -one)] {
+                    blade(p, (root.0 + x, root.1 + y), ang, size, &[mix(f[0], INK, 0.6); 6], 0.5, true);
+                }
+                blade(p, root, ang, size, &f, 0.50, true);
+                // (its thumb on it)
+                let (tx, ty, th) = (hand.0 - 0.03 * r, hand.1 + 0.02 * r, 0.12 * r);
+                p.ell(tx, ty, th + one, th + one, mix(skin[0], INK, 0.6));
+                p.ball((tx, ty, th, th), &skin, 0.4);
             }
             Pose::Read => {
                 let (y0, y1) = (at.back + 0.02 * depth, at.front - 0.06 * depth);
@@ -584,7 +598,7 @@ impl Folk {
                 // chin on its hand
                 arm(p, (ls.0, ls.1 + 0.1 * r), (cx - 0.40 * r, cy + 0.36 * r + 0.02 * r * sn(4.0, 0.0)), r, &skin, -1.0);
                 // a thought: a small constellation that turns over its head
-                let (ox, oy) = (cx + 1.55 * r, cy - 1.35 * r);
+                let (ox, oy) = ((cx + 1.80 * r).min(at.ends.1 - 0.58 * r), cy - 1.35 * r);
                 let pts: Vec<(f32, f32)> = (0..5)
                     .map(|i| {
                         let a = t as f32 * 0.22 + i as f32 * 1.2566 + 0.5 * rnd(i, w.seed as i32);
@@ -619,12 +633,13 @@ impl Folk {
             }
             Pose::Web => {
                 // a globe on its stand: turning, a hand on it
-                let (gx, gy, gr) = (cx + 1.22 * r, at.back - 0.36 * r, 0.50 * r);
+                let (gx, gr) = if at.narrow { (cx + r, 0.36 * r) } else { (cx + 1.22 * r, 0.50 * r) };
+                let gy = at.back + 0.14 * r - gr;
                 let (sea, land) = (tones(hex(0x2f7ab8)), tones(hex(0x58a85a)));
                 inked(p, |p, o, ink| {
                     let c = if ink { INK } else { STEEL };
                     p.limb((gx, gy + gr), (gx, desk - 0.02 * r), (0.06 * r + o, 0.06 * r + o), |_, _, _, _| c);
-                    p.ell(gx, desk, 0.30 * r + o, 0.08 * r + o, c);
+                    p.ell(gx, desk, 0.60 * gr + o, 0.08 * r + o, c);
                 });
                 let turn = t as f32 * 0.35;
                 p.ell(gx, gy, gr + one, gr + one, INK);
@@ -641,7 +656,7 @@ impl Folk {
                     Some(if ice { pick(&tones(hex(0xdce8f4)), lit(nx, ny), px, py, 0.4) } else { pick(t, lit(nx, ny), px, py, 0.5) })
                 });
                 arm(p, ls, rest_l, r, &skin, -1.0);
-                arm(p, rs, (gx - 0.46 * r, gy + 0.08 * r), r, &skin, 1.0);
+                arm(p, rs, (gx - 0.92 * gr, gy + 0.16 * gr), r, &skin, 1.0);
             }
             Pose::Lead => {
                 // a letter folded into a plane goes off to the helpers every few seconds
@@ -656,7 +671,8 @@ impl Folk {
                     let s = 0.26 * r;
                     p.tint((x - s, y - s, x + s, y + s), |px, py, _, _| {
                         let (dx, dy) = ((px - x) / s, (py - y) / s);
-                        (dx.abs() < 1.0 && dy > -0.45 + 0.45 * dx && dy < 0.30 - 0.18 * dx && dx > -0.8 - dy)
+                        // (out of the room behind the boards)
+                        (px < at.ends.1 - 2.0 && dx.abs() < 1.0 && dy > -0.45 + 0.45 * dx && dy < 0.30 - 0.18 * dx && dx > -0.8 - dy)
                             .then_some((if dy < 0.0 { PAPER[2] } else { PAPER[0] }, a))
                     });
                 }
@@ -681,23 +697,17 @@ impl Folk {
                 arm(p, ls, (cx - 0.55 * r, desk), r, &skin, -1.0);
                 // it rings: three swings, then holds it up
                 let u = at.since % 2.8;
-                let swing = if calm || u > 1.4 { 0.0 } else { (u * std::f64::consts::TAU / 0.7).sin() as f32 * (1.0 - u as f32 / 1.4) };
-                let hand = (cx + 1.18 * r, cy - 0.62 * r);
-                let a = (90.0 + 26.0 * swing).to_radians();
-                let (bx, by) = (hand.0 - a.cos() * 0.5 * r, hand.1 - 0.52 * r);
-                let bell = tones(hex(0xf0a83a));
-                inked(p, |p, o, ink| {
-                    p.limb(hand, (bx, by), (0.06 * r + o, 0.05 * r + o), |_, _, _, _| if ink { INK } else { hex(0x7a4a3a) });
-                    // (held by its handle, its mouth up and away)
-                    p.limb((bx, by), (bx - a.cos() * 0.46 * r, by - a.sin() * 0.46 * r), (0.17 * r + o, 0.34 * r + o), |u, e, x, y| {
-                        if ink { INK } else { pick(&bell, 0.62 - 0.36 * e + if u > 0.84 { 0.2 } else { 0.0 }, x, y, 0.4) }
-                    });
-                });
+                let loud = if calm || u > 1.4 { 0.0 } else { 1.0 - u as f32 / 1.4 };
+                let swing = (u * std::f64::consts::TAU / 0.7).sin() as f32 * loud;
+                let hand = (cx + 1.12 * r, cy - 0.54 * r);
+                bell(p, hand, 14.0 + 22.0 * swing, r, 0.35 + 0.55 * loud, at.ends.1);
                 arm(p, rs, hand, r, &skin, 1.0);
             }
             Pose::Done => {
                 // what it wrote, sealed, held out to you
-                let (ex, ey) = (cx, desk - 0.16 * r + 0.02 * r * sn(3.4, 0.2));
+                // (one whose face sits low holds it lower)
+                let up = if w.kind == Kind::Mushroom { 0.0 } else { 0.16 * r };
+                let (ex, ey) = (cx, desk - up + 0.02 * r * sn(3.4, 0.2));
                 let (ew, eh) = (0.46 * r, 0.30 * r);
                 arm(p, ls, (ex - ew * 1.08, ey + 0.10 * r), r, &skin, -1.0);
                 arm(p, rs, (ex + ew * 1.08, ey + 0.10 * r), r, &skin, 1.0);
@@ -734,7 +744,7 @@ impl Folk {
                 for i in 0..3 {
                     let u = if calm { 0.25 + 0.25 * i as f32 } else { ((t / 5.4 + i as f64 / 3.0).fract()) as f32 };
                     let s = (0.12 + 0.12 * u) * r;
-                    let (x, y) = (cx + (0.95 + 0.55 * u + 0.08 * (u * 9.0).sin()) * r, cy - (0.85 + 1.15 * u) * r);
+                    let (x, y) = (cx + (1.28 + 0.34 * u + 0.08 * (u * 9.0).sin()) * r, cy - (0.98 + u) * r);
                     let a = (u * 6.0).min(1.0) * ((1.0 - u) * 3.0).min(1.0) * 0.9;
                     let c = hex(0xcdd8ff);
                     let z = (one * 0.5).max(0.028 * r);
@@ -753,7 +763,7 @@ impl Folk {
             Pose::Limit => {
                 arm(p, ls, rest_l, r, &skin, -1.0);
                 arm(p, rs, rest_r, r, &skin, 1.0);
-                hourglass(p, (cx + 1.18 * r, desk + 0.02 * r), r, t, calm);
+                hourglass(p, ((cx - 1.34 * r).max(at.ends.0 + 0.26 * r + 3.0), desk + 0.02 * r), r, t, calm);
             }
         }
     }
@@ -772,10 +782,92 @@ pub fn steam(p: &mut Pt, (x0, y0): (f32, f32), r: f32, t: f64, c: Rgb) {
     }
 }
 
+/// A hand bell, held by its handle with its mouth up: `lean` degrees to the right; `ring`: how
+/// clear the rings beside its lip are (0..1), and none of them goes past `end`.
+fn bell(p: &mut Pt, hand: (f32, f32), lean: f32, r: f32, ring: f32, end: f32) {
+    let one = 1.0 / p.k as f32;
+    let (gold, brass, wood) = (tones(hex(0xf0a83a)), tones(hex(0xc88a3a)), tones(hex(0x8a5a44)));
+    // along it, from the hand to its mouth, and across it
+    let (s, c) = lean.to_radians().sin_cos();
+    let (ax, ay, nx, ny) = (s, -c, c, s);
+    let (crown, long, deep) = (0.28 * r, 0.74 * r, 0.14 * r);
+    let at = |d: f32, e: f32| (hand.0 + ax * d + nx * e, hand.1 + ay * d + ny * e);
+    // half its width from the crown (0) to the lip (1): a round shoulder, a waist, a flare
+    let wide = |u: f32| {
+        if u < 0.16 {
+            0.22 * r * (1.0 - ((0.16 - u) / 0.16).powi(2)).max(0.0).sqrt()
+        } else {
+            (0.20 + 0.10 * u + 0.17 * ((u - 0.58) / 0.42).max(0.0).powf(1.7)) * r
+        }
+    };
+    let lip = wide(1.0);
+    // (how far along and across, and whether that is in its open mouth, `o` larger)
+    let spot = |x: f32, y: f32| {
+        let (dx, dy) = (x - hand.0, y - hand.1);
+        ((dx * ax + dy * ay - crown) / long, dx * nx + dy * ny)
+    };
+    let mouth = |u: f32, e: f32, o: f32| (e / (lip + o)).powi(2) + ((u - 1.0) * long / (deep + o)).powi(2) <= 1.0;
+    // the handle
+    let top = at(crown + 0.05 * r, 0.0);
+    p.line(hand, top, 0.06 * r + one, INK);
+    p.limb(hand, top, (0.06 * r, 0.05 * r), |_, e, x, y| pick(&wood, 0.5 - 0.25 * e, x, y, 0.3));
+    let far = crown + long + lip;
+    let all = (hand.0 - far, hand.1 - far, hand.0 + far, hand.1 + far);
+    p.fill(all, |x, y, _, _| {
+        let (u, e) = spot(x, y);
+        (mouth(u, e, one) || ((-one / long..=1.0).contains(&u) && e.abs() <= wide(u.max(0.0)) + one)).then_some(INK)
+    });
+    p.fill(all, |x, y, px, py| {
+        let (u, e) = spot(x, y);
+        if mouth(u, e, 0.0) {
+            // its lip, and the dark inside
+            let v = (u - 1.0) * long / deep;
+            return Some(if (e / (0.80 * lip)).powi(2) + (v / 0.66).powi(2) > 1.0 {
+                gold[if u >= 1.0 || e < 0.0 { 5 } else { 4 }]
+            } else if v < 0.2 {
+                hex(0x3c1f16)
+            } else {
+                hex(0x6a3818)
+            });
+        }
+        if !(0.0..=1.0).contains(&u) || e.abs() > wide(u) {
+            return None;
+        }
+        let q = e / wide(u).max(0.01);
+        let mut v = 0.55 - 0.34 * q;
+        // a shine down its left, two bands round it, a light rim
+        if (-0.66..-0.38).contains(&q) && (0.12..0.86).contains(&u) {
+            v += 0.26;
+        }
+        if (0.60..0.68).contains(&u) || (0.20..0.25).contains(&u) {
+            v -= 0.20;
+        }
+        if u > 0.86 {
+            v += 0.12;
+        }
+        Some(pick(&gold, v.clamp(0.05, 0.97), px, py, 0.4))
+    });
+    // its clapper, over the lip; the knob on its crown
+    for ((x, y), d, t) in [(at(crown + long + 0.06 * r, 0.10 * r), 0.095 * r, &brass), (at(crown, 0.0), 0.08 * r, &gold)] {
+        p.ell(x, y, d + one, d + one, INK);
+        p.ball((x, y, d, d), t, 0.3);
+    }
+    // the ring of it, at both ends of the lip
+    let (m, thin) = (at(crown + long, 0.0), (0.026 * r).max(0.5 * one));
+    for (d, much) in [(0.62 * r, 1.0), (0.76 * r, 0.65)] {
+        p.tint((m.0 - d - 1.0, m.1 - d - 1.0, m.0 + d + 1.0, m.1 + d + 1.0), |x, y, _, _| {
+            let (dx, dy) = (x - m.0, y - m.1);
+            let h = dx.hypot(dy);
+            let side = ((dx * nx + dy * ny) / h.max(0.01)).abs() > 0.96;
+            (side && (h - d).abs() <= thin && x < end).then_some((hex(0xffd890), ring * much))
+        });
+    }
+}
+
 /// An hourglass with pale blue sand.
 fn hourglass(p: &mut Pt, (x, y): (f32, f32), r: f32, t: f64, calm: bool) {
     let one = 1.0 / p.k as f32;
-    let (w, h) = (0.30 * r, 0.50 * r);
+    let (w, h) = (0.26 * r, 0.45 * r);
     let cy = y - h;
     let wide = |v: f32| 0.07 * r + (w - 0.07 * r) * v.abs().powf(0.7);
     let (sand, glass) = (hex(0x9cc4f0), hex(0x31445e));

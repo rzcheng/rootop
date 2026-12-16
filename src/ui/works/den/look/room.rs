@@ -68,6 +68,10 @@ pub struct Place {
     /// the glass of context (its middle, half its width, its mouth, its foot)
     pub glass: (f32, f32, f32, f32),
     pub lamp: (f32, f32),
+    /// its screen (its middle, half its width and height): on the desk or, in a narrow room, on the
+    /// wall, where it doesn't hide the glass
+    pub screen: (f32, f32, f32, f32),
+    pub narrow: bool,
     /// the helpers' table, where there is room for one (its middle, half its width)
     pub table: Option<(f32, f32)>,
 }
@@ -103,7 +107,9 @@ pub fn place(g: &Geo) -> Place {
         desk: ((cx - 1.72 * r).max(x0 + 2.0), (cx + 1.74 * r).min(gx - gw - 1.5)),
         win,
         glass: (gx, gw, floor - if wide { 2.6 * r } else { 2.35 * r }, floor - 2.0),
-        lamp: (if tall { x0 + w * 0.80 } else { cx + 0.98 * r }, top + if tall { 22.0 } else { 9.0 }),
+        lamp: (if tall { x0 + w * 0.80 } else { cx + 0.98 * r }, top + if tall { 22.0 } else { 4.0 }),
+        screen: if wide { (cx + 1.30 * r, back - 0.36 * r, 0.46 * r, 0.40 * r) } else { (cx + 1.42 * r, floor - 2.83 * r, 0.42 * r, 0.32 * r) },
+        narrow: !wide,
         table,
     }
 }
@@ -393,20 +399,23 @@ fn furniture(p: &mut Pt, th: &Theme, kind: Kind, hue: (Rgb, Rgb), pl: &Place, se
     // shelves on the wall where it is free: over the glass, and beside
     let wide = pl.table.is_some();
     if wide {
-        let (a, b) = (pl.cx + 1.75 * r, pl.x1 - 6.0);
+        let (a, b) = (pl.cx + 1.95 * r, pl.x1 - 6.0);
         let y = pl.top + 0.95 * r;
         shelf(p, th, (a, b, y));
         books(p, (a + 3.0, a + (b - a) * 0.55), y, 0.46 * r, hue, seed);
         plant(p, th, kind, (a + (b - a) * 0.72, y), 0.52 * r, hue, seed);
         jar(p, (a + (b - a) * 0.90, y), 0.30 * r, th.life);
     } else if pl.win.3 < pl.back - 3.0 * r {
-        // (a tall room: a shelf under its lamp)
-        let (a, b) = (pl.win.2 + 5.0, pl.x1 - 3.0);
-        if b - a > 18.0 {
-            let y = pl.top + 62.0;
+        // (a tall room: a shelf under its lamp, and one more where what the agent holds up, and its
+        // screen, don't reach)
+        let (a, b, y) = (pl.win.2 + 5.0, pl.x1 - 3.0, pl.top + 54.0);
+        let free = |y: f32| b - a > 18.0 && y < pl.floor - 3.45 * r;
+        if free(y) {
             shelf(p, th, (a, b, y));
             books(p, (a + 2.0, b - 9.0), y, 14.0, hue, seed);
             jar(p, (b - 5.0, y), 8.0, th.life);
+        }
+        if free(y + 34.0) {
             plant(p, th, kind, ((a + b) / 2.0, y + 34.0), 14.0, hue, seed);
             shelf(p, th, (a, b, y + 34.0));
         }
@@ -477,16 +486,21 @@ fn jar(p: &mut Pt, (x, y): (f32, f32), s: f32, life: Rgb) {
     p.rect(x - 0.22 * s, y - 1.28 * s, x + 0.22 * s, y - 1.04 * s, hex(0x9a8494));
 }
 
+/// How large the lamp is: smaller in a small room.
+fn lamp_size(pl: &Place) -> f32 {
+    (pl.r / 27.0).clamp(0.7, 1.15)
+}
+
 /// The lamp's shade on its cord.
 fn lamp(p: &mut Pt, th: &Theme, pl: &Place, on: f32) {
-    let (x, y) = pl.lamp;
+    let ((x, y), s) = (pl.lamp, lamp_size(pl));
     let t = tones(mix(th.wood, hex(0x8a94b8), 0.45));
     p.rect(x - 0.5, pl.top - 2.0, x + 0.5, y, t[0]);
-    p.fill((x - 9.0, y, x + 9.0, y + 8.0), |px, py, a, b| {
-        let v = (py - y) / 7.0;
-        ((px - x).abs() <= 2.2 + 6.2 * v.clamp(0.0, 1.0).powf(0.8) && v <= 1.0).then(|| pick(&t, 0.62 - 0.04 * (px - x), a, b, 0.3))
+    p.fill((x - 9.0 * s, y, x + 9.0 * s, y + 8.0 * s), |px, py, a, b| {
+        let v = (py - y) / (7.0 * s);
+        ((px - x).abs() <= (2.2 + 6.2 * v.clamp(0.0, 1.0).powf(0.8)) * s && v <= 1.0).then(|| pick(&t, 0.62 - 0.04 * (px - x) / s, a, b, 0.3))
     });
-    p.ell(x, y + 7.6, 3.4, 2.4, mix(hex(0x4a5060), hex(0xfff6e0), on));
+    p.ell(x, y + 7.6 * s, 3.4 * s, 2.4 * s, mix(hex(0x4a5060), hex(0xfff6e0), on));
 }
 
 /// Wood round a calm surface.
@@ -538,7 +552,7 @@ pub fn still(g: &Geo, k: i32, kind: Kind, hue: (Rgb, Rgb), m: Mood, hour: f64, s
     let day = daylight(hour);
     let (amb, lc, on) = light_of(m, day);
     let w = g.w as f32 * 2.0;
-    let (lx, ly) = (pl.lamp.0, pl.lamp.1 + 8.0);
+    let (lx, ly) = (pl.lamp.0, pl.lamp.1 + 8.0 * lamp_size(&pl));
     let reach = (pl.floor - ly) * 1.15;
     let (wx0, wy0, wx1, wy1) = pl.win;
     let shaft = if m == Mood::Moon || day < 0.5 { [0.46, 0.60, 1.0] } else { [0.95, 0.96, 0.92] };
@@ -609,9 +623,11 @@ fn boards(p: &mut Pt, th: &Theme, g: &Geo, hue: (Rgb, Rgb), m: Mood) {
             BEAM
         })
     });
-    p.rect(0.0, h - 1.0, w, h, t[3]);
-    p.rect(0.0, h - one, w, h, t[0]);
-    p.shade(0.0, h, w, h + 2.0, DEEP, 0.5);
+    // (a low one has its lip under its last line of words)
+    let lip = if g.head.height < 3 { h + 1.0 } else { h };
+    p.rect(0.0, lip - 1.0, w, lip, t[3]);
+    p.rect(0.0, lip - one, w, lip, t[0]);
+    p.shade(0.0, lip, w, lip + 2.0, DEEP, 0.5);
     // what it says now: a letter when it is for you, else the slate
     let wood = match m {
         Mood::Cold => mix(th.wood, hex(0x6a86a8), 0.4),
@@ -636,8 +652,8 @@ fn boards(p: &mut Pt, th: &Theme, g: &Geo, hue: (Rgb, Rgb), m: Mood) {
                 PAPER
             })
         });
-        // held to the wall by two pins
-        for x in [x0 + 3.0, x1 - 3.0] {
+        // held to the wall by two pins, clear of its words
+        for x in [x0 + 0.8, x1 - 0.8] {
             p.ell(x, y0 + 0.5, 1.8, 1.8, hex(0x9a4a1a));
             p.ell(x - 0.4, y0, 0.9, 0.9, hex(0xffc060));
         }
@@ -819,13 +835,17 @@ pub fn jar_of(p: &mut Pt, pl: &Place, fill: Option<f32>, parts: &[u64; 6], cols:
 pub fn screen(p: &mut Pt, pl: &Place, pose: Pose, c: &Clock) {
     let (t, since, calm) = (c.t, c.since, c.calm);
     let r = pl.r;
-    let (cx, cy) = (pl.cx + 1.30 * r, pl.back - 0.36 * r);
-    let (hw, hh) = (0.46 * r, 0.40 * r);
+    let (cx, cy, hw, hh) = pl.screen;
     let case = tones(hex(0x8088a8));
-    // the foot, the case
-    p.rect(cx - 0.22 * r, cy + hh, cx + 0.22 * r, pl.back + 0.12 * r, case[1]);
-    p.rect(cx - 0.34 * r, pl.back + 0.06 * r, cx + 0.34 * r, pl.back + 0.14 * r, case[2]);
     let m = 0.09 * r;
+    if pl.narrow {
+        // (its shadow on the wall)
+        p.shade(cx - hw - m + 1.0, cy - hh - m + 2.0, cx + hw + m + 2.5, cy + hh + m + 3.5, DEEP, 0.45);
+    } else {
+        // its foot
+        p.rect(cx - 0.22 * r, cy + hh, cx + 0.22 * r, pl.back + 0.12 * r, case[1]);
+        p.rect(cx - 0.34 * r, pl.back + 0.06 * r, cx + 0.34 * r, pl.back + 0.14 * r, case[2]);
+    }
     p.rect(cx - hw - m - 1.0, cy - hh - m - 1.0, cx + hw + m + 1.0, cy + hh + m + 1.0, hex(0x141220));
     p.fill((cx - hw - m, cy - hh - m, cx + hw + m, cy + hh + m), |x, y, px, py| {
         Some(pick(&case, 0.52 - 0.2 * (x - cx) / hw - 0.16 * (y - cy) / hh, px, py, 0.3))

@@ -317,6 +317,41 @@ fn the_keys_go_in_round_and_out() {
     assert!(v.den.id.is_none() && v.sel.as_ref() == Some(&who));
 }
 
+/// What the Works' own keys do, they do not do in here.
+#[test]
+fn the_keys_of_the_works_stay_outside() {
+    let (_, mut v) = open(1, "claude,run", (160, 48), &SD, 5.0);
+    let who = v.sel.clone();
+    for c in "fio?/swhcCbed,<.> ".chars() {
+        assert_eq!(works::key(&mut v, KeyCode::Char(c)), Key::Done, "{c}");
+        assert!(v.den.whose() == who.as_deref() && v.den.cur.is_none(), "{c}");
+    }
+}
+
+/// One that leaves the board (idle for an hour, or its log gone) takes its page with it.
+#[test]
+fn a_page_closes_with_its_agent() {
+    for gone in [true, false] {
+        let (mut c, id, procs) = crowd(1, "claude,run");
+        let mut v = View { sel: Some(id.clone()), ..Default::default() };
+        enter(&mut v, id.clone());
+        frame(&c, &procs, &mut v, (160, 48), &SD, 5.0);
+        v.den.mind(&c.0, T0);
+        assert_eq!(v.den.whose(), Some(id.as_str()));
+        if gone {
+            c.0.remove(1);
+        } else {
+            (c.0[1].state, c.0[1].last_ts) = (AgentState::Idle, T0 - 3700.0);
+        }
+        // (a frame that comes before `mind` shows the Works as well)
+        frame(&c, &[], &mut v, (160, 48), &SD, 6.0);
+        assert!(v.den.whose().is_none() && v.sel.is_none() && !v.cabinet.contains(&id));
+        enter(&mut v, id);
+        v.den.mind(&c.0, T0);
+        assert!(v.den.whose().is_none());
+    }
+}
+
 #[test]
 fn the_journal_scrolls_and_keeps_its_place() {
     let (_, mut v) = open(1, "claude,run", (160, 48), &SD, 5.0);

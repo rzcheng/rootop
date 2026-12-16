@@ -21,11 +21,15 @@ fn check(g: &Geo, w: u16, h: u16) {
 fn every_part_has_a_place_of_its_own_at_any_size() {
     for w in (MIN.0..280).step_by(3) {
         for h in MIN.1..96 {
-            let g = geo(w, h);
-            check(&g, w, h);
-            assert!(g.log.height >= 6 && g.now.width >= 55 && g.scene.height >= 15, "{w}x{h}: {g:?}");
-            let p = room::place(&g);
-            assert!(p.r >= 15.0 && p.cx - p.r > p.x0 && p.glass.0 + p.glass.1 < p.x1 && p.win.3 > p.win.1 + 12.0, "{w}x{h}: {p:?}");
+            // (the niches as tall as they get, and as low)
+            let most = most(w, h);
+            for lines in [most, [most[0].min(8), most[1].min(5)]] {
+                let g = geo(w, h, lines);
+                check(&g, w, h);
+                assert!(g.log.height >= 6 && g.now.width >= 55 && g.scene.height >= 15, "{w}x{h}: {g:?}");
+                let p = room::place(&g);
+                assert!(p.r >= 15.0 && p.cx - p.r > p.x0 && p.glass.0 + p.glass.1 < p.x1 && p.win.3 > p.win.1 + 12.0, "{w}x{h}: {p:?}");
+            }
         }
     }
     for w in (20..240).step_by(7) {
@@ -44,7 +48,7 @@ fn the_room_is_warm_only_when_it_waits() {
         let d = mx - mn;
         mx > 127.0 && mx == p[0] && d / mx >= 0.55 && (28.0..=52.0).contains(&(60.0 * (p[1] - p[2]) / d))
     };
-    let g = geo(200, 51);
+    let g = geo(200, 51, [8, 0]);
     for kind in [Kind::Marigold, Kind::Flytrap, Kind::Mushroom, Kind::Sundew] {
         for m in [Mood::Lively, Mood::Soft, Mood::Moon, Mood::Cold] {
             for hour in [13.0, 23.0] {
@@ -62,7 +66,7 @@ fn the_room_is_warm_only_when_it_waits() {
 fn the_clock_marks_have_room() {
     for (w, _) in SIZES {
         for span in [600.0, 2000.0, 5400.0] {
-            let s = tape::Scale::of(geo(w, 48).tape, (10_000.0 - span, 10_000.0));
+            let s = tape::Scale::of(geo(w, 48, most(w, 48)).tape, (10_000.0 - span, 10_000.0));
             let m = tape::marks(&s);
             assert!(m.len() >= 2 && m.windows(2).all(|w| s.x(w[1]) - s.x(w[0]) >= 21.0), "{w} {span}: {m:?}");
         }
