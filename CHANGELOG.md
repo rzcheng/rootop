@@ -1,13 +1,13 @@
 # Changelog
 
-## Unreleased
+## 0.7.0
 
 - **View 8, the Works:** which agent needs you, and what each one is doing. In graphics terminals of 120x38 or more it is a cutaway under the garden, with every agent in the room of what it does and those waiting on you in line on the porch. Other terminals get a board. `1`–`9`, the arrows or a click pick an agent, `o` lists them all, `⏎` zooms in on its own page: what it asks or is on, its time as a tapestry, every step, its files, processes, helpers and context. See [docs/works.md](docs/works.md).
 - **An island for each project** floats over the rooms, with its name, its ≈$ today and who is at work. It grows with the turns finished there: each one comes home under a balloon, and flowers become a village. An amber lantern at its rim is an agent waiting on you. `i` swaps the islands for the plain garden.
 - **In its rooms:** agents toddle between rooms, sleepers have a berth each, and idle neighbours chat, share a drink or splash each other until there is work. A clay kiln per CPU core glows as high as that core's load.
 - **The Works answers you:** `/` finds an agent, `s` puts a waiting one off for a while, `w` lights only those who need you, `t` is a tour for a second screen, `h` hides the words, and `c` saves the scene as a picture (`C` as a short film). Point at a kiln, a vial, the memory vein or a room's name and it says what is behind it. There is also a bell to ring. `?` lists every key.
 - **One colour per project** in the Works, and a name for every session: one without a title is called by its project and agent, such as "web-app Codex 2".
-- **Less to draw:** the Works sends the terminal only the parts of its picture that changed.
+- **Lighter and steadier:** the Works sends the terminal only the parts of its picture that changed, and does about a quarter less work a frame. The process scan, progress files and free space are read on a thread of their own, so a slow read never holds up the picture.
 - **Finished turns** are counted per project and day, for Claude Code and Codex.
 - **The Seedwyrm** has one size for the garden it is in, beats its wings most of the time, and flies at the same speed at any frame rate.
 - **Fix:** Claude Code and Codex logs kept outside `~/.claude` and `~/.codex` are found: under `CLAUDE_CONFIG_DIR` and `CODEX_HOME`, and in `~/.config/claude`, where newer Claude Code keeps them on Linux. Before, the Works stayed empty and the token counts were missing for anyone set up that way. With nobody there, the Works now says why.
