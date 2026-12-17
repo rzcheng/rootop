@@ -36,6 +36,7 @@ pub(super) fn inputs<'a>(c: &'a Crowd, now: f64, (graphics, hd): (bool, bool), t
         hour: 13.6,
         ground: None,
         busy: super::play::Busy::demo(1.0),
+        quiet: crate::ui::works::QUIET,
     }
 }
 
@@ -448,6 +449,28 @@ fn the_text_board_fits_small_windows() {
         if h >= 18 {
             assert!(text.contains("NEED YOU") && text.contains("AGENTS"), "{w}x{h}:\n{text}");
         }
+    }
+}
+
+/// With nobody here, the Works says why: still reading, no logs where the agents keep them, or
+/// no one at work lately; the board and the scene's list both show it.
+#[test]
+fn an_empty_works_says_why() {
+    let mut tok = crate::tokens::Summary::default();
+    assert!(super::quiet(&tok).contains("reading"), "before the first read");
+    tok.ready = true;
+    assert!(super::quiet(&tok).contains("no agent logs found"), "no log folder");
+    tok.agents = vec!["claude".into()];
+    assert_eq!(super::quiet(&tok), QUIET, "logs, but nobody lately");
+    let c = Crowd { s: vec![], p: Page::default(), m: HashMap::new(), t: ProjTok::default() };
+    let pal = Palette { truecolor: true, light: false };
+    for (w, h, look) in [(100u16, 30u16, (false, false)), (200, 53, (true, false)), (128, 72, (true, true))] {
+        let area = Rect { x: 0, y: 0, width: w, height: h };
+        let mut buf = Buffer::empty(area);
+        let inp = Inputs { quiet: "no agent logs found: see docs/works.md", ..inputs(&c, T0, look, 0.0) };
+        draw(&mut Pen { buf: &mut buf, area, pal: &pal, fade: 1.0 }, &inp, &mut View::default());
+        let text: String = (0..h).map(|y| (0..w).map(|x| buf[(x, y)].symbol().to_string()).collect::<String>() + "\n").collect();
+        assert!(text.contains("no agent logs found"), "{w}x{h} {look:?}:\n{text}");
     }
 }
 

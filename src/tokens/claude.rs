@@ -247,7 +247,7 @@ impl Source for Claude {
         "claude"
     }
     fn dirs(&self) -> Vec<String> {
-        vec![format!("{}/.claude/projects", self.home)]
+        super::source::claude_dirs(&self.home, super::source::env)
     }
     fn wants(&self, p: &Path) -> bool {
         p.extension().map(|e| e == "jsonl").unwrap_or(false)

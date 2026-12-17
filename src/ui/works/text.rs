@@ -28,6 +28,8 @@ pub struct Text<'a> {
     pub focus: Option<&'a str>,
     /// the picked one's resume command was just copied
     pub copied: bool,
+    /// why nobody is here (see `super::quiet`)
+    pub quiet: &'a str,
 }
 
 impl Text<'_> {
@@ -158,7 +160,13 @@ pub fn draw(p: &mut Pen, f: &Text) -> Vec<(Rect, usize)> {
         }
         y += 1;
     }
-    // AGENTS: a dot per agent, by project
+    // AGENTS: a dot per agent, by project; with none, why
+    if !lines && y + 1 < bot && b.groups.is_empty() {
+        y += 1;
+        label(p, y, "AGENTS", SEC);
+        p.put_bg(LX, y, &draw::pad(f.quiet, w.saturating_sub(LX + 1) as usize), DIM, PAGE, false);
+        y += 1;
+    }
     if !lines && y + 1 < bot && !b.groups.is_empty() {
         y += 1;
         label(p, y, "AGENTS", SEC);

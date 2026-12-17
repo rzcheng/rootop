@@ -55,6 +55,7 @@ fn frame_at(c: &Crowd, procs: &[Proc], v: &mut View, (w, h): (u16, u16), l: &Loo
         hour: l.hour,
         ground: None,
         busy: Default::default(),
+        quiet: crate::ui::works::QUIET,
     };
     v.den.procs = procs.to_vec();
     let mut p = Pen { buf: &mut buf, area, pal: &pal, fade: 1.0 };

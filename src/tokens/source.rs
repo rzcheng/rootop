@@ -159,6 +159,48 @@ pub trait Source: Send {
     fn whole(&self, _doc: &[u8], _path: &Path, _ctx: &mut Ctx, _out: &mut Vec<Row>) {}
 }
 
+/// The folders an agent may keep its logs in, each once, in this order: those `var` names (a
+/// list split by commas, as `CLAUDE_CONFIG_DIR` may be; `~/` is the home folder), then `homes`.
+/// Each gives its `subs` (where the logs are inside it). Two names for one folder (a link, a
+/// trailing slash) count once, so no log is read twice.
+pub fn log_dirs(home: &str, var: Option<&str>, homes: &[String], subs: &[&str]) -> Vec<String> {
+    let named = var.unwrap_or("").split(',').map(str::trim).filter(|s| !s.is_empty());
+    let named = named.map(|s| s.strip_prefix("~/").map_or_else(|| s.to_string(), |r| format!("{home}/{r}")));
+    let mut seen: Vec<std::path::PathBuf> = vec![];
+    let mut out = vec![];
+    for base in named.chain(homes.iter().cloned()) {
+        let base = base.trim_end_matches('/').to_string();
+        if base.is_empty() || !base.starts_with('/') {
+            continue; // (a relative path would depend on where rootop was started)
+        }
+        let id = std::fs::canonicalize(&base).unwrap_or_else(|_| base.clone().into());
+        if seen.contains(&id) {
+            continue;
+        }
+        seen.push(id);
+        out.extend(subs.iter().map(|s| format!("{base}/{s}")));
+    }
+    out
+}
+
+/// Where Claude Code writes its logs: `CLAUDE_CONFIG_DIR`, the XDG config folder (newer Claude
+/// Code on Linux), `~/.claude`.
+pub fn claude_dirs(home: &str, env: impl Fn(&str) -> Option<String>) -> Vec<String> {
+    let xdg = env("XDG_CONFIG_HOME").filter(|x| x.starts_with('/')).unwrap_or_else(|| format!("{home}/.config"));
+    log_dirs(home, env("CLAUDE_CONFIG_DIR").as_deref(), &[format!("{xdg}/claude"), format!("{home}/.claude")], &["projects"])
+}
+
+/// Where Codex writes its logs: `CODEX_HOME`, and `~/.codex` too (the ChatGPT and Codex apps may
+/// not see a `CODEX_HOME` set in the shell).
+pub fn codex_dirs(home: &str, env: impl Fn(&str) -> Option<String>) -> Vec<String> {
+    log_dirs(home, env("CODEX_HOME").as_deref(), &[format!("{home}/.codex")], &["sessions", "archived_sessions"])
+}
+
+/// The environment, for the two above.
+pub fn env(k: &str) -> Option<String> {
+    std::env::var(k).ok()
+}
+
 /// All sources that ship with rootop. Add a new agent here.
 pub fn all(home: &str, roots: &[String]) -> Vec<Box<dyn Source>> {
     vec![
@@ -225,6 +267,34 @@ mod tests {
         assert_eq!(TOOL_KINDS[tool_kind("Grep")], "read");
         assert_eq!(TOOL_KINDS[tool_kind("Task")], "agents");
         assert_eq!(TOOL_KINDS[tool_kind("mcp__x__y")], "other");
+    }
+    /// Logs kept where the agent was told to keep them are found: `CLAUDE_CONFIG_DIR` (one or a
+    /// list), the XDG folder, `CODEX_HOME`, and the default folders after them; a folder reached
+    /// by two names is read once.
+    #[test]
+    fn log_folders() {
+        let tmp = std::env::temp_dir().join(format!("rootop-logdirs-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&tmp);
+        let home = tmp.to_string_lossy().to_string();
+        for d in [".claude", "work-claude", ".codex", "codex-b"] {
+            std::fs::create_dir_all(tmp.join(d)).unwrap();
+        }
+        std::os::unix::fs::symlink(tmp.join(".claude"), tmp.join("same-claude")).unwrap();
+        let env = |pairs: &'static [(&'static str, &'static str)]| move |k: &str| pairs.iter().find(|p| p.0 == k).map(|p| p.1.to_string());
+        let rel = |v: Vec<String>| v.into_iter().map(|d| d.replacen(&home, "~", 1)).collect::<Vec<_>>();
+        // nothing set: the XDG folder, then ~/.claude
+        assert_eq!(rel(claude_dirs(&home, env(&[]))), ["~/.config/claude/projects", "~/.claude/projects"]);
+        // a folder of its own, a list, `~/`; a link to ~/.claude and a trailing slash count once
+        let set = env(&[("CLAUDE_CONFIG_DIR", "~/work-claude, ~/same-claude/,,relative")]);
+        assert_eq!(rel(claude_dirs(&home, set)), ["~/work-claude/projects", "~/same-claude/projects", "~/.config/claude/projects"]);
+        let set = env(&[("XDG_CONFIG_HOME", "/x/cfg")]);
+        assert_eq!(rel(claude_dirs(&home, set))[0], "/x/cfg/claude/projects");
+        // Codex: CODEX_HOME first, ~/.codex as well
+        let set = env(&[("CODEX_HOME", "~/codex-b")]);
+        assert_eq!(rel(codex_dirs(&home, set)), ["~/codex-b/sessions", "~/codex-b/archived_sessions", "~/.codex/sessions", "~/.codex/archived_sessions"]);
+        let set = env(&[("CODEX_HOME", "~/.codex/")]);
+        assert_eq!(rel(codex_dirs(&home, set)), ["~/.codex/sessions", "~/.codex/archived_sessions"]);
+        let _ = std::fs::remove_dir_all(&tmp);
     }
     #[test]
     fn max_merge() {

@@ -211,7 +211,24 @@ pub struct Inputs<'a> {
     pub ground: Option<(bool, i32)>,
     /// the busiest processes, when a plaque in the scene asks for them
     pub busy: play::Busy,
+    /// why nobody is here, when nobody is (see `quiet`)
+    pub quiet: &'static str,
 }
+
+/// Nobody here, and why: the logs are still being read, none were found where the agents keep
+/// them (see docs/works.md, "Nobody shows up"), or no agent was at work in the last hour.
+pub fn quiet(tok: &crate::tokens::Summary) -> &'static str {
+    if !tok.ready {
+        "reading the agents' logs…"
+    } else if !tok.any() {
+        "no agent logs found: see docs/works.md"
+    } else {
+        QUIET
+    }
+}
+
+/// Nobody at work in the last hour.
+pub const QUIET: &str = "no agents running: one shows up here";
 
 /// Where the Sky Garden puts its ground line (standard px) in a strip `h` px tall, as the garden
 /// itself does: HD keeps about a quarter for the island's underside, standard 15% for the soil.
@@ -602,7 +619,7 @@ pub fn draw(p: &mut Pen, inp: &Inputs, v: &mut View) {
             tall = rows;
         }
         let mut sub = Pen { buf: &mut *p.buf, area: pic, pal: p.pal, fade: p.fade };
-        let f = rooms::Frame { b: &b, now, t: inp.t, calm: inp.calm, sel, lamps: &lamp_cols, sky, open: v.all, tall, focus, play: &v.play };
+        let f = rooms::Frame { b: &b, now, t: inp.t, calm: inp.calm, sel, lamps: &lamp_cols, sky, open: v.all, tall, focus, play: &v.play, quiet: inp.quiet };
         let mut px = draw::Px { cv: &mut v.art, k };
         // (the names first: the list is over them, and the open one instead of them)
         let mut hits = if v.all || words <= 0.0 {
@@ -652,7 +669,19 @@ pub fn draw(p: &mut Pen, inp: &Inputs, v: &mut View) {
         hits
     } else if mode == Mode::Text {
         v.art_at = None;
-        let tf = text::Text { b: &b, now, t: inp.t, calm: inp.calm, sel, lamps: &lamp_cols, show_cost: inp.show_cost, machine: &inp.machine, focus, copied };
+        let tf = text::Text {
+            b: &b,
+            now,
+            t: inp.t,
+            calm: inp.calm,
+            sel,
+            lamps: &lamp_cols,
+            show_cost: inp.show_cost,
+            machine: &inp.machine,
+            focus,
+            copied,
+            quiet: inp.quiet,
+        };
         let hits = text::draw(p, &tf);
         v.chips = draw::top_line_on(p, &b, inp.show_cost, focus, w);
         note_cells(p, v, inp);
@@ -801,6 +830,7 @@ pub fn draw_view(buf: &mut Buffer, area: Rect, app: &mut App, fade: f32) {
             (_, true) => play::Busy::demo(0.4 + app.heat),
             _ => play::Busy::of(&app.m.snap),
         },
+        quiet: if crowd.is_some() { QUIET } else { quiet(tok) },
     };
     app.works.live.life.sky = z.map(|_| crate::ui::lab::rw::Sky {
         season: crate::ui::garden::Season::now(),
