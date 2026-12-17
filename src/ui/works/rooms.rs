@@ -44,6 +44,8 @@ pub struct Frame<'a> {
     pub focus: Option<&'a str>,
     /// how brightly each one is lit: the others' rows and names step back
     pub play: &'a super::play::Play,
+    /// why nobody is here (see `super::quiet`)
+    pub quiet: &'a str,
 }
 
 impl Frame<'_> {
@@ -257,7 +259,9 @@ pub fn draw(p: &mut Pen, px: &mut Px, f: &Frame, was: &mut Rows) -> Vec<(Rect, u
     let (lx, bw) = list_at(w, f.sky);
     if n == 0 {
         planks(p, px, (lx, 0, bw), &[(1, Plank::default())], 4 * px.k, 1.0);
-        p.over(lx + 2, 0, "no agents running: one shows up here", draw::DIM, false);
+        let room = bw.saturating_sub(3) as usize;
+        let why = if f.quiet.chars().count() > room { draw::pad(f.quiet, room) } else { f.quiet.to_string() };
+        p.over(lx + 2, 0, &why, draw::DIM, false);
         return hits;
     }
     let cap = list_cap(f.sky);

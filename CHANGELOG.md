@@ -10,6 +10,7 @@
 - **Less to draw:** the Works sends the terminal only the parts of its picture that changed.
 - **Finished turns** are counted per project and day, for Claude Code and Codex.
 - **The Seedwyrm** has one size for the garden it is in, beats its wings most of the time, and flies at the same speed at any frame rate.
+- **Fix:** Claude Code and Codex logs kept outside `~/.claude` and `~/.codex` are found: under `CLAUDE_CONFIG_DIR` and `CODEX_HOME`, and in `~/.config/claude`, where newer Claude Code keeps them on Linux. Before, the Works stayed empty and the token counts were missing for anyone set up that way. With nobody there, the Works now says why.
 - **Fix:** disk sizes no longer creep up as folders come and go. Everything is also counted again once a week, quietly in the background.
 - **Docs:** the README is mostly pictures, and [docs/](docs/README.md) has a page per subject.
 

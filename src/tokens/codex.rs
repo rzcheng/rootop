@@ -90,7 +90,7 @@ impl Source for Codex {
         "codex"
     }
     fn dirs(&self) -> Vec<String> {
-        vec![format!("{}/.codex/sessions", self.home), format!("{}/.codex/archived_sessions", self.home)]
+        super::source::codex_dirs(&self.home, super::source::env)
     }
     fn wants(&self, p: &Path) -> bool {
         let n = p.file_name().and_then(|n| n.to_str()).unwrap_or("");

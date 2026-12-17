@@ -4,8 +4,8 @@ rootop shows how many AI tokens each project used, read from your coding agents'
 
 | Agent | Logs read |
 |---|---|
-| Claude Code (CLI and the desktop app's Code tab) | `~/.claude/projects/**/*.jsonl` |
-| Codex CLI | `~/.codex/sessions/**/rollout-*.jsonl`, `~/.codex/archived_sessions/` |
+| Claude Code (CLI and the desktop app's Code tab) | `~/.claude/projects/**/*.jsonl`; also under `$CLAUDE_CONFIG_DIR` (one folder or a comma-separated list) and `~/.config/claude` (newer Claude Code on Linux) |
+| Codex CLI | `~/.codex/sessions/**/rollout-*.jsonl`, `~/.codex/archived_sessions/`; also under `$CODEX_HOME` |
 | Gemini CLI | `~/.gemini/tmp/<project hash>/chats/*.json` |
 | ChatGPT app, work chats | the same Codex logs. The app runs these chats through a bundled Codex, and each log names the app, so they count as "chatgpt" |
 

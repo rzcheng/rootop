@@ -245,6 +245,16 @@ None of this touches the machine or an agent. Snoozes are kept in memory and end
 
 Where an agent's log doesn't hold something, the page says "not reported". Without graphics, or under about 120x38, the page is the same words on plain grounds.
 
+## Nobody shows up
+
+The Works lists the agents whose logs were written in the last hour, read from where each agent keeps them ([the folders](tokens.md)). With nobody there, the list's first line says why:
+
+- **"reading the agents' logs…":** rootop has just started. The newest logs are read first, so this passes in a moment.
+- **"no agent logs found":** none of those folders exist. If Claude Code keeps its files elsewhere, start rootop with `CLAUDE_CONFIG_DIR` set as it is for Claude Code, and the same for Codex with `CODEX_HOME`. A variable set only in another shell or for one app doesn't reach rootop.
+- **"no agents running":** logs were found, but none was written in the last hour.
+
+Only coding agents keep logs on your machine: Claude Code, in the terminal or in the Claude app's Code tab, Codex, Gemini CLI, and the ChatGPT app's work chats. Ordinary chats in the Claude or ChatGPT apps are kept on their servers, so they never show here.
+
 ## How it stays affordable
 
 This is the most expensive view: see [what it costs](how-it-works.md#what-it-costs).

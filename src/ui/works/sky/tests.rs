@@ -38,6 +38,7 @@ fn strained(v: &mut View, (w, h): (u16, u16), hd: bool, t: f64, (n, projects, wa
         hour: 13.6,
         ground: Some((hd, 1)),
         busy: crate::ui::works::play::Busy::demo(1.0),
+        quiet: crate::ui::works::QUIET,
     };
     let mut p = Pen { buf: &mut buf, area, pal: &pal, fade: 1.0 };
     draw_works(&mut p, &inp, v);
