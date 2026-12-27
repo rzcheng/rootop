@@ -246,7 +246,7 @@ impl App {
     /// Data tick: recompute needs, place lanterns, queue the title and notifications.
     pub(super) fn attention_tick(&mut self) {
         let now = self.m.snap.when;
-        let disk = (self.fs.total > 0).then(|| self.fs.free as f32 / self.fs.total as f32);
+        let disk = (self.fs.total > 0).then_some(self.fs.free as f32 / self.fs.total as f32);
         let runs = self.m.tracker.projects.iter().flat_map(|(p, pr)| pr.runs.iter().map(move |r| (p.as_str(), r)));
         let raw = attention::gather(runs, &self.tok.sessions, disk, self.m.snap.mem.pressure, now);
         let was_quiet = !self.attn.any_alert();
