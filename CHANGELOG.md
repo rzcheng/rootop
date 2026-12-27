@@ -1,8 +1,8 @@
 # Changelog
 
-## Unreleased
+## 0.7.1
 
-- **Any number of cores:** machines with more cores than fit show them all. Neighbours share a kiln in the Works or a meter in the Machine view, which burns with their mean and says how many share it. Before, the ones that didn't fit were left out.
+- **Any number of cores:** machines with more cores than fit show them all. Neighbours share a kiln in the Works or a meter in the Machine view, which burns with their mean. It says how many share it where there is room, and pointing at a kiln tells which cores. Before, the ones that didn't fit were left out.
 - **Fix:** performance and efficiency cores were the wrong way round on hybrid Intel Linux machines, which list the fast ones first. Each core's kind is now asked of the system. ARM Linux boards with two sizes of core have them told apart too.
 - Machines with one kind of core no longer show an empty E-CORES label.
 
