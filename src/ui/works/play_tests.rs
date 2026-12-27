@@ -306,6 +306,39 @@ fn what_is_clicked_is_what_is_there() {
     }
 }
 
+/// On a machine with more cores than the line has room for, each kiln says whose it is, and all
+/// the cores are somewhere; one kind of core goes without its name.
+#[test]
+fn shared_kilns_say_which_cores_they_burn_for() {
+    let c = crowd(T0 + 30.0);
+    let area = Rect { x: 0, y: 0, width: 200, height: 53 };
+    let pal = Palette { truecolor: true, light: false };
+    let frame = |v: &mut View, (p, e): (usize, usize), t: f64| {
+        let mut buf = Buffer::empty(area);
+        let mut inp = inputs(&c, T0 + t, (true, true), t);
+        inp.mach.cores = (0..p + e).map(|i| (i < p, if i < 4 { i as f32 * 0.2 } else { 0.5 })).collect();
+        draw(&mut Pen { buf: &mut buf, area, pal: &pal, fade: 1.0 }, &inp, v);
+        words(&buf)
+    };
+    for (n, foot, first) in
+        [((128, 0), "128 cores · 4 a kiln", " cores 1–4 "), ((96, 32), "96P 32E · 4 a kiln", "performance cores 1–4 "), ((4, 0), "4 cores", " core 1 ")]
+    {
+        let mut v = View::default();
+        let page = frame(&mut v, n, 30.0);
+        assert!(page.contains(foot), "{page}");
+        let (x, y) = cell(&v, Thing::Kiln(0));
+        hover(&mut v, x, y);
+        frame(&mut v, n, 30.5);
+        let page = frame(&mut v, n, 31.0);
+        assert!(page.contains(first), "{first}: {page}");
+        assert_eq!(page.contains("performance"), n.1 > 0);
+        assert!(n.0 < 9 || page.contains("30%"), "their mean: {page}");
+        // the machine changes under it: another kiln line, and no panic
+        frame(&mut v, (2, 0), 32.0);
+        assert_eq!(v.live.things().iter().filter(|t| matches!(t.0, Thing::Kiln(_))).count(), 2);
+    }
+}
+
 #[test]
 fn a_kiln_says_its_load_and_takes_a_log() {
     let mut v = View::default();

@@ -140,7 +140,7 @@ A vaulted cellar runs the length of the house, under the rooms. From the left:
 | Part | Shows |
 |---|---|
 | cistern | swap |
-| kilns | one per CPU core. The fire stands in its window as high as the core's load: the top is 100%, the pale stones at the sides are 50%. It goes from violet embers to rose to coral with a white heart, and comes out of the chimney when the core is flat out. A performance core's kiln is a broad bottle of red clay, an efficiency core's a slim one under a green glaze |
+| kilns | one per CPU core. The fire stands in its window as high as the core's load: the top is 100%, the pale stones at the sides are 50%. It goes from violet embers to rose to coral with a white heart, and comes out of the chimney when the core is flat out. A performance core's kiln is a broad bottle of red clay, an efficiency core's a slim one under a green glaze. Where a machine has more cores than there is room for, 2, 4 or more neighbours share a kiln that burns with their mean |
 | crystals | the GPU |
 | rack of 24 vials | today's tokens, one vial an hour. Each is as full as its hour was busy, in layers of the projects' own colours. A scratch on the glass is what that hour usually has |
 | round flask | the whole day, against the busiest day of the last month, in the same layers. The tick on the glass is a usual day |
@@ -213,7 +213,7 @@ The mouse also works on the scene itself. Rest the pointer on a thing, and a sma
 
 | Point at | Says |
 |---|---|
-| a kiln | that core's load, and the busiest processes over all cores (rootop doesn't know which core a process is on) |
+| a kiln | that core's load (or which cores share it, and their mean), and the busiest processes over all cores (rootop doesn't know which core a process is on) |
 | a vial of the still | that hour's tokens, and which projects spent them |
 | the flask | today's tokens by project |
 | the memory vein, the cistern, the crystals | memory and its largest users, swap, the GPU |

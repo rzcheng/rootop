@@ -957,10 +957,15 @@ fn says(play: &Play, live: &rw::Live, w: Thing, b: &Board, inp: &Inputs) -> Opti
     let bytes = |u: u64| gb(u as f32 / (1u64 << 30) as f32);
     Some(match w {
         Thing::Kiln(i) => {
-            let &(p, load) = m.cores.get(i)?;
-            let same = m.cores[..i].iter().filter(|c| c.0 == p).count() + 1;
-            let kind = if p { "performance" } else { "efficiency" };
-            let mut s = Plaque::new(format!("{kind} core {same}"), pct(load));
+            let (a, b) = live.kiln_cores(i)?;
+            let (of, p) = (m.cores.get(a..b)?, m.cores.get(a)?.0);
+            let load = of.iter().map(|c| c.1).sum::<f32>() / of.len() as f32;
+            // (numbered within its kind, which is only told where there are two)
+            let first = m.cores[..a].iter().filter(|c| c.0 == p).count() + 1;
+            let two = m.cores.iter().any(|c| c.0 != p);
+            let kind = if !two { String::new() } else { format!("{} ", if p { m.kinds.fast } else { m.kinds.slow }) };
+            let which = if b - a == 1 { format!("core {first}") } else { format!("cores {first}–{}", first + b - a - 1) };
+            let mut s = Plaque::new(format!("{kind}{which}"), pct(load));
             s.bar = Some(load);
             s.head = format!("busiest now, on all {} cores", m.cores.len());
             let most = inp.busy.cpu.first().map_or(1.0, |c| c.1.max(0.01));

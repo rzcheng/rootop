@@ -347,6 +347,7 @@ pub fn live_mach(s: &crate::collect::Snapshot, heat: f32) -> rw::LiveMach {
     let swap = g(m.swap_used);
     rw::LiveMach {
         cores,
+        kinds: s.kinds,
         cpu: s.machine,
         load: s.load as f32,
         mem: parts.iter().sum(),
@@ -372,8 +373,9 @@ pub fn demo_mach(t: f64, heat: f32) -> rw::LiveMach {
     let lv = [0.18f32, 0.55, 0.85, 0.97];
     let (i, u) = ((h.floor() as usize).min(2), h - h.floor().min(2.0));
     let base = lv[i] + (lv[i + 1] - lv[i]) * u;
+    let (np, ne) = crate::demo::cores().unwrap_or((8, 4));
     let cores: Vec<(bool, f32)> =
-        (0..12).map(|i| (i < 8, (base + (0.06 + 0.2 * (1.0 - base)) * (t * 0.13 + i as f64 * 1.7).sin() as f32).clamp(0.02, 1.0))).collect();
+        (0..np + ne).map(|i| (i < np, (base + (0.06 + 0.2 * (1.0 - base)) * (t * 0.13 + i as f64 * 1.7).sin() as f32).clamp(0.02, 1.0))).collect();
     let cpu = cores.iter().map(|c| c.1).sum::<f32>() / cores.len() as f32;
     rw::LiveMach {
         cores,

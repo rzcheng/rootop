@@ -98,8 +98,9 @@ pub struct Snapshot {
     pub projects: Vec<ProjectGroup>,
     pub others: Vec<OtherApp>, // sorted by cpu desc
     pub user_cpu: f32,         // sum of all readable procs, % of one core
-    pub cores: Vec<f32>,       // 0..1 per core, E-cores first
-    pub n_e: usize,
+    pub cores: Vec<f32>,       // 0..1 per core, the slow (efficiency) kind first on every platform
+    pub n_e: usize,            // how many of them are the slow kind (0: all cores are one kind)
+    pub kinds: sys::Kinds,
     pub machine: f32, // 0..1 of all cores
     pub mem: sys::Mem,
     pub gpu: Option<f32>,
@@ -131,7 +132,9 @@ pub struct Collector {
     tick: u64,
     page: u64,
     memtotal: u64,
-    n_e: usize,
+    /// which cores are the slow kind, in the order of `cur_cores`
+    slow: Vec<bool>,
+    kinds: sys::Kinds,
     thermal: sys::Thermal,
     gpu: sys::Gpu,
     /// the GPU's load as last read, and when
@@ -146,6 +149,23 @@ pub struct Collector {
     net_rate: (f32, f32),
 }
 
+/// See `Collector::core_load`: from the counts (busy, all) before and now, core by core.
+fn load_of(prev: &[(u64, u64)], cur: &[(u64, u64)], slow: &[bool]) -> (Vec<f32>, usize, f32) {
+    let (mut slows, mut fasts) = (vec![], Vec::with_capacity(cur.len()));
+    let (mut busy, mut tot) = (0u64, 0u64);
+    for (i, c) in cur.iter().enumerate() {
+        let p = prev.get(i).copied().unwrap_or((0, 0));
+        let (db, dt) = (c.0.saturating_sub(p.0), c.1.saturating_sub(p.1));
+        busy += db;
+        tot += dt;
+        let load = if dt > 0 { db as f32 / dt as f32 } else { 0.0 };
+        if slow.get(i) == Some(&true) { slows.push(load) } else { fasts.push(load) }
+    }
+    let n = slows.len();
+    slows.append(&mut fasts);
+    (slows, n, if tot > 0 { busy as f32 / tot as f32 } else { 0.0 })
+}
+
 fn now_unix() -> f64 {
     std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_secs_f64()).unwrap_or(0.0)
 }
@@ -153,7 +173,6 @@ fn now_unix() -> f64 {
 impl Collector {
     pub fn new(roots: &[String]) -> Self {
         let (numer, denom) = sys::timebase();
-        let (n_e, _) = sys::core_split();
         Collector {
             roots: roots.iter().map(|r| crate::config::expand(r)).collect(),
             home: sys::home(),
@@ -167,7 +186,8 @@ impl Collector {
             tick: 0,
             page: sys::page_size(),
             memtotal: sys::mem_total(),
-            n_e,
+            slow: vec![],
+            kinds: sys::core_kinds(),
             thermal: sys::Thermal::new(),
             gpu: sys::Gpu::new(),
             gpu_prev: None,
@@ -243,12 +263,13 @@ impl Collector {
             return s;
         }
         let t0 = Instant::now();
-        let (cores, machine) = self.core_load();
+        let (cores, n_e, machine) = self.core_load();
         let (net, gpu) = (self.net(), self.gpu_load());
         let base = &self.full.as_ref().expect("a full scan ran first").1;
         Snapshot {
             when: now_unix(),
             cores,
+            n_e,
             machine,
             mem: sys::memory(self.memtotal, self.page),
             gpu,
@@ -295,21 +316,23 @@ impl Collector {
         self.net_rate
     }
 
-    /// Per-core load since the last call, and the whole machine's.
-    fn core_load(&mut self) -> (Vec<f32>, f32) {
+    /// Per-core load since the last call (the slow kind first), how many are the slow kind, and
+    /// the whole machine's load.
+    fn core_load(&mut self) -> (Vec<f32>, usize, f32) {
         std::mem::swap(&mut self.prev_cores, &mut self.cur_cores);
         sys::core_ticks(&mut self.cur_cores);
-        let mut cores = Vec::with_capacity(self.cur_cores.len());
-        let (mut busy, mut tot) = (0u64, 0u64);
-        for (i, c) in self.cur_cores.iter().enumerate() {
-            let p = self.prev_cores.get(i).copied().unwrap_or((0, 0));
-            let db = c.0.saturating_sub(p.0);
-            let dtt = c.1.saturating_sub(p.1);
-            busy += db;
-            tot += dtt;
-            cores.push(if dtt > 0 { db as f32 / dtt as f32 } else { 0.0 });
+        if self.cur_cores.len() != self.slow.len() {
+            // the first reading, or cores went on or off (the old counts are another core's then)
+            if !self.slow.is_empty() {
+                self.prev_cores.clone_from(&self.cur_cores);
+            }
+            self.slow = sys::slow_cores(self.cur_cores.len());
         }
-        (cores, if tot > 0 { busy as f32 / tot as f32 } else { 0.0 })
+        let r = load_of(&self.prev_cores, &self.cur_cores, &self.slow);
+        match crate::demo::cores().filter(|_| crate::ui::DEMO.load(std::sync::atomic::Ordering::Relaxed)) {
+            Some((p, e)) => ((0..p + e).map(|i| 0.5 + 0.45 * (i as f32 * 1.7).sin()).collect(), e, r.2),
+            None => r,
+        }
     }
 
     pub fn sample(&mut self) -> Snapshot {
@@ -517,14 +540,15 @@ impl Collector {
         others.truncate(12);
 
         // cores
-        let (cores, machine) = self.core_load();
+        let (cores, n_e, machine) = self.core_load();
 
         Snapshot {
             when: wall,
             projects,
             others,
             user_cpu,
-            n_e: self.n_e.min(cores.len()),
+            n_e,
+            kinds: self.kinds,
             cores,
             machine,
             mem: sys::memory(self.memtotal, self.page),
@@ -590,4 +614,32 @@ fn short_args(args: &[String], home: &str) -> String {
 
 fn basename_if_long(s: &str) -> String {
     if s.len() > 24 && s.contains('/') { basename(s).to_string() } else { s.to_string() }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// The slow kind comes first whatever order the machine lists its cores in, each with its own
+    /// load, and a core that has just come on has no other's counts.
+    #[test]
+    fn the_slow_cores_come_first() {
+        let prev = [(0, 0); 4];
+        let cur = [(90, 100), (80, 100), (10, 100), (20, 100)];
+        // hybrid x86 lists the fast ones first
+        assert_eq!(load_of(&prev, &cur, &[false, false, true, true]), (vec![0.1, 0.2, 0.9, 0.8], 2, 0.5));
+        // Apple Silicon the slow ones
+        assert_eq!(load_of(&prev, &cur, &[true, true, false, false]), (vec![0.9, 0.8, 0.1, 0.2], 2, 0.5));
+        // one kind; nothing has passed since the last reading
+        assert_eq!(load_of(&prev, &cur, &[false; 4]), (vec![0.9, 0.8, 0.1, 0.2], 0, 0.5));
+        assert_eq!(load_of(&cur, &cur, &[false; 4]), (vec![0.0; 4], 0, 0.0));
+    }
+
+    #[test]
+    fn this_machines_cores() {
+        let mut c = Collector::new(&[]);
+        let (cores, n, _) = c.core_load();
+        assert!(!cores.is_empty() && n < cores.len());
+        assert_eq!(c.slow.iter().filter(|s| **s).count(), n);
+    }
 }

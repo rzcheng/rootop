@@ -35,8 +35,9 @@ pub(crate) struct LiveAg {
 /// The machine, as the live scene needs it.
 #[derive(Clone, Debug, Default)]
 pub(crate) struct LiveMach {
-    /// (performance core, load 0..1)
+    /// (one of the fast kind?, load 0..1), the fast ones first
     pub cores: Vec<(bool, f32)>,
+    pub kinds: crate::sys::Kinds,
     pub cpu: f32,
     pub load: f32,
     pub mem: f32,
@@ -122,12 +123,15 @@ impl LiveSize {
     pub fn rooms(self) -> usize {
         rw_of(self).rooms.len()
     }
-    /// How many kilns stand for `p` performance and `e` efficiency cores.
+    /// The kilns of `p` fast and `e` slow cores: how many cores each burns for, how many stand
+    /// clear of the GPU's niche, and the narrowest's width.
     #[cfg(test)]
-    pub fn kilns(self, p: usize, e: usize) -> usize {
+    pub fn kilns(self, p: usize, e: usize) -> (Vec<usize>, usize, i32) {
         let rw = rw_of(self);
-        let v = kiln_spots(&rw, (0..p + e).map(|i| i < p));
-        v.iter().filter(|k| k.0 + k.1 <= gem_at(&rw).0).count()
+        let of = kiln_cores((p, e), kiln_share(&rw, (p, e)));
+        let v = kiln_spots(&rw, of.iter().map(|k| k.0));
+        let clear = v.iter().filter(|k| k.0 + k.1 <= gem_at(&rw).0).count();
+        (of.iter().map(|k| k.2 - k.1).collect(), clear, v.iter().map(|k| k.1).min().unwrap_or(0))
     }
     /// Where the crust starts (standard px).
     #[cfg(test)]
@@ -164,6 +168,9 @@ pub(crate) struct Live {
     ids: Vec<String>,
     /// the kinds of core the ground was painted for (true: performance)
     cores: Vec<bool>,
+    /// how many fast and slow cores the machine has, and how many of them share a kiln
+    fam: (usize, usize),
+    share: usize,
     /// the machine's numbers as the scene shows them, eased (see `Mach::glides`), and when they
     /// last were
     glide: Vec<f32>,
@@ -221,7 +228,7 @@ const CALM_AT: f64 = 2.0;
 
 impl Default for Live {
     fn default() -> Live {
-        Live { steps: vec![], z: None, k: 0, rw: None, sim: None, ids: vec![], cores: vec![], glide: vec![], glide_t: f64::NAN, drip: 0.0, chalk: (0, 0, 0.0), chalk_t: f64::NAN, duos: Duos::default(), folk: Folk::default(), life: Wild::default(), #[cfg(test)] feet: vec![], ags: vec![], pace: vec![], tidy_t: 0.0, ground: Ground::default(), heat: (0.0, f64::NAN), cool: f64::NEG_INFINITY, wheel: (0.0, f64::NAN), calm_sig: 0, held: (f64::NAN, Default::default()), play: Play::default(), cv: Canvas::new(1, 1), tx: vec![], keep: vec![], glass: None, night: 0.0, moving: false }
+        Live { steps: vec![], z: None, k: 0, rw: None, sim: None, ids: vec![], cores: vec![], fam: (0, 0), share: 1, glide: vec![], glide_t: f64::NAN, drip: 0.0, chalk: (0, 0, 0.0), chalk_t: f64::NAN, duos: Duos::default(), folk: Folk::default(), life: Wild::default(), #[cfg(test)] feet: vec![], ags: vec![], pace: vec![], tidy_t: 0.0, ground: Ground::default(), heat: (0.0, f64::NAN), cool: f64::NEG_INFINITY, wheel: (0.0, f64::NAN), calm_sig: 0, held: (f64::NAN, Default::default()), play: Play::default(), cv: Canvas::new(1, 1), tx: vec![], keep: vec![], glass: None, night: 0.0, moving: false }
     }
 }
 
@@ -293,9 +300,14 @@ fn ag_of(a: &LiveAg) -> Ag {
     Ag { s, wk, age0: 0.0, wt, procs: a.procs, name: "", ask: "", prob, cost: a.cost, hue: a.hue }
 }
 
-fn mach_of(m: &LiveMach) -> Mach {
+fn mach_of(m: &LiveMach, share: usize) -> Mach {
+    let n = families(m);
+    // (a kiln several cores share burns with their mean)
+    let mean = |c: &[(bool, f32)]| c.iter().map(|c| c.1).sum::<f32>() / c.len().max(1) as f32;
     Mach {
-        cores: m.cores.clone(),
+        cores: kiln_cores(n, share).into_iter().map(|(p, a, b)| (p, mean(&m.cores[a..b]))).collect(),
+        n,
+        kinds: m.kinds,
         cpu: m.cpu,
         load: m.load,
         mem: m.mem,
@@ -317,6 +329,12 @@ fn mach_of(m: &LiveMach) -> Mach {
         drip: 0.0,
         day: m.day.clone(),
     }
+}
+
+/// How many fast and slow cores the machine has.
+fn families(m: &LiveMach) -> (usize, usize) {
+    let np = m.cores.iter().filter(|c| c.0).count();
+    (np, m.cores.len() - np)
 }
 
 impl Live {
@@ -606,11 +624,10 @@ pub(crate) fn live_frame(l: &mut Live, z: LiveSize, k: i32, agents: &[LiveAg], m
         l.calm_sig = 0;
     }
     // the layout (and the walking world) for this size
-    if l.cores.len() != m.cores.len() || l.cores.iter().zip(&m.cores).any(|(a, b)| *a != b.0) {
-        l.cores = m.cores.iter().map(|c| c.0).collect();
-        if l.z == Some(z) && l.k == k {
-            l.ground = Ground::paint(l.rw.as_ref().unwrap(), z, k, &l.cores);
-        }
+    let fam = families(m);
+    if l.fam != fam && l.z == Some(z) && l.k == k {
+        l.hearths(fam);
+        l.ground = Ground::paint(l.rw.as_ref().unwrap(), z, k, &l.cores);
     }
     if l.z != Some(z) || l.k != k {
         l.z = Some(z);
@@ -620,6 +637,7 @@ pub(crate) fn live_frame(l: &mut Live, z: LiveSize, k: i32, agents: &[LiveAg], m
         // a different set starts the world over)
         let carry = l.sim.is_some() && l.rw.as_ref().is_some_and(|o| o.z == rw.z && o.open == rw.open && o.rooms.len() == rw.rooms.len());
         l.rw = Some(rw);
+        l.hearths(fam);
         l.ground = Ground::paint(l.rw.as_ref().unwrap(), z, k, &l.cores);
         if carry {
             l.rebuild(t, calm);
@@ -758,7 +776,7 @@ pub(crate) fn live_frame(l: &mut Live, z: LiveSize, k: i32, agents: &[LiveAg], m
             subs += ags[i].s.sub;
         }
     }
-    let mut mach = mach_of(m);
+    let mut mach = mach_of(m, l.share);
     mach.heat = l.heat.0;
     // (every number glides: the fires, the sap and the water climb and fall and never jump; the
     // cores the quickest)

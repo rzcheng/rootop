@@ -40,15 +40,33 @@ fn kilns(rw: &Rw, cores: impl Iterator<Item = bool>) -> Vec<Kiln> {
     let open = foot - top - if tall < 20 { 4 } else { 6 };
     kiln_spots(rw, cores).into_iter().map(|(x, w, p)| Kiln { x, w, top, foot, open, p }).collect()
 }
-/// Where each core's kiln stands along the line: left, width, whether it is a performance core's.
-/// They are as broad as the line has room for, however many cores there are.
+/// How broad `np` fast and `ne` slow cores' kilns can be on the line, and the gap between them;
+/// None: there are too many to stand on it.
+fn kiln_size(rw: &Rw, np: i32, ne: i32) -> Option<(i32, i32)> {
+    let (x0, x1) = kiln_line(rw);
+    (3..=18).rev().flat_map(|p| [(p, 2), (p, 1)]).find(|&(p, g)| kiln_wide(np, ne, p, g) <= x1 - x0 && (g == 2 || p < 12))
+}
+fn kiln_slim(p: i32) -> i32 { if p >= 9 { p * 3 / 4 } else { (p - 1).max(3) } }
+fn kiln_wide(np: i32, ne: i32, p: i32, g: i32) -> i32 { np * (p + g) + ne * (kiln_slim(p) + g) + 2 }
+/// How many cores share a kiln: one each as long as they fit, then 2, 4, 8 … (none is left out,
+/// and the kilns are broad enough again to read their fires).
+fn kiln_share(rw: &Rw, (np, ne): (usize, usize)) -> usize {
+    if kiln_size(rw, np as i32, ne as i32).is_some() { return 1; }
+    (1..12).map(|i| 1 << i).find(|&s| kiln_size(rw, np.div_ceil(s) as i32, ne.div_ceil(s) as i32).is_some_and(|k| k.0 >= 5)).unwrap_or(1 << 12)
+}
+/// Which cores each kiln burns for (the fast ones come first): fast?, from, to.
+fn kiln_cores((np, ne): (usize, usize), share: usize) -> Vec<(bool, usize, usize)> {
+    let of = |p: bool, a: usize, b: usize| (a..b).step_by(share.max(1)).map(move |i| (p, i, (i + share.max(1)).min(b)));
+    of(true, 0, np).chain(of(false, np, np + ne)).collect()
+}
+/// Where each kiln stands along the line: left, width, whether it is a fast core's.
+/// They are as broad as the line has room for, however many there are.
 fn kiln_spots(rw: &Rw, cores: impl Iterator<Item = bool>) -> Vec<(i32, i32, bool)> {
     let cores: Vec<bool> = cores.collect(); let (x0, x1) = kiln_line(rw); let np = cores.iter().filter(|p| **p).count() as i32; let ne = cores.len() as i32 - np;
-    let slim = |p: i32| if p >= 9 { p * 3 / 4 } else { (p - 1).max(3) }; let wide = |p: i32, g: i32| np * (p + g) + ne * (slim(p) + g) + 2;
-    let (w, gap) = (3..=18).rev().flat_map(|p| [(p, 2), (p, 1)]).find(|&(p, g)| wide(p, g) <= x1 - x0 && (g == 2 || p < 12)).unwrap_or((3, 0));
+    let (w, gap) = kiln_size(rw, np, ne).unwrap_or((3, 0));
     // (a breath of space between the two families; what is left over, at both ends)
-    let mut x = x0 + ((x1 - x0 - wide(w, gap)) / 2).max(0); let mut v = vec![]; let mut last = None;
-    for p in cores { if last == Some(!p) { x += 2; } last = Some(p); let kw = if p { w } else { slim(w) }; if x + kw > x1 { break; } v.push((x, kw, p)); x += kw + gap; }
+    let mut x = x0 + ((x1 - x0 - kiln_wide(np, ne, w, gap)) / 2).max(0); let mut v = vec![]; let mut last = None;
+    for p in cores { if last == Some(!p) { x += 2; } last = Some(p); let kw = if p { w } else { kiln_slim(w) }; if x + kw > x1 { break; } v.push((x, kw, p)); x += kw + gap; }
     v
 }
 
@@ -161,8 +179,11 @@ impl Sc {
         if !self.calm { for (ci, (kn, &(_, load))) in ks.iter().zip(&m.cores).enumerate() { self.rw_kiln_smoke(kn, load.clamp(0.0, 1.0), ci, rw.boil.1); } }
         let (fx0, end) = (kiln_line(rw).0 / 2 * 2, gem_at(rw).0);
         let s = format!("cpu {:.0}% · load {:.1} · {} procs", m.cpu * 100.0, m.load, m.procs); let c = if m.cpu > 0.75 { ALERT } else { SEC }; self.tp(fx0, y1 - 4, &s, c, 0.0);
-        let np = m.cores.iter().filter(|c| c.0).count(); let pe = if np == m.cores.len() { format!("{np} cores") } else { format!("{np}P {}E", m.cores.len() - np) };
-        let px = fx0 + 2 * s.chars().count() as i32 + 4; if px + 2 * pe.chars().count() as i32 + 4 < end - 6 { self.tp(px, y1 - 4, &pe, FAINT, 0.0); }
+        // the cores by their kinds, and how many share a kiln where that has room
+        let ((np, ne), (f, l)) = (m.n, m.kinds.letters()); let pe = if ne == 0 { format!("{np} cores") } else { format!("{np}{f} {ne}{l}") };
+        let share = if m.cores.len() < np + ne { format!(" · {} a kiln", kiln_share(rw, m.n)) } else { String::new() };
+        let px = fx0 + 2 * s.chars().count() as i32 + 4; let fits = |s: &str| px + 2 * s.chars().count() as i32 + 4 < end - 6;
+        if let Some(s) = [format!("{pe}{share}"), pe].iter().find(|s| fits(s)) { self.tp(px, y1 - 4, s, FAINT, 0.0); }
         self.rw_gems(cx);
     }
 

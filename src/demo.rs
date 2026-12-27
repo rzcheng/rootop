@@ -4,6 +4,21 @@
 use crate::model::{EvKind, Model};
 use crate::progress::{Health, ProjectRuns, Run, RunEvent, Status, push_loss, push_loss_at};
 
+/// `ROOTOP_DEMO_CORES=8P4E` (or `=4`): with `--demo`, another machine's (performance,
+/// efficiency) cores, to see how the pictures take them.
+pub fn cores() -> Option<(usize, usize)> {
+    static C: std::sync::OnceLock<Option<(usize, usize)>> = std::sync::OnceLock::new();
+    *C.get_or_init(|| parse_cores(&std::env::var("ROOTOP_DEMO_CORES").ok()?))
+}
+
+fn parse_cores(s: &str) -> Option<(usize, usize)> {
+    let s = s.trim().to_ascii_uppercase();
+    let (p, e) = s.split_once('P').unwrap_or((&s, ""));
+    let e = e.trim().trim_end_matches('E');
+    let (p, e) = (p.trim().parse().ok()?, if e.is_empty() { 0 } else { e.parse().ok()? });
+    (1..=1024).contains(&(p + e)).then_some((p, e))
+}
+
 pub const PROJECT: &str = "demo-lab";
 const CYCLE: f64 = 96.0;
 const LABELS: [&str; 6] = ["lr3 s0", "lr3 s1", "lr4 s0", "lr4 s1", "lr5 s0", "lr5 s1"];
@@ -255,6 +270,13 @@ fn label_of(key: &str) -> &str {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn another_machines_cores() {
+        assert_eq!(["8P4E", "8p 16e", "4", "128P", "0P4E"].map(parse_cores), [Some((8, 4)), Some((8, 16)), Some((4, 0)), Some((128, 0)), Some((0, 4))]);
+        assert_eq!(["", "P", "0", "many", "4P4X", "9999"].map(parse_cores), [None; 6]);
+    }
+
     use crate::progress::judge;
     use std::collections::VecDeque;
 

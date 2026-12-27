@@ -496,7 +496,7 @@ impl Sc {
             R::Engine => {
                 let bx0 = x0 + 6; self.rw_drum(q, cx.m.cpu);
                 // the gauges either side of the catwalk (the one on it reads them)
-                self.gauge((x0 + 37) as f32, (c + 9) as f32, 4.5, cx.m.load / cx.m.cores.len().max(1) as f32); self.gauge((x0 + 59) as f32, (c + 9) as f32, 4.5, cx.m.cpu);
+                self.gauge((x0 + 37) as f32, (c + 9) as f32, 4.5, cx.m.load / (cx.m.n.0 + cx.m.n.1).max(1) as f32); self.gauge((x0 + 59) as f32, (c + 9) as f32, 4.5, cx.m.cpu);
                 if cx.m.cpu > 0.75 { self.puffa(bx0 + 15, c + 3, 0.0, 0.8); self.puffa(bx0 + 15, c + 3, 0.33, 0.8); }
                 // the flywheel runs on the machine (faster with the CPU), with or without anyone
                 // here: a steel rim, six spokes, its hub lilac with the GPU; the belt up to the

@@ -117,24 +117,30 @@ pub fn boot_time() -> u64 {
     *B.get_or_init(|| read_str("/proc/stat").and_then(|s| s.lines().find_map(|l| l.strip_prefix("btime ").and_then(|v| v.trim().parse().ok()))).unwrap_or(0))
 }
 
-/// (efficiency cores, performance cores). Hybrid x86 parts expose `cpu_atom` / `cpu_core`.
-pub fn core_split() -> (usize, usize) {
-    let count = |p: &str| {
-        read_str(p).map(|s| {
-            s.trim()
-                .split(',')
-                .filter(|r| !r.is_empty())
-                .map(|r| match r.split_once('-') {
-                    Some((a, b)) => b.parse::<usize>().unwrap_or(0) + 1 - a.parse::<usize>().unwrap_or(0),
-                    None => 1,
-                })
-                .sum::<usize>()
-        })
+/// Which cores are the slow kind, in the order of `core_ticks`. Hybrid x86 parts list theirs in
+/// `cpu_atom`, ARM ones tell each core's capacity; elsewhere all are one kind.
+pub fn slow_cores(n: usize) -> Vec<bool> {
+    // (the cores that are on: their ids have gaps when some are off)
+    let on: Vec<usize> = read_str("/proc/stat").unwrap_or_default().lines().filter_map(super::core_id).collect();
+    let mut slow = match read_str("/sys/devices/cpu_atom/cpus") {
+        Some(s) => {
+            let atom = super::cpu_list(&s);
+            on.iter().map(|i| atom.contains(i)).collect()
+        }
+        None => {
+            let cap = |i: &usize| read_str(&format!("/sys/devices/system/cpu/cpu{i}/cpu_capacity")).and_then(|s| s.trim().parse().ok()).unwrap_or(0);
+            super::slow_by_capacity(&on.iter().map(cap).collect::<Vec<u32>>())
+        }
     };
-    match (count("/sys/devices/cpu_atom/cpus"), count("/sys/devices/cpu_core/cpus")) {
-        (Some(e), Some(p)) => (e, p),
-        _ => (0, std::thread::available_parallelism().map(|n| n.get()).unwrap_or(1)),
+    if slow.iter().all(|&s| s) {
+        slow.fill(false);
     }
+    slow.resize(n, false);
+    slow
+}
+
+pub fn core_kinds() -> super::Kinds {
+    super::Kinds::default()
 }
 
 pub fn page_size() -> u64 {

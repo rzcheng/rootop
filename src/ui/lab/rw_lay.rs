@@ -9,7 +9,7 @@ struct Ag { s: Ses, wk: Wk, age0: f64, /** live: waiting since (frame clock), Na
 enum Prob { No, Stall(f32), Crash(f32), Limit(&'static str), Compact }
 /// the machine
 #[derive(Clone)]
-struct Mach { cores: Vec<(bool, f32)>, cpu: f32, load: f32, mem: f32, mem_tot: f32, parts: [f32; 4], press: u8, swap: f32, swap_tot: f32, swapping: f32, gpu: f32, net: f32, net_in: f32, heat: f32, procs: u32, tok: String, usd: String, tok_f: f32, /** memory pressure, gliding between its steps (0..2) */ squeeze: f32, /** what has dripped from the still so far */ drip: f64, day: LiveDay }
+struct Mach { /** by the kiln: a fast core's (or several's), their load */ cores: Vec<(bool, f32)>, /** all the cores: fast, slow */ n: (usize, usize), kinds: crate::sys::Kinds, cpu: f32, load: f32, mem: f32, mem_tot: f32, parts: [f32; 4], press: u8, swap: f32, swap_tot: f32, swapping: f32, gpu: f32, net: f32, net_in: f32, heat: f32, procs: u32, tok: String, usd: String, tok_f: f32, /** memory pressure, gliding between its steps (0..2) */ squeeze: f32, /** what has dripped from the still so far */ drip: f64, day: LiveDay }
 fn mach_lerp(a: &Mach, b: &Mach, u: f32) -> Mach {
     let l = |x: f32, y: f32| x + (y - x) * u; let mut m = a.clone();
     for (c, d) in m.cores.iter_mut().zip(&b.cores) { c.1 = l(c.1, d.1); }
@@ -26,15 +26,15 @@ impl Mach {
     }
 }
 fn mach_calm() -> Mach {
-    Mach { cores: vec![(true, 0.62), (true, 0.48), (true, 0.71), (true, 0.35), (true, 0.55), (true, 0.22), (true, 0.40), (true, 0.30), (false, 0.18), (false, 0.26), (false, 0.12), (false, 0.20)],
+    Mach { cores: vec![(true, 0.62), (true, 0.48), (true, 0.71), (true, 0.35), (true, 0.55), (true, 0.22), (true, 0.40), (true, 0.30), (false, 0.18), (false, 0.26), (false, 0.12), (false, 0.20)], n: (8, 4), kinds: Default::default(),
         cpu: 0.47, load: 5.2, mem: 24.1, mem_tot: 36.0, parts: [13.2, 4.1, 3.4, 3.4], press: 0, swap: 1.2, swap_tot: 4.0, swapping: 0.0, gpu: 0.31, net: 1.4, net_in: 3.8, heat: 1.0, procs: 612, tok: "2.2M".into(), usd: "≈$14.75".into(), tok_f: 0.62, squeeze: 0.0, drip: 0.0, day: LiveDay::default() }
 }
 fn mach_hot() -> Mach {
-    Mach { cores: vec![(true, 0.99), (true, 0.97), (true, 1.0), (true, 0.98), (true, 0.96), (true, 0.99), (true, 0.95), (true, 0.98), (false, 0.93), (false, 0.97), (false, 0.91), (false, 0.95)],
+    Mach { cores: vec![(true, 0.99), (true, 0.97), (true, 1.0), (true, 0.98), (true, 0.96), (true, 0.99), (true, 0.95), (true, 0.98), (false, 0.93), (false, 0.97), (false, 0.91), (false, 0.95)], n: (8, 4), kinds: Default::default(),
         cpu: 0.97, load: 17.8, mem: 33.9, mem_tot: 36.0, parts: [21.0, 5.2, 6.1, 1.6], press: 2, swap: 3.6, swap_tot: 4.0, swapping: 1.0, gpu: 0.88, net: 6.2, net_in: 11.5, heat: 3.0, procs: 811, tok: "3.9M".into(), usd: "≈$26.10".into(), tok_f: 0.9, squeeze: 0.0, drip: 0.0, day: LiveDay::default() }
 }
 fn mach_idle() -> Mach {
-    Mach { cores: vec![(true, 0.06), (true, 0.03), (true, 0.08), (true, 0.02), (true, 0.04), (true, 0.02), (true, 0.05), (true, 0.01), (false, 0.10), (false, 0.07), (false, 0.04), (false, 0.06)],
+    Mach { cores: vec![(true, 0.06), (true, 0.03), (true, 0.08), (true, 0.02), (true, 0.04), (true, 0.02), (true, 0.05), (true, 0.01), (false, 0.10), (false, 0.07), (false, 0.04), (false, 0.06)], n: (8, 4), kinds: Default::default(),
         cpu: 0.05, load: 0.9, mem: 14.2, mem_tot: 36.0, parts: [6.0, 3.1, 1.2, 3.9], press: 0, swap: 0.3, swap_tot: 4.0, swapping: 0.0, gpu: 0.02, net: 0.05, net_in: 0.1, heat: 0.0, procs: 488, tok: "0".into(), usd: "$0.00".into(), tok_f: 0.0, squeeze: 0.0, drip: 0.0, day: LiveDay::default() }
 }
 

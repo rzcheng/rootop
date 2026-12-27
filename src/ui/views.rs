@@ -1602,8 +1602,12 @@ fn machine(buf: &mut Buffer, area: Rect, app: &mut App, fade: f32) {
     let rw = w.saturating_sub(rx);
     let narrow = lw < 84;
     let blk = |k: MB, h: u16, max: u16, prio: u8, gap_pref: u8, hint: &'static str| Blk { k, h, max, prio, gap_pref, hint };
+    // one kind of core takes one row where its meters and the headroom fit on it
+    let s = &app.m.snap;
+    let one_kind = s.n_e == 0 && core_meters(s.cores.len(), 0, lw.saturating_sub(10), 24, 1) == (2, 1);
+    let cores_h = if narrow && !one_kind { 2 } else { 1 };
     let status_h = |cw: u16| if cw < 76 { 2 } else { 1 };
-    let cores = blk(MB::Cores, if narrow { 2 } else { 1 }, 0, 9, 5, "cores");
+    let cores = blk(MB::Cores, cores_h, 0, 9, 5, "cores");
     let who = blk(MB::Who, 2, 0, 8, 4, "who");
     let ai = blk(MB::Ai, 1, 0, 4, 6, "ai");
     let mem = blk(MB::Mem, 2, 0, 7, 2, "memory");
@@ -1680,6 +1684,24 @@ pub(super) fn stacked(p: &mut Pen, x: u16, y: u16, w: u16, segs: &[(f32, Rgb)], 
     }
 }
 
+/// How the core meters fit in `w` cells after their label, with `head` more for the headroom, on
+/// one row or two: how far apart they stand, and how many cores share one. Every core is in a
+/// meter: they close up first, then share.
+fn core_meters(fast: usize, slow: usize, w: u16, head: u16, h: u16) -> (u16, usize) {
+    let fits = |step: usize, share: usize| {
+        let (f, s) = (fast.div_ceil(share) * step, slow.div_ceil(share) * step);
+        if h >= 2 {
+            f <= w as usize && s + if slow > 0 { head as usize } else { 0 } <= w as usize
+        } else {
+            f + s + if slow > 0 { 12 } else { 0 } + head as usize <= w as usize
+        }
+    };
+    if fits(2, 1) {
+        return (2, 1);
+    }
+    (1, (1..=fast + slow).find(|&n| fits(1, n)).unwrap_or(fast.max(slow).max(1)))
+}
+
 /// Draw one Machine group at row `y` of the panel, in the column starting at `x0`, `cw` wide.
 fn machine_block(p: &mut Pen, app: &App, k: MB, x0: u16, y: u16, cw: u16, h: u16) {
     let s = &app.m.snap;
@@ -1689,35 +1711,52 @@ fn machine_block(p: &mut Pen, app: &App, k: MB, x0: u16, y: u16, cw: u16, h: u16
     let bw = cw.saturating_sub(12);
     match k {
         MB::Cores => {
-            let n_e = s.n_e;
-            // cores: E-cores come first in host_processor_info on Apple Silicon
-            let pcores: Vec<f32> = s.cores.iter().skip(n_e).cloned().collect();
-            let ecores: Vec<f32> = s.cores.iter().take(n_e).cloned().collect();
-            let pinned = !pcores.is_empty() && pcores.iter().all(|&c| c > 0.95);
+            // the slow kind comes first in the readings; a machine with one kind has none
+            let (slow, fast) = s.cores.split_at(s.n_e.min(s.cores.len()));
+            let pinned = !fast.is_empty() && fast.iter().all(|&c| c > 0.95);
             // pinned: the label glows and dims (brightness only, the same at any data rate)
             let lcol = if pinned { mix(FAINT, ORG, breath(app, 1.6)) } else { FAINT };
-            p.put(x0 + 1, y, "P-CORES", lcol);
-            let mut x = lab;
-            for &c in &pcores {
-                p.cell(x, y, SPARK[(c.clamp(0.0, 1.0) * 7.0).round() as usize], heat_col(c), BG);
-                x += 2;
+            let (f, l) = s.kinds.letters();
+            let two = !slow.is_empty();
+            p.put(x0 + 1, y, &if two { format!("{f}-CORES") } else { "CORES".into() }, lcol);
+            let hs = format!("{:.1} cores", (1.0 - s.machine) * ncores as f32);
+            let head = 3 + 9 + hs.len() as u16;
+            let (step, share) = core_meters(fast.len(), slow.len(), xr.saturating_sub(lab), head, h);
+            let bars = |p: &mut Pen, mut x: u16, y: u16, v: &[f32]| {
+                for c in v.chunks(share) {
+                    let c = c.iter().sum::<f32>() / c.len() as f32;
+                    p.cell(x, y, SPARK[(c.clamp(0.0, 1.0) * 7.0).round() as usize], heat_col(c), BG);
+                    x += step;
+                }
+                x
+            };
+            let end = bars(p, lab, y, fast);
+            let ey = if h >= 2 { y + 1 } else { y };
+            let mut x = if h >= 2 { lab } else { end };
+            if two {
+                let lx = if h >= 2 { x0 + 1 } else { end + 4 - step };
+                x = p.put(lx, ey, &format!("{l}-CORES "), FAINT);
+                x = bars(p, if h >= 2 { lab } else { x }, ey, slow);
             }
-            let (ey, mut x) = if h >= 2 { (y + 1, x0 + 1) } else { (y, x + 2) };
-            x = p.put(x, ey, "E-CORES ", FAINT);
+            // two rows: start past the longer (fast cores') bar row where there is room, so it
+            // clears both; with nothing before it on its row, it starts at the bars' left
             if h >= 2 {
-                x = lab;
+                x = if !two {
+                    lab - 3
+                } else if x.max(end) + head <= xr {
+                    x.max(end)
+                } else {
+                    x
+                };
             }
-            for &c in &ecores {
-                p.cell(x, ey, SPARK[(c.clamp(0.0, 1.0) * 7.0).round() as usize], heat_col(c), BG);
-                x += 2;
-            }
-            let headroom = (1.0 - s.machine) * ncores as f32;
-            let hs = format!("{headroom:.1} cores");
-            // two rows: start past the longer (P-core) bar row, so it clears both
-            let x = if h >= 2 { x.max(lab + 2 * pcores.len() as u16) } else { x };
-            if x + 3 + 9 + hs.len() as u16 <= xr {
-                let x2 = p.put(x + 3, ey, "headroom ", FAINT);
-                p.put(x2, ey, &hs, if headroom < 1.0 { ORG } else { TIP });
+            if x + head <= xr {
+                let headroom = (1.0 - s.machine) * ncores as f32;
+                let mut x2 = p.put(x + 3, ey, "headroom ", FAINT);
+                x2 = p.put(x2, ey, &hs, if headroom < 1.0 { ORG } else { TIP });
+                let note = format!(" · {share} cores a bar");
+                if share > 1 && x2 + note.chars().count() as u16 <= xr {
+                    p.put(x2, ey, &note, FAINT);
+                }
             }
         }
         MB::Who => {
@@ -2375,6 +2414,46 @@ mod tests {
 #[cfg(test)]
 mod live_strip_tests {
     use super::*;
+
+    /// Every core is in a meter, and the headroom fits beside them, on any machine.
+    #[test]
+    fn core_meters_fit_every_machine() {
+        assert_eq!(core_meters(8, 4, 108, 22, 1), (2, 1), "as roomy as it was");
+        for (f, s) in [(1usize, 0usize), (4, 0), (8, 4), (12, 4), (8, 16), (24, 8), (64, 0), (96, 32), (128, 0), (384, 0)] {
+            for w in [50u16, 68, 98, 108, 180] {
+                for h in [1, 2] {
+                    let (step, share) = core_meters(f, s, w, 24, h);
+                    let (a, b) = (f.div_ceil(share) * step as usize, s.div_ceil(share) * step as usize);
+                    let row = if h == 2 { a.max(b) } else { a + b + 24 };
+                    assert!(row <= w as usize, "{f}+{s} in {w}, {h} rows: {row}");
+                    assert!(share == 1 || step == 1, "they close up before they share");
+                }
+            }
+        }
+    }
+
+    /// The Machine view on other machines: the kinds it has, and no others.
+    #[test]
+    fn the_machine_view_names_the_kinds_there_are() {
+        super::super::DEMO.store(true, std::sync::atomic::Ordering::Relaxed);
+        let pal = Palette { truecolor: true, light: false };
+        let mut app = App::new(crate::config::Config { graphics: "off".into(), ..Default::default() }, Some(2));
+        let mut rows = |cores: usize, n_e: usize, kinds, w: u16, h: u16| {
+            (app.m.snap.cores, app.m.snap.n_e, app.m.snap.kinds, app.m.snap.machine) = (vec![0.5; cores], n_e, kinds, 0.5);
+            let area = Rect { x: 0, y: 0, width: w, height: 2 };
+            let mut buf = Buffer::empty(area);
+            machine_block(&mut Pen { buf: &mut buf, area, pal: &pal, fade: 1.0 }, &app, MB::Cores, 0, 0, w, h);
+            (0..2).map(|y| (0..w).map(|x| buf[(x, y)].symbol()).collect::<String>().trim_end().to_string()).collect::<Vec<_>>()
+        };
+        let k = crate::sys::Kinds::default();
+        assert_eq!(rows(12, 4, k, 120, 1)[0], " P-CORES  ▅ ▅ ▅ ▅ ▅ ▅ ▅ ▅   E-CORES ▅ ▅ ▅ ▅    headroom 6.0 cores");
+        assert_eq!(rows(4, 0, k, 120, 1)[0], " CORES    ▅ ▅ ▅ ▅    headroom 2.0 cores");
+        let r = rows(128, 0, k, 80, 2);
+        assert_eq!((r[0].matches('▅').count(), &r[1][..]), (64, "          headroom 64.0 cores · 2 cores a bar"));
+        // a chip that calls its kinds something else
+        let r = rows(18, 12, crate::sys::Kinds { fast: "super", slow: "performance" }, 80, 2);
+        assert!(r[0].starts_with(" S-CORES  ▅") && r[1].starts_with(" P-CORES  ▅"), "{r:?}");
+    }
 
     #[test]
     fn the_fast_part_slides_one_column_a_reading() {

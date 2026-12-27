@@ -64,6 +64,7 @@ Events are `storm_mem`, `storm_disk`, `pressure`, `wyrm`, `freed`, `milestone`, 
 | `ROOTOP_DEMO_LEVEL=0..3` | with `--demo`: one strain level, from calm to on fire |
 | `ROOTOP_DEMO_AGENTS=n`, `ROOTOP_DEMO_PROJECTS=n` | how many agents and projects the Works' demo has |
 | `ROOTOP_DEMO_WAITERS=n` | how many of them wait on you |
+| `ROOTOP_DEMO_CORES=8P4E` or `128` | with `--demo`: another machine's cores, in the Works and the Machine view |
 | `ROOTOP_SKY=islands` or `garden` | the sky over the Works |
 | `ROOTOP_SKY_DONE=23,12,7` | how many turns each project of the Works' demo has finished today |
 | `ROOTOP_HOUR=17.5` | the sky's time of day |

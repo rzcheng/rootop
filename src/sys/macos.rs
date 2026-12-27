@@ -131,6 +131,13 @@ fn sysctl_i32(name: &str) -> Option<i32> {
         if libc::sysctlbyname(c.as_ptr(), &mut v as *mut _ as *mut c_void, &mut sz, std::ptr::null_mut(), 0) == 0 { Some(v) } else { None }
     }
 }
+fn sysctl_str(name: &str) -> Option<String> {
+    let c = CString::new(name).ok()?;
+    let mut b = [0u8; 64];
+    let mut sz = b.len();
+    let ok = unsafe { libc::sysctlbyname(c.as_ptr(), b.as_mut_ptr() as *mut c_void, &mut sz, std::ptr::null_mut(), 0) } == 0;
+    ok.then(|| String::from_utf8_lossy(b[..sz.min(b.len())].split(|&x| x == 0).next().unwrap_or(&[])).into_owned())
+}
 fn sysctl_u64(name: &str) -> Option<u64> {
     let c = CString::new(name).ok()?;
     unsafe {
@@ -150,12 +157,64 @@ pub fn boot_time() -> u64 {
     }
 }
 
-/// (efficiency cores, performance cores); Apple Silicon reports both perf levels.
-pub fn core_split() -> (usize, usize) {
-    let p = sysctl_i32("hw.perflevel0.logicalcpu").unwrap_or(0).max(0) as usize;
-    let e = sysctl_i32("hw.perflevel1.logicalcpu").unwrap_or(0).max(0) as usize;
-    (e, p)
+/// Which cores are the slow kind, in the order of `core_ticks`: Apple Silicon has two levels
+/// (`hw.perflevel1` is the slower), Intel Macs one.
+pub fn slow_cores(n: usize) -> Vec<bool> {
+    let slow = sysctl_i32("hw.perflevel1.logicalcpu").unwrap_or(0).max(0) as usize;
+    if slow == 0 || slow >= n {
+        return vec![false; n];
+    }
+    super::slow_by_cluster(n, slow, &clusters())
 }
+
+/// What macOS calls its two kinds of core.
+pub fn core_kinds() -> super::Kinds {
+    let name = |k: &str| sysctl_str(k).map(|s| s.to_ascii_lowercase()).filter(|s| s.starts_with(|c: char| c.is_ascii_alphabetic()));
+    match (name("hw.perflevel0.name"), name("hw.perflevel1.name")) {
+        (Some(f), Some(s)) if f != s => super::Kinds { fast: f.leak(), slow: s.leak() },
+        _ => super::Kinds::default(),
+    }
+}
+
+/// Each core's id and its cluster's letter, from the device tree (empty: not there).
+fn clusters() -> Vec<(usize, u8)> {
+    let mut v = vec![];
+    unsafe {
+        let (k_id, k_type) = (cfstr("logical-cpu-id"), cfstr("cluster-type"));
+        let mut it = 0u32;
+        if IOServiceGetMatchingServices(0, IOServiceMatching(c"IOPlatformDevice".as_ptr()), &mut it) == 0 {
+            loop {
+                let e = IOIteratorNext(it);
+                if e == 0 {
+                    break;
+                }
+                let t = IORegistryEntryCreateCFProperty(e, k_type, std::ptr::null(), 0);
+                if !t.is_null() {
+                    let id = IORegistryEntryCreateCFProperty(e, k_id, std::ptr::null(), 0);
+                    if !id.is_null() {
+                        let mut x: i64 = -1;
+                        if CFGetTypeID(t) == CFDataGetTypeID()
+                            && CFDataGetLength(t) > 0
+                            && CFGetTypeID(id) == CFNumberGetTypeID()
+                            && CFNumberGetValue(id, 4 /* SInt64 */, &mut x as *mut _ as *mut c_void)
+                            && x >= 0
+                        {
+                            v.push((x as usize, *CFDataGetBytePtr(t)));
+                        }
+                        CFRelease(id);
+                    }
+                    CFRelease(t);
+                }
+                IOObjectRelease(e);
+            }
+            IOObjectRelease(it);
+        }
+        CFRelease(k_id);
+        CFRelease(k_type);
+    }
+    v
+}
+
 pub fn page_size() -> u64 {
     sysctl_u64("hw.pagesize").unwrap_or(16384)
 }
@@ -294,6 +353,10 @@ unsafe extern "C" {
     fn CFRelease(r: CFTypeRef);
     fn CFGetTypeID(r: CFTypeRef) -> usize;
     fn CFDictionaryGetTypeID() -> usize;
+    fn CFNumberGetTypeID() -> usize;
+    fn CFDataGetTypeID() -> usize;
+    fn CFDataGetLength(d: CFTypeRef) -> isize;
+    fn CFDataGetBytePtr(d: CFTypeRef) -> *const u8;
 }
 #[link(name = "IOKit", kind = "framework")]
 unsafe extern "C" {

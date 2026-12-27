@@ -24,7 +24,7 @@ A process's folder, program, arguments and agent tag are read once, then cached 
 ## Where the platforms differ
 
 - **Process memory:** on macOS it is the footprint, the number Activity Monitor shows. On Linux it is the resident set.
-- **Performance and efficiency cores** are told apart on Apple Silicon and on hybrid Intel parts. Elsewhere every core counts as a performance core.
+- **Performance and efficiency cores** are told apart on Apple Silicon, on hybrid Intel parts and on ARM Linux boards with two sizes of core, by asking the system which core is which. They carry the names macOS gives them. Elsewhere all cores are one kind, and nothing is said of kinds.
 - **GPU:** on Linux, only drivers that report a busy percentage. Otherwise it says n/a.
 - **Disk changes:** macOS tells rootop which folders changed. Linux folders are walked again, see below.
 - **Other users' processes** are listed, but their folder and environment can't be read without root.

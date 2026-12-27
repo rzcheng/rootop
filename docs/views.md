@@ -40,7 +40,7 @@ A project's agents share one `agents ×N` row. A line at the bottom names the bu
 
 ## 2 · Machine
 
-The garden, then a meter per core, with performance and efficiency cores apart, and the **headroom**: how many cores' worth of CPU is idle.
+The garden, then a meter per core, with performance and efficiency cores apart where the machine has both, and the **headroom**: how many cores' worth of CPU is idle. With more cores than fit, neighbours share a meter that shows their mean, and it says how many.
 
 - **WHO** splits the CPU between projects, other apps and the system.
 - **AI** has today's tokens, the week and the models. `⏎` opens the Tokens page.

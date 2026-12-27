@@ -1,5 +1,11 @@
 # Changelog
 
+## Unreleased
+
+- **Any number of cores:** machines with more cores than fit show them all. Neighbours share a kiln in the Works or a meter in the Machine view, which burns with their mean and says how many share it. Before, the ones that didn't fit were left out.
+- **Fix:** performance and efficiency cores were the wrong way round on hybrid Intel Linux machines, which list the fast ones first. Each core's kind is now asked of the system. ARM Linux boards with two sizes of core have them told apart too.
+- Machines with one kind of core no longer show an empty E-CORES label.
+
 ## 0.7.0
 
 - **View 8, the Works:** which agent needs you, and what each one is doing. In graphics terminals of 120x38 or more it is a cutaway under the garden, with every agent in the room of what it does and those waiting on you in line on the porch. Other terminals get a board. `1`–`9`, the arrows or a click pick an agent, `o` lists them all, `⏎` zooms in on its own page: what it asks or is on, its time as a tapestry, every step, its files, processes, helpers and context. See [docs/works.md](docs/works.md).

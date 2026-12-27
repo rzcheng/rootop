@@ -17,6 +17,69 @@ compile_error!("rootop supports macOS and Linux");
 
 use std::ffi::CString;
 
+/// The two kinds of core a machine may have, by name: the fast kind, then the slow one. Chips
+/// with one kind have only the first.
+#[derive(Clone, Copy, PartialEq, Debug)]
+pub struct Kinds {
+    pub fast: &'static str,
+    pub slow: &'static str,
+}
+
+impl Default for Kinds {
+    fn default() -> Self {
+        Kinds { fast: "performance", slow: "efficiency" }
+    }
+}
+
+impl Kinds {
+    /// Their first letters, as in "8P 4E".
+    pub fn letters(&self) -> (char, char) {
+        let l = |s: &str| s.chars().next().unwrap_or('?').to_ascii_uppercase();
+        (l(self.fast), l(self.slow))
+    }
+}
+
+/// A kernel CPU list ("0-3,8,10-11") as ids.
+#[cfg(any(target_os = "linux", test))]
+fn cpu_list(s: &str) -> Vec<usize> {
+    let mut v = vec![];
+    for r in s.trim().split(',') {
+        let (a, b) = r.split_once('-').unwrap_or((r, r));
+        if let (Ok(a), Ok(b)) = (a.trim().parse::<usize>(), b.trim().parse::<usize>()) {
+            v.extend(a..=b.min(a + 4096));
+        }
+    }
+    v
+}
+
+/// The id in a core's line of `/proc/stat` ("cpu3 …"; the sum's line, "cpu  …", has none).
+#[cfg(any(target_os = "linux", test))]
+fn core_id(l: &str) -> Option<usize> {
+    let r = l.strip_prefix("cpu")?;
+    r[..r.find(' ')?].parse().ok()
+}
+
+/// Which cores are the slow kind, by how much work each can do (Linux's `cpu_capacity`): those
+/// well under the fastest. Fast cores of slightly different bins stay one kind.
+#[cfg(any(target_os = "linux", test))]
+fn slow_by_capacity(cap: &[u32]) -> Vec<bool> {
+    let top = cap.iter().copied().max().unwrap_or(0);
+    cap.iter().map(|&c| c > 0 && c * 4 < top * 3).collect()
+}
+
+/// Which of `n` cores are the slow kind, on a Mac with `slow` of them: `clusters` is each core's
+/// cluster letter as the device tree has it. Without a clear answer there the slow ones come
+/// first, as they do on every Apple chip with one die.
+#[cfg(any(target_os = "macos", test))]
+fn slow_by_cluster(n: usize, slow: usize, clusters: &[(usize, u8)]) -> Vec<bool> {
+    let of = |t: u8| clusters.iter().filter(|c| c.1 == t).count();
+    let kind = std::iter::once(b'E').chain(clusters.iter().map(|c| c.1)).find(|&t| slow > 0 && of(t) == slow);
+    match kind.filter(|_| clusters.len() == n && clusters.iter().all(|c| c.0 < n)) {
+        Some(t) => (0..n).map(|i| clusters.contains(&(i, t))).collect(),
+        None => (0..n).map(|i| i < slow).collect(),
+    }
+}
+
 #[derive(Clone, Copy, Default)]
 pub struct Rusage {
     /// user+system CPU time, in units of `timebase()` (numer/denom → ns)
@@ -202,6 +265,38 @@ pub fn parse_cmdline_environ(cmdline: &[u8], environ: &[u8]) -> (Vec<String>, Op
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Which cores are the slow kind, on chips other than this one.
+    #[test]
+    fn slow_cores_on_other_chips() {
+        let at = |v: Vec<bool>| (0..v.len()).filter(|&i| v[i]).collect::<Vec<_>>();
+        assert_eq!(cpu_list("0-3,8,10-11\n"), [0, 1, 2, 3, 8, 10, 11]);
+        assert!(cpu_list("\n").is_empty());
+        let stat = ["cpu  9 9", "cpu0 1 2", "cpu12 1 2", "ctxt 5"];
+        assert_eq!(stat.map(core_id), [None, Some(0), Some(12), None], "with cores 1-11 off");
+        // ARM boards: little cores first or last, two bins of fast ones, three kinds, one kind
+        assert_eq!(at(slow_by_capacity(&[530, 530, 530, 530, 1024, 1024, 1008, 1008])), [0, 1, 2, 3]);
+        assert_eq!(at(slow_by_capacity(&[1024, 870, 870, 250, 250])), [3, 4]);
+        assert!(at(slow_by_capacity(&[1024; 4])).is_empty());
+        assert!(at(slow_by_capacity(&[0; 4])).is_empty(), "not reported");
+        // Macs: from the device tree, also when two dies interleave them; else the first ones
+        let two_dies: Vec<(usize, u8)> = (0..20).map(|i| (i, if i % 10 < 2 { b'E' } else { b'P' })).collect();
+        assert_eq!(at(slow_by_cluster(20, 4, &two_dies)), [0, 1, 10, 11]);
+        let named_otherwise: Vec<(usize, u8)> = (0..18).map(|i| (i, if i < 6 { b'S' } else { b'P' })).collect();
+        assert_eq!(at(slow_by_cluster(18, 12, &named_otherwise)), (6..18).collect::<Vec<_>>());
+        assert_eq!(at(slow_by_cluster(12, 4, &[])), [0, 1, 2, 3]);
+        assert_eq!(at(slow_by_cluster(12, 4, &two_dies)), [0, 1, 2, 3], "not this machine's");
+        assert!(at(slow_by_cluster(8, 0, &[])).is_empty(), "an Intel Mac");
+    }
+
+    /// This machine's own answer has one entry per core, and some fast cores.
+    #[test]
+    fn slow_cores_here() {
+        let mut t = vec![];
+        core_ticks(&mut t);
+        let s = slow_cores(t.len());
+        assert!(!t.is_empty() && s.len() == t.len() && s.iter().any(|x| !x), "{s:?}");
+    }
 
     fn procargs(argv: &[&str], env: &[&str]) -> Vec<u8> {
         let mut b = (argv.len() as i32).to_ne_bytes().to_vec();

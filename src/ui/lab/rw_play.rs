@@ -269,6 +269,13 @@ pub(crate) enum Thing {
 pub(crate) type Place = (i32, i32, i32, i32);
 
 impl Live {
+    /// Kilns for a machine of these cores, on the line as it is now.
+    fn hearths(&mut self, fam: (usize, usize)) {
+        self.fam = fam; self.share = self.rw.as_ref().map_or(1, |rw| kiln_share(rw, fam));
+        self.cores = kiln_cores(fam, self.share).iter().map(|k| k.0).collect();
+    }
+    /// The cores kiln `i` burns for: the first and the one past the last, the fast ones first.
+    pub fn kiln_cores(&self, i: usize) -> Option<(usize, usize)> { kiln_cores(self.fam, self.share).get(i).map(|k| (k.1, k.2)) }
     /// Everything that can be pointed at and where, the small things first.
     pub fn things(&self) -> Vec<(Thing, Place)> {
         let Some(rw) = self.rw.as_ref() else { return vec![] };

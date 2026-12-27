@@ -1364,13 +1364,19 @@ fn the_still_shows_the_day_by_hour_and_project() {
     assert!(next.hours.iter().all(|v| *v == 0.0) && next.who.is_empty(), "the page is yesterday's until it is built again");
 }
 
-/// However many cores the machine has, each has its kiln, and none stands in the GPU's niche.
+/// However many cores the machine has, each has its kiln or, where they no longer fit, a share of
+/// one that is broad enough to read; none stands in the GPU's niche.
 #[test]
 fn every_core_has_a_kiln() {
     for (w, h) in [(120u16, 38u16), (128, 72), (160, 50), (200, 53), (240, 66)] {
         let z = super::scene_size(w, h, None).unwrap();
-        for (p, e) in [(4, 4), (8, 4), (12, 4), (16, 8), (8, 0)] {
-            assert_eq!(z.kilns(p, e), p + e, "{w}x{h}, {p}P {e}E");
+        for (p, e) in [(1, 0), (2, 0), (4, 4), (8, 4), (12, 4), (16, 8), (8, 0), (8, 16), (24, 8), (64, 0), (96, 32), (128, 0), (384, 0)] {
+            let (of, clear, slim) = z.kilns(p, e);
+            let at = format!("{w}x{h}, {p}P {e}E: {of:?}");
+            assert_eq!(of.iter().sum::<usize>(), p + e, "{at}");
+            assert_eq!(clear, of.len(), "{at}");
+            assert!(of.iter().all(|&n| n >= 1) && (of.iter().all(|&n| n == 1) || slim >= 4), "{at}, {slim} px");
+            assert!(p + e > 24 || of.len() == p + e, "one each: {at}");
         }
     }
 }
