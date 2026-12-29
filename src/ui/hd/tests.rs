@@ -1858,7 +1858,7 @@ fn hd_visitors() {
     {
         at_rates("visitors", cols, rows, hour, 13.0, &|t, g| {
             g.extras.on.visitors = true;
-            if t >= 101.0 && t < 102.0 {
+            if (101.0..102.0).contains(&t) {
                 g.extras.visitors.act(who, 101.0);
             }
             Step { heat: 0.0, ..Step::of(beds(&[("demo-lab", vec![("a1", Run, 0.5), ("a2", Stall, 0.4)])])) }
