@@ -2821,6 +2821,8 @@ impl Garden {
     #[allow(clippy::too_many_arguments)] // one argument per input of the scene
     pub fn draw_tower_scene(&mut self, cv: &mut Canvas, t: f64, hour: f64, disk: f32, disk_low: f32, heat: f32, mem: f32) {
         let (w, h) = (cv.w, cv.h);
+        // (the panel can be the first garden drawn: its season is the dress's)
+        self.season = self.extras.year.season(self.season);
         // the whole tree, fitted to the panel (its own geometry at that size, crown to roots)
         self.closeup.art = cv.pxc;
         let (gy, ax) = self.closeup.fit(w, h, disk_low > 0.5);
