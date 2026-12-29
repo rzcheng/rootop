@@ -8,6 +8,8 @@
 //! 50% pixel on a silhouette's stair steps); no blur, no alpha-faded edges.
 use super::px::*;
 use super::rig::grade_at;
+use crate::ui::extras::year::{self, Dress};
+use crate::ui::garden::Season;
 use crate::ui::tree::Skeleton;
 use std::f32::consts::PI;
 
@@ -67,7 +69,7 @@ pub struct Inputs {
     /// it leaves its far islets out (`works::sky`: the Works have islands of their own)
     pub no_islets: bool,
     /// what the season lays on the land (`None`: the plain garden)
-    pub dress: Option<crate::ui::extras::year::Dress>,
+    pub dress: Option<Dress>,
 }
 
 /// The mood isn't `PartialEq` (floats); its quantized bits stand in for it.
@@ -669,8 +671,10 @@ fn rock_tones(l: &Light, dep: f32) -> [Rgb; 3] {
 }
 
 /// A floating islet in the big island's style: grass cap, stepped rock, rounded drips, a small
-/// leaf-stroke tree. Returns its thread fall, if it has one.
-fn islet<P: Paint>(cv: &mut P, l: &Light, x: f32, y: f32, s: f32, dep: f32, fall: bool) -> Option<(f32, f32, f32, i32, f32)> {
+/// leaf-stroke tree. `dress`: what the season has it wear, and its first tree's number. Returns its
+/// thread fall, if it has one.
+#[allow(clippy::too_many_arguments)]
+fn islet<P: Paint>(cv: &mut P, l: &Light, x: f32, y: f32, s: f32, dep: f32, fall: bool, dress: Option<(Dress, usize)>) -> Option<(f32, f32, f32, i32, f32)> {
     let m = &l.m;
     let w = 24.0 * s;
     let rt = rock_tones(l, dep);
@@ -684,7 +688,11 @@ fn islet<P: Paint>(cv: &mut P, l: &Light, x: f32, y: f32, s: f32, dep: f32, fall
         let drip = 4.0 * s * (xx as f32 * 0.9 / s + x).sin().max(0.0).powi(3);
         let bot = y + (14.0 * s * (1.0 - u * u).powf(1.4) + drip) * (1.0 - 0.15 * u.abs());
         for yy in top as i32..=bot as i32 {
-            let c = if (yy as f32 - top) < 2.0 * s {
+            let snow = dress.map_or(0.0, |(d, _)| if d.season == Season::Winter { (d.step + 1) as f32 } else { 0.0 }).min((2.0 * s).ceil());
+            let c = if snow > 0.0 && (yy as f32 - top) < snow + 1.0 {
+                // (a shaded row under the white: white alone is lost against the clouds)
+                mix(l.sh(if (yy as f32 - top) < snow { year::SNOW } else { year::SNOW_SH }, 0.95), m.haze, dep * 0.6)
+            } else if (yy as f32 - top) < 2.0 * s {
                 mix(l.sh(if (yy as f32 - top) < s { hx(0x78b450) } else { hx(0x4f8a3c) }, 0.95), m.haze, dep)
             } else {
                 let f = (yy as f32 - top) / (bot - top).max(1.0);
@@ -708,23 +716,59 @@ fn islet<P: Paint>(cv: &mut P, l: &Light, x: f32, y: f32, s: f32, dep: f32, fall
         }
     }
     let greens = [hx(0x5a9e44), hx(0x6cb04c), hx(0x80c056), hx(0x98d066)];
+    // (lifted at night, or the moon leaves them as dark as the green ones)
+    let lift = |c: Rgb| c.map(|v| v * (1.0 + 0.8 * m.night));
+    let blossom = [hx(0x8f8ca6), year::LILAC_DK, hx(0xc6c1d6), year::LILAC].map(lift);
+    let russet = [hx(0x6e4034), hx(0x85503e), year::RUSSET, year::RUSSET_LT].map(lift);
     let n = if s > 0.9 { 2 } else { 1 };
     for j in 0..n {
         let tx = x + (j as f32 - 0.4) * w * 0.55;
         let r = 5.5 * s * (0.85 + 0.3 * hs(j as f32, x));
         let trunk_c = mix(l.sh(hx(0x6a4a34), 0.55), m.haze, dep);
+        // (one that hasn't turned yet is still green; in winter it still has autumn's leaves)
+        let leaves = match dress {
+            None => greens,
+            Some((d, i)) => match (d.season, year::turned(i + j, d.step)) {
+                (Season::Winter, true) => {
+                    bare_tree(cv, l, tx, y - 2.0 * s, r, dep);
+                    continue;
+                }
+                (Season::Autumn, true) | (Season::Winter, false) => russet,
+                (Season::Spring, true) => blossom,
+                _ => greens,
+            },
+        };
         for k in 0..(r * 0.9) as i32 {
             cv.p(tx, y - 2.0 * s - k as f32, trunk_c);
         }
         let (ccx, ccy) = (tx, y - 2.0 * s - r * 1.5);
         let balls = [(ccx, ccy, r, 1u8), (ccx - r * 0.5, ccy + r * 0.3, r * 0.7, 1), (ccx + r * 0.55, ccy + r * 0.25, r * 0.65, 1)];
         let bx = (ccx - r * 1.5, ccy - r, ccx + r * 1.5, ccy + r);
-        let ramp = |h: f32, _layer: u8| greens[((h * 4.0) as usize).min(3)];
+        let ramp = |h: f32, _layer: u8| leaves[((h * 4.0) as usize).min(3)];
         for (bi, b) in balls.iter().enumerate() {
             foliage_ball(cv, l, bi, *b, bx, &ramp, false, dep * 0.3, None);
         }
     }
     if fall { Some((x + w * 0.45, y + 2.0, y + 70.0 * s, ((2.0 * s) as i32).max(2), dep)) } else { None }
+}
+
+/// An islet's tree in winter, its foot at (`x`, `y`): a trunk, two forks a side and a tip, one px
+/// strokes, with a little snow on each.
+fn bare_tree<P: Paint>(cv: &mut P, l: &Light, x: f32, y: f32, r: f32, dep: f32) {
+    let k = mix(l.sh(year::BARK, 0.6), l.m.haze, dep * 0.6);
+    let snow = mix(l.sh(year::SNOW, 0.95), l.m.haze, dep * 0.4);
+    let tall = (r * 1.6).round();
+    for q in 0..=tall as i32 {
+        cv.p(x, y - q as f32, k);
+    }
+    cv.p(x, y - tall - 1.0, snow);
+    for (side, at, len) in [(-1.0, 0.35, 0.6), (1.0, 0.45, 0.6), (-1.0, 0.7, 0.32), (1.0, 0.78, 0.28)] {
+        let (y0, n) = (y - (tall * at).round(), (r * len).round().max(1.0));
+        for q in 1..=n as i32 {
+            cv.p(x + side * q as f32, y0 - q as f32, k);
+        }
+        cv.p(x + side * n, y0 - n - 1.0, snow);
+    }
 }
 
 /// A thin waterfall as a crisp ribbon: edge, body, streaks that slide down in colour only.
@@ -930,13 +974,16 @@ fn roots<P: Paint>(cv: &mut P, l: &Light, g: &Geo) -> Vec<Vec<(f32, f32, f32)>> 
 }
 
 /// The grass lip: a lit top row, a short dark band, tufts that overhang the cut edge, and blade
-/// clusters with backlit tips (one crisp pixel each). `skip`: spans kept clear (beds, pond).
-fn grass<P: Paint>(cv: &mut P, l: &Light, g: &Geo, skip: &[(i32, i32)], straw: f32) {
+/// clusters with backlit tips (one crisp pixel each). `skip`: spans kept clear (beds, pond);
+/// `flowers`: a few of its own, where no season lays any.
+fn grass<P: Paint>(cv: &mut P, l: &Light, g: &Geo, skip: &[(i32, i32)], straw: f32, flowers: bool) {
     let m = &l.m;
-    let straw_c = |c: Rgb| mix(c, hx(0xc8b070), straw);
+    let snow = m.snow > 0.5;
+    // (in a dressed winter the blades are frosted, as in the standard look)
+    let frost = if snow && !flowers { 0.45 } else { 0.0 };
+    let straw_c = |c: Rgb| mix(mix(c, hx(0xc8b070), straw), hx(0xe8eef6), frost);
     let (g_lit, g_mid, g_dk) = (straw_c(hx(0x8cc860)), straw_c(hx(0x6aa84a)), straw_c(hx(0x3f6e30)));
     let (cl_, cm, cd) = (l.sh(g_lit, 0.95), l.sh(g_mid, 0.7), l.sh(g_dk, 0.35));
-    let snow = m.snow > 0.5;
     let tipc = mix(mix(m.key, WHITE, 0.3), cl_, 0.5);
     let skip_at = |x: i32| skip.iter().any(|&(a, b)| a <= x && x <= b);
     for x in 0..g.w {
@@ -981,7 +1028,7 @@ fn grass<P: Paint>(cv: &mut P, l: &Light, g: &Geo, skip: &[(i32, i32)], straw: f
         }
     }
     // a few meadow flowers (crisp 4-pixel crosses) away from the beds and play spots
-    for j in 0..(g.w / 9) {
+    for j in 0..if flowers { g.w / 9 } else { 0 } {
         let fx = hs(j as f32, 1.9) * g.w as f32;
         if skip.iter().any(|&(a, b)| (a - 6) as f32 <= fx && fx <= (b + 6) as f32) {
             continue;
@@ -1483,7 +1530,7 @@ impl Builder {
                     if x + 30.0 * s > g.cx0 - 6.0 {
                         continue;
                     }
-                    if let Some(f) = islet(cv, &l, x, hz * fy + (g.gy as f32 - hz) * 0.2, s, dep, j == 0 || j == 2) {
+                    if let Some(f) = islet(cv, &l, x, hz * fy + (g.gy as f32 - hz) * 0.2, s, dep, j == 0 || j == 2, self.inp.dress.map(|d| (d, 2 * j))) {
                         self.threads.push(f);
                     }
                 }
@@ -1514,7 +1561,7 @@ impl Builder {
                     skip.push((a - 4, b + 4));
                 }
                 let straw = if self.inp.pressure >= 2 || self.inp.ld >= 2 { 0.45 } else { 0.0 };
-                grass(cv, &l, g, &skip, straw);
+                grass(cv, &l, g, &skip, straw, self.inp.dress.is_none());
                 if let Some((a, b)) = g.spots.pond {
                     self.fall = Some(pond(cv, &l, g, a, b));
                 }
@@ -1523,7 +1570,7 @@ impl Builder {
                     bed(cv, &l, b.x0, b.x1, gyb);
                 }
                 if let Some(d) = self.inp.dress {
-                    crate::ui::extras::year::litter_hd(cv, &l, g, d, self.inp.ld, self.inp.low);
+                    year::litter_hd(cv, &l, g, d, self.inp.ld, self.inp.low);
                 }
             }
             12 => {

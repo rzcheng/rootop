@@ -60,7 +60,8 @@ pub struct SceneIn<'a> {
     pub right_x: i32,
     pub compact: bool,
     pub fade: f32, // startup sky fade-in 0..1
-    /// the calendar season (from the local date, on the data tick): it tints only the land
+    /// the season to draw in: the calendar's, or the one the garden still wears (`extras::year`);
+    /// it tints the land, never the tree's crown
     pub season: Season,
 }
 
@@ -1526,7 +1527,9 @@ impl Garden {
         // the soil and the grass lip are cached: rebuilt only when one of their inputs changes
         let tree = &self.tree;
         let surf = |x: f32| tree.surf(x);
-        let top = (0..w).map(|x| surf(x as f32).round() as i32).min().unwrap_or(gy).min(gy) - 3 * ki;
+        let top = (0..w).map(|x| surf(x as f32).round() as i32).min().unwrap_or(gy).min(gy);
+        // (room above the lip for its blades, and for summer's tall grasses)
+        let top = top - if self.extras.year.dress().is_some_and(|d| d.season == Season::Summer) { 5 } else { 3 } * ki;
         let top = top.max(0);
         let mut key: Vec<u32> = vec![w as u32, h as u32, gy as u32, wetk.to_bits(), hq.to_bits()];
         key.extend_from_slice(&[(mq * 25.0).round() as u32, season.id(), self.flat as u32, (si.hour * 6.0).floor() as u32, (c.heat * 10.0).round() as u32]);
