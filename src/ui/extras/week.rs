@@ -25,8 +25,10 @@ use ratatui::crossterm::event::{KeyCode, KeyModifiers};
 
 /// Seconds of the demo round at which it must show in the final picture (true) or must not
 /// (false): checked against a twin without it in `scenes::the_demo_round_shows_every_extra`.
+/// (Not after it closes: the bees waited while it stood in for the garden, so they fly on a little
+/// behind the twin's. `the_demo_shows_the_week` checks that it is closed at 96.5 s.)
 #[cfg(test)]
-pub const SHOWS: &[(f64, bool)] = &[(88.0, false), (92.0, true), (96.5, false)];
+pub const SHOWS: &[(f64, bool)] = &[(88.0, false), (92.0, true)];
 
 /// When the demo opens it, in seconds of the round (closed 0.5 s before the round wraps, so its
 /// fade is over by then).
@@ -265,7 +267,7 @@ impl Geo {
         let (t, r, sx, ghost, hw) = match look {
             Look::Half => {
                 let (sx, ghost) = match pitch {
-                    22.. => (3, Some((8, 1))),
+                    22.. => (0, Some((6, 1))),
                     11.. => (-1, Some((4, 1))),
                     _ => (0, None),
                 };
