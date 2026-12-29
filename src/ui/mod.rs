@@ -1156,8 +1156,12 @@ impl App {
             v @ (7 | 8) => {
                 use extras::visitors::Guest;
                 let who = if v == 7 { Guest::Whale } else { Guest::Tortoise };
-                self.garden.extras.visitors.act(who, t);
-                self.flash(&format!("demo: {}", who.name()));
+                if self.garden.extras.on.visitors {
+                    self.garden.extras.visitors.act(who, t);
+                    self.flash(&format!("demo: {}", who.name()));
+                } else {
+                    self.flash("demo: rare visitors are switched off");
+                }
             }
             _ => {
                 let beds = self.beds.clone();

@@ -68,18 +68,21 @@ pub struct Visitors {
     /// the demo: who the script had on stage at the last tick, so each comes once
     acted: Option<Guest>,
     /// `ROOTOP_DEMO_SHOW`
-    hold: Option<Guest>,
+    pub hold: Option<Guest>,
     /// no room for this one in the last frame drawn
     shut: [bool; 2],
     /// a shower reaching the lane fades a pass out
     dim: motion::Fade,
     /// the stages of this window
     stages: Option<(Window, [Option<Stage>; 2])>,
-    /// tests: pixels written by the last draw, and the visitor's place (x, body top)
+    /// tests: pixels written by the last draw, the visitor's place (x, body top), and its skin's
+    /// and outline's colours
     #[cfg(test)]
     pub touched: usize,
     #[cfg(test)]
     pub at: Option<(f32, f32)>,
+    #[cfg(test)]
+    pub skin: Option<(Rgb, Rgb)>,
 }
 
 /// Who the demo has on stage `p` seconds into its round, and for how long already.
@@ -181,8 +184,7 @@ impl Visitors {
         }
 
         let holds = [record == Some(true), long.is_some()];
-        let h = (i.now as i64 + util::utc_offset(i.now as i64)).div_euclid(3600);
-        let full = self.last_h.replace(h) == Some(h - 1);
+        let full = self.full_hour(i.now as i64 + util::utc_offset(i.now as i64));
         for who in Guest::BOTH {
             let (k, new) = (who as usize, news.as_ref().is_some_and(|n| n.0 == who));
             if (full && holds[k]) || new {
@@ -207,6 +209,13 @@ impl Visitors {
         // news is told at once, whoever can come; a visit may still follow
         let log = log?;
         Some(Note { text: log.1.clone(), secs: 5.0, log: Some(log) })
+    }
+
+    /// Has a full hour just struck on the wall clock (`local`: unix time with the zone's offset)?
+    /// Any other jump (the first look, a sleep, a clock set back) only finds its place again.
+    fn full_hour(&mut self, local: i64) -> bool {
+        let h = local.div_euclid(3600);
+        self.last_h.replace(h) == Some(h - 1)
     }
 
     /// May `who` set off now?
@@ -323,13 +332,23 @@ struct Pose {
     /// its left edge, and the row of its map's top (px)
     x: f32,
     y: f32,
+    /// how far it is out of the bank, 0..1
+    up: f32,
     /// nose down per column, the tail's lift (at its tip) and the head's dip (px)
     pitch: f32,
     tail: f32,
     head: f32,
-    blink: bool,
+    /// how far its eye is shut, 0..1
+    blink: f32,
     /// how far the bank has grown, 0..1
     bank: f32,
+}
+
+impl Pose {
+    /// 1 while it is all the way out of the bank, 0 while it rises and sinks.
+    fn rest(&self) -> f32 {
+        ((self.up - 0.85) / 0.15).clamp(0.0, 1.0)
+    }
 }
 
 /// 0..1 over `len` seconds at a steady speed, eased for 0.4 s at both ends.
@@ -351,7 +370,7 @@ fn pose(s: f32, st: &Stage) -> Pose {
     let risen = ramp(s - 0.6, 3.0) - ramp(s - 7.4, 3.0);
     let y = st.wl as f32 + 2.0 - risen * (up + 2.0);
     let bank = motion::ease((s / 0.8).clamp(0.0, 1.0)) * motion::ease(((DUR as f32 - s) / 0.8).clamp(0.0, 1.0));
-    let still = Pose { s, x: st.x0, y, pitch: 0.0, tail: 0.0, head: 0.0, blink: (5.6..5.8).contains(&s), bank };
+    let still = Pose { s, x: st.x0, y, up: risen, pitch: 0.0, tail: 0.0, head: 0.0, blink: (1.0 - (s - 5.7).abs() / 0.16).clamp(0.0, 1.0), bank };
     let px = match st.look {
         Look::Blocks => 0.8,
         Look::Standard => 1.2,
@@ -363,10 +382,12 @@ fn pose(s: f32, st: &Stage) -> Pose {
             Pose { x: st.x0 + st.travel * s / DUR as f32, pitch: 0.10 * (bow(s - 7.4) - bow(s - 0.6)), tail: px * (2.0 * PI * s / 2.2).sin(), ..still }
         }
         Guest::Tortoise => {
-            // ten steps: 0.77 s on its way, then it holds and bows its head
+            // ten steps: 0.77 s on its way, then it holds, and bows its head as it comes to rest
             let (n, u) = ((s / 1.1).floor(), (s / 1.1).fract() * 1.1);
-            let dip = motion::ease(((u - 0.77) / 0.165).clamp(0.0, 1.0)) * motion::ease(((1.1 - u) / 0.165).clamp(0.0, 1.0));
-            Pose { x: st.x0 + st.travel * (n + motion::ease((u / 0.77).min(1.0))) / 10.0, head: dip * if st.look == Look::Hd { 2.0 } else { 1.0 }, ..still }
+            let since = (u + 0.4) % 1.1;
+            let dip = motion::ease((since / 0.25).min(1.0)) * motion::ease(((0.6 - since) / 0.25).clamp(0.0, 1.0));
+            let deep = if st.look == Look::Hd { 2.0 } else { 1.0 };
+            Pose { x: st.x0 + st.travel * (n + motion::ease((u / 0.77).min(1.0))) / 10.0, head: dip * deep * still.rest(), ..still }
         }
     }
 }
@@ -400,7 +421,7 @@ const TORTOISE: &[(u8, u32, f32)] = &[
     (b'n', 0x37584a, 0.5),
     (b'N', 0x57806a, 0.8),
     (b'e', 0x1b1d18, -1.0),
-    (b'w', 0xf1f0e4, -1.0),
+    (b'w', 0xf4f7f8, -1.0),
 ];
 /// The bank of cloud in the standard looks: dark, mid, lit.
 const BANK: [u32; 3] = [0xbccbdf, 0xdbe5f0, 0xf5f8fc];
@@ -440,6 +461,11 @@ impl Tones {
     }
 }
 
+/// Does the land's mask keep this pixel (`Canvas::pa`)?
+fn hidden(cv: &Canvas, x: i32, y: i32) -> bool {
+    cv.mask_lvl > 0 && (0..cv.w).contains(&x) && y >= 0 && cv.mask.get((y * cv.w + x) as usize).is_some_and(|m| *m >= cv.mask_lvl)
+}
+
 /// Paint a visitor at opacity `a`; the pixels written. All three looks (`cv.pa` keeps the mask).
 fn paint(cv: &mut Canvas, st: &Stage, p: &Pose, tones: &Tones, a: f32) -> usize {
     let mut n = 0;
@@ -447,59 +473,87 @@ fn paint(cv: &mut Canvas, st: &Stage, p: &Pose, tones: &Tones, a: f32) -> usize 
     let x0 = p.x.round() as i32;
     let skin = tones.c[if st.who == Guest::Whale { b'm' } else { b'S' } as usize];
     mist(cv, st, tones, p.s, a, &mut n);
+    // while it rises and sinks, its last rows over the waterline (or over the land before it) are
+    // in the mist: a whole row of it never comes or goes in one frame
+    let soft = if st.look == Look::Hd { 6.0 } else { 3.0 };
+    let rest = p.rest();
+    let lobes = Lobes::new(st, p, x0);
     for col in 0..w {
         let c = col as f32;
         let tail = p.tail * (1.0 - c / (0.3 * w as f32)).max(0.0);
         let head = p.head * ((c / w as f32 - 0.74) / 0.05).clamp(0.0, 1.0);
-        let top = (p.y + p.pitch * (c - w as f32 / 2.0) + tail + head).round() as i32;
+        let y = p.y + p.pitch * (c - w as f32 / 2.0) + tail + head;
+        let top = y.round() as i32;
+        // (what hides it from below in this column: the bank's crest, or the land)
+        let mut edge = lobes.crest((x0 + col) as f32).map_or(st.wl, |y| st.wl.min(y.ceil() as i32));
+        while edge > top && hidden(cv, x0 + col, edge - 1) {
+            edge -= 1;
+        }
         for row in 0..h.min(st.wl - top) {
             let ch = st.art[row as usize].as_bytes()[col as usize];
             if ch == b'.' || top + row <= st.top {
                 continue;
             }
-            let lid = p.blink && (ch == b'e' || ch == b'w');
-            let c = match lid {
-                true if row == (st.eye.0 + st.eye.1) / 2 => tones.c[b'o' as usize],
-                true => skin,
-                false => tones.c[ch as usize],
-            };
-            cv.pa((x0 + col) as f32, (top + row) as f32, c, a);
+            let mut c = tones.c[ch as usize];
+            if p.blink > 0.0 && (ch == b'e' || ch == b'w') {
+                c = mix(c, if row == (st.eye.0 + st.eye.1) / 2 { tones.c[b'o' as usize] } else { skin }, p.blink);
+            }
+            // (`edge`: a row of it comes out of the bank little by little)
+            let out = ((edge - top - row) as f32 / soft).clamp(rest, 1.0);
+            cv.pa((x0 + col) as f32, (top + row) as f32, c, a * out);
             n += 1;
         }
     }
-    bank(cv, st, p, x0, tones, a, &mut n);
+    bank(cv, st, &lobes, tones, a * p.bank, &mut n);
     n
 }
 
-/// The bank of cloud over the waterline: round lobes with one light, merged tone by tone.
-fn bank(cv: &mut Canvas, st: &Stage, p: &Pose, x0: i32, tones: &Tones, a: f32, n: &mut usize) {
-    use crate::ui::hd::px::hs;
-    if p.bank <= 0.0 || st.k <= 0.0 {
-        return;
-    }
-    let (k, blocks) = (st.k, st.look == Look::Blocks);
-    let all = st.width() as f32 + 4.0 * k;
-    let mut lobes = [(0.0f32, 0.0f32, 0.0f32); 40];
-    let (mut m, mut x, mut i) = (0, k, 0.0);
-    while x < all && m < lobes.len() {
-        let e = (x.min(all - x) / (0.22 * all)).min(1.0);
-        let r = k * (2.6 + 5.2 * hs(i, 3.0)) * (0.45 + 0.55 * e);
-        // (half blocks: broken, or it is a tray)
-        if !blocks || hs(i, 9.0) >= 0.35 {
-            lobes[m] = (x0 as f32 + x - 2.0 * k, st.wl as f32 + 0.3 * r + 2.5 * k * hs(i, 5.0) * e, r * p.bank);
-            m += 1;
+/// The bank of cloud over the waterline: round lobes (x, y, radius), the same for every pass.
+struct Lobes {
+    l: [(f32, f32, f32); 40],
+    n: usize,
+}
+impl Lobes {
+    fn new(st: &Stage, p: &Pose, x0: i32) -> Lobes {
+        use crate::ui::hd::px::hs;
+        let mut o = Lobes { l: [(0.0, 0.0, 0.0); 40], n: 0 };
+        if p.bank <= 0.0 || st.k <= 0.0 {
+            return o;
         }
-        x += r * (0.8 + 0.5 * hs(i, 7.0));
-        i += 1.0;
+        let k = st.k;
+        let all = st.width() as f32 + 4.0 * k;
+        let (mut x, mut i) = (k, 0.0);
+        while x < all && o.n < o.l.len() {
+            let e = (x.min(all - x) / (0.22 * all)).min(1.0);
+            let r = k * (2.6 + 5.2 * hs(i, 3.0)) * (0.45 + 0.55 * e);
+            // (half blocks: broken, or it is a tray)
+            if st.look != Look::Blocks || hs(i, 9.0) >= 0.35 {
+                o.l[o.n] = (x0 as f32 + x - 2.0 * k, st.wl as f32 + 0.3 * r + 2.5 * k * hs(i, 5.0) * e, r * p.bank);
+                o.n += 1;
+            }
+            x += r * (0.8 + 0.5 * hs(i, 7.0));
+            i += 1.0;
+        }
+        o
     }
+    fn all(&self) -> &[(f32, f32, f32)] {
+        &self.l[..self.n]
+    }
+    /// The bank's top edge at column `x`.
+    fn crest(&self, x: f32) -> Option<f32> {
+        self.all().iter().filter(|l| (x - l.0).abs() <= l.2).map(|l| l.1 - ((l.2 * l.2 - (x - l.0).powi(2)) / 1.2).sqrt()).min_by(f32::total_cmp)
+    }
+}
+
+/// Paint the bank, all its lobes in one light.
+fn bank(cv: &mut Canvas, st: &Stage, lobes: &Lobes, tones: &Tones, a: f32, n: &mut usize) {
+    let blocks = st.look == Look::Blocks;
     let (y0, y1) = if blocks { (st.wl, st.wl + 1) } else { (st.top + 1, st.foot) };
-    // (its first specks come in softly)
-    let a = a * (p.bank * 3.0).min(1.0);
     // each tone is a smaller round further toward the light: (up, left, size) in radii. All dark
     // ones first, so the lobes merge into one bank with a scalloped light
     const TONE: [(f32, f32, f32); 3] = [(0.0, 0.0, 1.0), (0.24, 0.14, 0.86), (0.46, 0.2, 0.54)];
     for (tone, &(up, left, size)) in TONE.iter().enumerate().skip(blocks as usize) {
-        for &(lx, ly, lr) in &lobes[..m] {
+        for &(lx, ly, lr) in lobes.all() {
             let (up, left, size) = if tone == blocks as usize { TONE[0] } else { (up, left, size) };
             let (cx, cy, r) = (lx - left * lr, ly - up * lr, size * lr);
             for y in ((cy - r).floor() as i32).max(y0)..=((cy + r).ceil() as i32).min(y1) {
@@ -596,11 +650,13 @@ impl Visitors {
         if look == Look::Blocks && st.who == Guest::Tortoise {
             cv.mask_lvl = 1;
         }
-        let _n = paint(cv, &st, &p, &Tones::standard(st.who, sc), a);
+        let tones = Tones::standard(st.who, sc);
+        let _n = paint(cv, &st, &p, &tones, a);
         cv.mask_lvl = lvl;
         #[cfg(test)]
         {
             (self.touched, self.at) = (_n, Some((p.x, p.y)));
+            self.skin = Some((tones.c[b'm' as usize], tones.c[b'o' as usize]));
         }
     }
 
@@ -609,10 +665,386 @@ impl Visitors {
         let win = Window { look: Look::Hd, w: cv.w, h: cv.h, gy: geo.gy, horizon: geo.horizon, crown_x0: geo.cx0 as i32, pill_h: 2 * cv.pyr };
         let none = |_: f32| 0.0;
         let Some((st, p, a)) = self.cue(win, sc.si.t, sc.si.heat, g, wet, [&none, &none]) else { return };
-        let _n = paint(cv, &st, &p, &Tones::hd(st.who, sc), a);
+        let tones = Tones::hd(st.who, sc);
+        let _n = paint(cv, &st, &p, &tones, a);
         #[cfg(test)]
         {
             (self.touched, self.at) = (_n, Some((p.x, p.y)));
+            self.skin = Some((tones.c[b'm' as usize], tones.c[b'o' as usize]));
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::progress::Run;
+    use crate::tokens::page::Page;
+
+    /// A quiet afternoon with a live garden on screen; tests bend it as they need.
+    #[derive(Clone, Copy)]
+    struct Sky {
+        gate: Gate,
+        heat: f32,
+        flying: bool,
+    }
+    const CLEAR: Gate = Gate { calm: false, past: None, works: false, seen: true, still: false, t: 0.0, clock: 0.0 };
+    const SKY: Sky = Sky { gate: CLEAR, heat: 0.0, flying: false };
+
+    /// 14:10 local time on some day: scene time 0.
+    fn base() -> f64 {
+        util::midnight(1_750_000_000.0) + 14.0 * 3600.0 + 600.0
+    }
+    fn page(day_of: f64, rank: u32, active: u32) -> Page {
+        let mut p = Page { today: util::Days::new().of(day_of), ..Default::default() };
+        (p.day.rank, p.day.active) = (rank, active);
+        p.day.week[6].u.output = 2_400_000;
+        p
+    }
+    /// One data tick at scene time `t`.
+    fn tick(v: &mut Visitors, t: f64, page: Option<&Page>, run: Option<&Run>, sky: Sky) -> Option<Note> {
+        v.feed(&Tick {
+            act: Act::Real,
+            now: base() + t,
+            t,
+            gate: sky.gate,
+            machine: 0.2,
+            load: 1.0,
+            cores: 8,
+            heat: sky.heat,
+            flying: sky.flying,
+            tokens_on: true,
+            agents: true,
+            page,
+            tok_today: 0,
+            oldest: run.map(|r| ("demo-lab", r)),
+        })
+    }
+    fn run(t0: f64) -> Run {
+        Run::demo("demo-lab/lr5-s2", "lr5-s2", 100.0, t0)
+    }
+
+    #[test]
+    fn a_record_day_begins_once() {
+        let mut v = Visitors::default();
+        let (second, first) = (page(base(), 2, 149), page(base(), 1, 149));
+        assert!(tick(&mut v, 10.0, None, None, SKY).is_none() && v.rec.is_none());
+        // yesterday's page says nothing about today, and leaves no trace
+        assert!(tick(&mut v, 11.0, Some(&page(base() - DAY, 1, 149)), None, SKY).is_none());
+        assert!(v.rec.is_none() && v.whale_day.is_none());
+        assert!(tick(&mut v, 12.0, Some(&second), None, SKY).is_none());
+        assert!(tick(&mut v, 13.0, Some(&page(base(), 1, 7)), None, SKY).is_none(), "7 days are no history");
+        let n = tick(&mut v, 14.0, Some(&first), None, SKY).expect("news");
+        assert_eq!(n.text, "today is your biggest day of 149: 2.4M tokens · Cloudback passes by");
+        assert_eq!(n.log, Some((String::new(), "today is your biggest day of 149: 2.4M tokens".into())));
+        assert_eq!(v.on_stage(14.0), Some((Guest::Whale, 0.0)));
+        // the rank flaps: once a day is enough
+        for k in 0..40 {
+            assert!(tick(&mut v, 40.0 + k as f64, Some(if k % 2 == 0 { &second } else { &first }), None, SKY).is_none());
+        }
+        // a record the next day is news again
+        let next = page(base() + DAY, 1, 150);
+        assert!(tick(&mut v, DAY, Some(&next), None, SKY).is_some());
+
+        // already the record when rootop starts, and with exactly 8 days
+        let mut v = Visitors::default();
+        for (t, p) in [(10.0, &first), (11.0, &second), (12.0, &first)] {
+            assert!(tick(&mut v, t, Some(p), None, SKY).is_none(), "a start-up is not news");
+        }
+        let mut v = Visitors::default();
+        tick(&mut v, 10.0, Some(&page(base(), 2, 8)), None, SKY);
+        assert!(tick(&mut v, 11.0, Some(&page(base(), 1, 8)), None, SKY).is_some());
+    }
+
+    #[test]
+    fn a_run_begins_at_24_hours() {
+        let mut v = Visitors::default();
+        let r = run(base() + 100.0 - DAY);
+        assert!(tick(&mut v, 99.0, None, Some(&r), SKY).is_none());
+        let n = tick(&mut v, 100.0, None, Some(&r), SKY).expect("news");
+        assert_eq!(n.text, "lr5-s2 has been running for over 24h · the Old Tortoise passes by");
+        assert_eq!(n.log, Some(("demo-lab".into(), "lr5-s2 has been running for over 24h".into())));
+        assert!((101..300).all(|t| tick(&mut v, t as f64, None, Some(&r), SKY).is_none()), "once per run");
+        // no start, or one that is not a time in seconds; already 30 hours old at start-up
+        for t0 in [None, Some(0.0), Some(1000.0 * base()), Some(base() - 1.25 * DAY)] {
+            let mut v = Visitors::default();
+            let mut r = run(0.0);
+            r.t0 = t0;
+            assert!((10..200).all(|t| tick(&mut v, t as f64, None, Some(&r), SKY).is_none()), "{t0:?}");
+        }
+        // (a stalled or a finished run never gets here: `extras::tick` only offers running ones)
+    }
+
+    #[test]
+    fn it_passes_on_the_hour() {
+        let mut v = Visitors::default();
+        let r = run(base() - 1.25 * DAY);
+        let mut at = vec![];
+        for t in 10..11_000 {
+            if let Some(n) = tick(&mut v, t as f64, None, Some(&r), SKY) {
+                assert!(n.log.is_none(), "only the beginning is a timeline entry");
+                at.push(t);
+            }
+        }
+        assert_eq!(at, [3000, 6600, 10_200], "15:00, 16:00, 17:00");
+        // asleep for five hours; a clock set back; each hour strikes once whatever the zone
+        for off in [0, 5 * 3600 + 1800, -3 * 3600 - 1800, 20_700] {
+            let mut v = Visitors::default();
+            let mut h = |t: i64| v.full_hour(t + off);
+            let hour = 3600 * 1000 - off;
+            assert!(!h(hour - 5) && !h(hour - 1) && h(hour) && !h(hour + 1), "{off}");
+            assert!(!h(hour + 5 * 3600) && !h(hour + 3600) && h(hour + 2 * 3600));
+        }
+        // at midnight the record belongs to a day that is over
+        let mut v = Visitors::default();
+        let p = page(base(), 1, 149);
+        let night = 9.0 * 3600.0 + 3000.0;
+        assert!(tick(&mut v, night - 3601.0, Some(&p), None, SKY).is_none());
+        assert!(tick(&mut v, night - 3600.0, Some(&p), None, SKY).is_some(), "23:00");
+        assert!((-20..60).all(|k| tick(&mut v, night + k as f64, Some(&p), None, SKY).is_none()), "0:00");
+    }
+
+    #[test]
+    fn one_at_a_time() {
+        let r = run(base() - 1.25 * DAY);
+        let p = page(base(), 1, 149);
+        let mut v = Visitors::default();
+        let mut said = vec![];
+        for t in 2990..3100 {
+            said.extend(tick(&mut v, t as f64, Some(&p), Some(&r), SKY).map(|n| (t, n.text.contains("Cloudback"))));
+        }
+        assert_eq!(said, [(3000, true), (3016, false)], "the whale, 5 s of sky, the tortoise");
+
+        let shut = |g: Gate| Sky { gate: g, ..SKY };
+        let busy = [
+            Sky { flying: true, ..SKY },
+            Sky { heat: 2.5, ..SKY },
+            shut(Gate { calm: true, ..CLEAR }),
+            shut(Gate { seen: false, ..CLEAR }),
+            shut(Gate { past: Some(1.0), ..CLEAR }),
+        ];
+        for sky in busy {
+            // an hourly visit waits, silently, and goes after ten minutes
+            for (clears, comes) in [(3500, true), (3700, false)] {
+                let mut v = Visitors::default();
+                assert!((2990..clears).all(|t| tick(&mut v, t as f64, Some(&p), None, sky).is_none()));
+                assert_eq!(tick(&mut v, clears as f64, Some(&p), None, SKY).is_some(), comes);
+            }
+            // news is told at once, whoever can come; the visit follows if the sky clears in time
+            for (clears, comes) in [(300, true), (700, false)] {
+                let mut v = Visitors::default();
+                tick(&mut v, 10.0, Some(&page(base(), 2, 149)), None, sky);
+                let n = tick(&mut v, 11.0, Some(&p), None, sky).expect("news");
+                assert_eq!(n.text, "today is your biggest day of 149: 2.4M tokens");
+                assert!(n.log.is_some() && v.on_stage(11.0).is_none());
+                assert!((12..clears).all(|t| tick(&mut v, t as f64, Some(&p), None, sky).is_none()));
+                let n = tick(&mut v, clears as f64, Some(&p), None, SKY);
+                assert_eq!(n.as_ref().is_some_and(|n| n.log.is_none() && n.text.ends_with("Cloudback passes by")), comes);
+            }
+        }
+        // a run that ends while its visit waits is no longer a reason to come
+        let mut v = Visitors::default();
+        assert!((2990..3010).all(|t| tick(&mut v, t as f64, None, Some(&r), busy[0]).is_none()));
+        assert!(tick(&mut v, 3010.0, None, None, SKY).is_none() && v.on_stage(3010.0).is_none());
+
+        // `E` changes nothing that is known, and never replaces one on its way
+        let mut v = Visitors::default();
+        tick(&mut v, 10.0, Some(&page(base(), 2, 149)), None, SKY);
+        v.act(Guest::Tortoise, 10.5);
+        v.act(Guest::Whale, 11.0);
+        assert_eq!(v.on_stage(11.5), Some((Guest::Tortoise, 1.0)));
+        assert_eq!((v.rec.map(|r| r.1), v.whale_day, v.told_run.as_str()), (Some(false), None, ""));
+    }
+
+    #[test]
+    fn the_demo_calls_each_of_them_once_a_round() {
+        let mut v = Visitors::default();
+        let feed = |v: &mut Visitors, t: f64, p: f64, gate: Gate| {
+            let i = Tick {
+                act: Act::Script(p),
+                now: base() + t,
+                t,
+                gate,
+                machine: 0.0,
+                load: 0.0,
+                cores: 1,
+                heat: 0.0,
+                flying: true,
+                tokens_on: true,
+                agents: true,
+                page: None,
+                tok_today: 0,
+                oldest: None,
+            };
+            v.feed(&i).map(|n| n.text)
+        };
+        let mut said = vec![];
+        for k in 0..192 * 16 {
+            let t = k as f64 / 16.0;
+            said.extend(feed(&mut v, t, t % 96.0, CLEAR).map(|s| (t, s)));
+            assert_eq!(v.on_stage(t).map(|o| o.0), demo(t % 96.0).map(|o| o.0), "at {t}");
+        }
+        assert_eq!(said.iter().map(|s| s.0).collect::<Vec<_>>(), [1.0, 43.5, 97.0, 139.5]);
+        assert_eq!(said[0].1, "demo: a record day · Cloudback passes by");
+        assert_eq!(said[1].1, "demo: lr5 s0 for over 24h · the Old Tortoise passes by");
+        // the words alone: calm, no room
+        let mut v = Visitors::default();
+        assert_eq!(feed(&mut v, 5.0, 1.0, Gate { calm: true, ..CLEAR }).unwrap(), "demo: a record day");
+        let mut v = Visitors { shut: [true; 2], ..Default::default() };
+        assert_eq!(feed(&mut v, 5.0, 1.0, CLEAR).unwrap(), "demo: a record day");
+        assert!(v.on_stage(5.0).is_none());
+    }
+
+    /// The window of a `cols` x `rows` garden, as each look lays it out, and its land.
+    fn window(look: Look, cols: i32, rows: i32) -> (Window, land::Land) {
+        let (cw, ch) = match look {
+            Look::Blocks => (1, 2),
+            Look::Standard => (2, 4),
+            Look::Hd => (4, 8),
+        };
+        let (w, h) = (cols * cw, rows * ch);
+        let land = land::layout(w, h, land::is_portrait(w, h, cw, ch), 1);
+        let (gy, horizon) = if look == Look::Hd {
+            let gy = 2 * (h / 2 - 8.max((0.24 * (h / 2) as f32).round() as i32));
+            (gy, (0.62 * gy as f32) as i32)
+        } else {
+            (land.gy, land.horizon)
+        };
+        (Window { look, w, h, gy, horizon, crown_x0: (0.73 * w as f32) as i32, pill_h: 2 * ch }, land)
+    }
+    fn stage_of(look: Look, cols: i32, rows: i32, who: Guest) -> Option<Stage> {
+        let (win, land) = window(look, cols, rows);
+        let near = |x: f32| land.hills.iter().map(|h| h.top(x, land.k)).fold(win.gy as f32, f32::min);
+        stage(&win, who, &near, &|x| land.far_top(x))
+    }
+    const LOOKS: [Look; 3] = [Look::Blocks, Look::Standard, Look::Hd];
+
+    #[test]
+    fn visitors_know_their_room() {
+        let mut n = 0;
+        for look in LOOKS {
+            for cols in (1..300).step_by(7) {
+                for rows in (1..90).step_by(7) {
+                    let (win, _) = window(look, cols, rows);
+                    for who in Guest::BOTH {
+                        let Some(st) = stage_of(look, cols, rows, who) else { continue };
+                        n += 1;
+                        let ctx = format!("{look:?} {cols}x{rows} {st:?}");
+                        assert!(st.wl - st.up() > win.pill_h, "over the pills: {ctx}");
+                        assert!(st.travel >= 0.0 && st.x0 >= 0.18 * win.w as f32, "{ctx}");
+                        let right = st.x0 + st.travel + st.width() as f32;
+                        assert!(right <= 0.52 * win.w as f32 && right <= win.crown_x0 as f32 - 8.0, "{ctx}");
+                        assert!(st.wl <= win.gy, "{ctx}");
+                    }
+                }
+            }
+        }
+        assert!(n > 500, "{n} stages");
+        // the garden's rows in an 80x24, a 120x40, a 160x44 and a 200x53 window
+        let room = |look, c, r| Guest::BOTH.map(|w| stage_of(look, c, r, w).is_some());
+        assert_eq!(room(Look::Blocks, 80, 13), [false; 2]);
+        assert_eq!(room(Look::Blocks, 120, 15), [false; 2]);
+        assert_eq!(room(Look::Standard, 80, 9), [false; 2]);
+        for (look, c, r) in [
+            (Look::Blocks, 160, 18),
+            (Look::Blocks, 200, 22),
+            (Look::Standard, 120, 15),
+            (Look::Standard, 160, 18),
+            (Look::Hd, 120, 15),
+            (Look::Hd, 160, 18),
+            (Look::Hd, 200, 24),
+        ] {
+            assert_eq!(room(look, c, r), [true; 2], "{look:?} {c}x{r}");
+        }
+    }
+
+    #[test]
+    fn the_pose_is_smooth() {
+        for (look, cols, rows) in
+            [(Look::Blocks, 160, 18), (Look::Blocks, 240, 30), (Look::Standard, 120, 15), (Look::Standard, 200, 22), (Look::Hd, 120, 15), (Look::Hd, 240, 30)]
+        {
+            for who in Guest::BOTH {
+                let st = stage_of(look, cols, rows, who).unwrap();
+                let (vx, vy) = if look == Look::Hd { (16.0, 16.0) } else { (8.1, 8.1) };
+                let dt = 1.0 / 240.0;
+                let mut last = pose(0.0, &st);
+                for k in 0..=(DUR * 240.0) as i32 {
+                    let p = pose(k as f32 * dt, &st);
+                    assert_eq!(p, pose(k as f32 * dt, &st));
+                    let ctx = format!("{look:?} {cols}x{rows} {who:?} at {}", p.s);
+                    assert!((p.x - last.x).abs() <= vx * dt + 1e-3 && p.x >= last.x, "x: {ctx}");
+                    assert!((p.y - last.y).abs() <= vy * dt + 1e-3, "y: {ctx}");
+                    assert!((p.tail - last.tail).abs() <= 9.0 * dt && (p.head - last.head).abs() <= 20.0 * dt, "{ctx}");
+                    assert!((p.bank - last.bank).abs() <= 2.0 * dt, "{ctx}");
+                    last = p;
+                }
+                for s in [0.0, 0.6, 10.4, 10.99] {
+                    assert!(pose(s, &st).y >= st.wl as f32 + 1.9, "down at {s}");
+                }
+                assert_eq!(pose(5.2, &st).y, (st.wl - st.up()) as f32);
+                assert!(pose(0.0, &st).bank == 0.0 && pose(HOLD, &st).bank == 1.0 && pose(10.999, &st).bank < 0.01);
+            }
+        }
+    }
+
+    #[test]
+    fn a_shower_over_the_lane_fades_a_pass() {
+        let (win, _) = window(Look::Hd, 120, 15);
+        let f = |_: f32| 0.0;
+        let mut v = Visitors::default();
+        v.act(Guest::Whale, 10.0);
+        let mut cue = |t: f64, heat: f32, wet| v.cue(win, t, heat, &CLEAR, wet, [&f, &f]).map_or(0.0, |c| c.2);
+        let mut last = cue(15.0, 0.0, Some((0.56, 0.9)));
+        assert_eq!(last, 1.0, "beside the lane it stays");
+        for k in 1..=16 {
+            let a = cue(15.0 + k as f64 / 16.0, 0.0, Some((0.45, 0.9)));
+            assert!(a <= last && last - a < 0.2, "{last} to {a}");
+            last = a;
+        }
+        assert_eq!(last, 0.0);
+        assert!(v.shut[0], "and nobody else sets off into it");
+        // on fire it fades with the sky
+        let mut v = Visitors::default();
+        v.act(Guest::Whale, 10.0);
+        let mut cue = |t: f64, heat: f32| v.cue(win, t, heat, &CLEAR, None, [&f, &f]).map_or(0.0, |c| c.2);
+        assert_eq!([cue(15.0, 2.0), cue(15.1, 2.5), cue(15.2, 3.0)], [1.0, 0.5, 0.0]);
+    }
+
+    #[test]
+    fn the_maps_are_sound() {
+        let maps: [(&[&str], usize, usize, Guest); 6] = [
+            (&art::WHALE_HB, 24, 8, Guest::Whale),
+            (&art::WHALE_SD, 46, 16, Guest::Whale),
+            (&art::WHALE_HD, 96, 34, Guest::Whale),
+            (&art::TORT_HB, 20, 10, Guest::Tortoise),
+            (&art::TORT_SD, 30, 16, Guest::Tortoise),
+            (&art::TORT_HD, 60, 32, Guest::Tortoise),
+        ];
+        for (m, w, h, who) in maps {
+            assert_eq!((m.len(), m.iter().all(|r| r.len() == w)), (h, true));
+            let known = if who == Guest::Whale { WHALE } else { TORTOISE };
+            let mut left: Vec<(i32, i32)> = vec![];
+            for (y, r) in m.iter().enumerate() {
+                for (x, ch) in r.bytes().enumerate().filter(|c| c.1 != b'.') {
+                    assert!(known.iter().any(|k| k.0 == ch), "{:?} in {who:?} {w}x{h}", ch as char);
+                    left.push((x as i32, y as i32));
+                }
+            }
+            let mut open = vec![left.pop().unwrap()];
+            while let Some(p) = open.pop() {
+                let (near, rest): (Vec<_>, Vec<_>) = left.into_iter().partition(|q| (q.0 - p.0).abs() <= 1 && (q.1 - p.1).abs() <= 1);
+                open.extend(near);
+                left = rest;
+            }
+            assert!(left.is_empty(), "{who:?} {w}x{h} is in pieces: {left:?}");
+        }
+    }
+
+    #[test]
+    fn their_colours_are_not_data() {
+        for c in WHALE.iter().chain(TORTOISE).map(|t| t.1).chain(BANK) {
+            let (name, d) = crate::ui::extras::tests::nearest_data(hex(c));
+            assert!(d >= 30.0, "{c:06x} is {d:.0} from {name}");
         }
     }
 }

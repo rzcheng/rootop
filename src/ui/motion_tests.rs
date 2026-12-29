@@ -923,3 +923,143 @@ fn resting_bees_are_alive() {
     let calm: std::collections::HashSet<u64> = crops(16.0, true, 14.0).into_iter().collect();
     assert_eq!(calm.len(), 1, "in calm a resting bee holds still");
 }
+
+// ---------------------------------------------------------------- rare visitors
+use crate::ui::extras::visitors::{DUR, Guest};
+
+/// Gardens with room for a visitor: (w, h, px per cell).
+const VISIT: [(i32, i32, (i32, i32)); 2] = [(160, 36, (1, 2)), (320, 72, (2, 4))];
+
+fn visit(w: i32, h: i32, cell: (i32, i32), hour: f64, on: bool) -> Scene {
+    let mut s = Scene::sized(w, h, hour);
+    (s.cv.pxc, s.cv.pyr) = cell;
+    s.g.extras.on.visitors = on;
+    s.tag = format!("-{on}-{w}-{hour}");
+    s
+}
+fn differ(a: &Canvas, b: &Canvas) -> usize {
+    a.px.iter().zip(&b.px).filter(|(a, b)| d(**a, **b) > 0.0).count()
+}
+fn copied(c: &Canvas) -> Canvas {
+    Canvas { px: c.px.clone(), overlays: vec![], mask: vec![], ..Canvas::new(c.w, c.h) }
+}
+
+/// Both visitors, a whole pass by day and at night at three frame rates, against a garden without
+/// them: nothing pops, the thermometer stays put, and afterwards the garden is the one that never
+/// had a visitor. The fire takes the last one mid-pass; the tree repaints during each.
+#[test]
+fn visitors_never_pop() {
+    let beds = [bed("demo-lab", 4, 40, vec![sprout("a", 8), sprout("b", 23)], 0, 0)];
+    for (w, h, cell) in VISIT {
+        for (who, hour, fps, fire) in [
+            (Guest::Whale, 13.0, 16.0, false),
+            (Guest::Whale, 23.0, 24.0, false),
+            (Guest::Whale, 13.0, 30.0, true),
+            (Guest::Tortoise, 13.0, 24.0, false),
+            (Guest::Tortoise, 23.0, 16.0, false),
+            (Guest::Tortoise, 13.0, 30.0, true),
+        ] {
+            let what = format!("{who:?} {w}x{h} {hour} h {fps} fps");
+            let (mut s, mut twin) = (visit(w, h, cell, hour, true), visit(w, h, cell, hour, false));
+            let (mut last, mut drew, mut heat): (Option<(Canvas, Canvas)>, _, _) = (None, 0, 0.0f32);
+            for k in 0..((DUR + 1.5) * fps) as usize {
+                let t = 10.0 + k as f64 / fps;
+                if k == fps as usize / 2 {
+                    s.g.extras.visitors.act(who, t);
+                }
+                if fire && t > 15.5 {
+                    heat += (3.0 - heat) * (1.0 - (-1.0 / (fps as f32 * 0.65)).exp());
+                }
+                if k == (4.0 * fps) as usize {
+                    (s.g.tree_data.mem, twin.g.tree_data.mem) = (0.7, 0.7);
+                }
+                s.frame(&beds, t, heat);
+                twin.frame(&beds, t, heat);
+                assert_eq!(s.g.dock_x, twin.g.dock_x, "{what}: the thermometer moved at {t}");
+                drew += (differ(&s.cv, &twin.cv) > 40) as usize;
+                if let Some((a, ta)) = &last {
+                    assert_smooth(&what, t, &actor_pops(a, &s.cv, ta, &twin.cv));
+                }
+                last = Some((copied(&s.cv), copied(&twin.cv)));
+            }
+            assert!(drew > (if fire { 3.0 } else { 5.0 } * fps) as usize, "{what}: on show in {drew} frames");
+            assert_eq!(differ(&s.cv, &twin.cv), 0, "{what}: gone without a trace");
+            assert_eq!(s.g.extras.visitors.touched, 0);
+        }
+    }
+}
+
+/// With nothing to say, in the past, on a postcard, as the Works' sky and in calm the garden is
+/// the garden without them. Held for a picture in calm it stands still.
+#[test]
+fn visitors_off_is_the_same_picture() {
+    let beds = [bed("demo-lab", 4, 40, vec![sprout("a", 8)], 0, 0)];
+    for (w, h, cell) in VISIT {
+        type Set = fn(&mut Garden);
+        let cases: [(&str, Set, bool); 6] = [
+            ("no fact", |_| {}, false),
+            ("past", |g| g.extras.gate.past = Some(1.0), true),
+            ("postcard", |g| g.extras.gate.still = true, true),
+            ("the Works", |g| g.extras.gate.works = true, true),
+            ("calm", |g| g.calm = true, true),
+            ("snapped", |g| g.extras.snap(), true),
+        ];
+        for (what, set, act) in cases {
+            let (mut s, mut twin) = (visit(w, h, cell, 13.0, true), visit(w, h, cell, 13.0, false));
+            if act {
+                s.g.extras.visitors.act(Guest::Whale, 10.0);
+            }
+            for t in [14.0, 14.1] {
+                set(&mut s.g);
+                set(&mut twin.g);
+                s.frame(&beds, t, 0.0);
+                twin.frame(&beds, t, 0.0);
+                assert_eq!(differ(&s.cv, &twin.cv), 0, "{what} {w}x{h}");
+            }
+        }
+        for who in [Guest::Whale, Guest::Tortoise] {
+            let (mut s, mut twin) = (visit(w, h, cell, 13.0, true), visit(w, h, cell, 13.0, false));
+            s.g.extras.visitors.hold = Some(who);
+            (s.g.calm, twin.g.calm) = (true, true);
+            let mut shots = vec![];
+            for t in [14.0, 19.0] {
+                s.frame(&beds, t, 0.0);
+                twin.frame(&beds, t, 0.0);
+                assert!(differ(&s.cv, &twin.cv) > 100, "{who:?} is held on show");
+                shots.push((copied(&s.cv), copied(&twin.cv)));
+            }
+            let ((a, ta), (b, tb)) = (&shots[0], &shots[1]);
+            for i in 0..a.px.len() {
+                assert!(d(a.px[i], b.px[i]) == 0.0 || d(ta.px[i], tb.px[i]) > 0.0, "{who:?} moved in calm");
+            }
+        }
+    }
+}
+
+/// The room in a small and a large garden, how many pixels a visitor writes, and that both can be
+/// told from the night behind them.
+#[test]
+fn visitors_stay_cheap_and_show_at_night() {
+    let beds = [bed("demo-lab", 4, 40, vec![], 0, 0)];
+    let lum = |c: Rgb| 0.299 * c[0] + 0.587 * c[1] + 0.114 * c[2];
+    for (w, h, cell, most) in
+        [(160, 36, (1, 2), 400), (240, 48, (1, 2), 400), (320, 72, (2, 4), 1700), (480, 96, (2, 4), 1700), (80, 26, (1, 2), 0), (120, 30, (1, 2), 0)]
+    {
+        for who in [Guest::Whale, Guest::Tortoise] {
+            for flat in [false, true] {
+                let mut s = visit(w, h, cell, 22.0, true);
+                s.g.flat = flat && cell == (1, 2);
+                let mut worst = 0;
+                s.g.extras.visitors.act(who, 10.0);
+                for k in 0..44 {
+                    s.frame(&beds, 10.0 + k as f64 / 4.0, 0.0);
+                    worst = worst.max(s.g.extras.visitors.touched);
+                }
+                assert!(worst <= most && (worst > 100) == (most > 0), "{who:?} {w}x{h}: {worst} px");
+                if let Some((m, o)) = s.g.extras.visitors.skin {
+                    assert!(lum(m) - lum(o) >= 14.0, "{who:?} {w}x{h} flat {flat}: {m:?} on {o:?}");
+                }
+            }
+        }
+    }
+}

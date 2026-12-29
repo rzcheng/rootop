@@ -1254,3 +1254,66 @@ fn the_demo_round_shows_every_extra() {
         }
     }
 }
+
+/// Where the garden is too low for a visitor the footer tells it alone; with room it says who
+/// passes.
+#[test]
+fn without_room_a_visitor_is_only_told() {
+    for (cols, rows, out, room) in [(80, 24, Out::Blocks, false), (120, 40, Out::Blocks, false), (160, 44, Out::Blocks, true), (120, 40, Out::Hd, true)] {
+        let sc = Sc { at: 3.0, ..Sc::new(cols, rows, out, 3) };
+        let mut foot = String::new();
+        play(&sc, 8.0, &mut |_, shot, _| {
+            let b = shot.buf;
+            foot = (b.area.height.saturating_sub(3)..b.area.height).flat_map(|y| (0..b.area.width).map(move |x| b[(x, y)].symbol())).collect();
+        });
+        assert!(foot.contains("demo: a record day"), "{}: {foot}", sc.name());
+        assert_eq!(foot.contains("Cloudback passes by"), room, "{}: {foot}", sc.name());
+    }
+}
+
+/// Rewind entered with a visitor on stage: it goes under the crossfade, so no frame of the way
+/// into the past changes more than it does without one.
+#[test]
+fn a_visitor_leaves_under_the_rewind_crossfade() {
+    let (fps, enter) = (16.0, 48.5);
+    let hard = |out: Out, on: bool| -> usize {
+        let sc = Sc { at: enter + 1.0, ..Sc::new(120, 40, out, 3) };
+        let mut prev: Option<Vec<super::color::Rgb>> = None;
+        let mut worst = 0;
+        play_with(
+            &sc,
+            fps,
+            &mut |app, k| {
+                if k == 0 {
+                    app.garden.extras.on = extras::On { visitors: on, ..Default::default() };
+                }
+                // (`play` leaves the journal out: the live loop keeps it on each tick)
+                rewind::tick(app);
+                if k as f64 == enter * fps {
+                    assert_eq!(app.garden.extras.visitors.touched > 0, on, "{out:?}: on stage");
+                    rewind::key(app, KeyCode::Char('['));
+                    assert!(app.rw.on, "rewound");
+                }
+            },
+            &mut |app, _, k| {
+                let t = k as f64 / fps;
+                if t >= enter
+                    && let Some(a) = prev.as_ref().filter(|a| a.len() == app.cv.px.len())
+                {
+                    worst = worst.max(a.iter().zip(&app.cv.px).filter(|(p, q)| (0..3).any(|i| (p[i] - q[i]).abs() > 70.0)).count());
+                }
+                if t > enter - 0.2 {
+                    prev = Some(app.cv.px.clone());
+                }
+                if t > enter {
+                    assert_eq!(app.garden.extras.visitors.touched, 0, "nobody passes in the past");
+                }
+            },
+        );
+        worst
+    };
+    for out in [Out::Kitty, Out::Hd] {
+        let (with, without) = (hard(out, true), hard(out, false));
+        assert!(with <= without + 8, "{out:?}: {with} px changed hard, {without} without a visitor");
+    }
+}
