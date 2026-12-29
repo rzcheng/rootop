@@ -160,6 +160,11 @@ fn the_line_on_top_drops_whole_parts() {
     assert_eq!(l, "7.0M tokens in 7 days · +12% on the week before · a-project-with-a-… 76% · busiest 10:00-13:00");
     assert_eq!(headline(&f, 60), "7.0M tokens in 7 days · +12% on the week before");
     assert_eq!(headline(&f, 40), "7.0M in 7 days");
+    // the first days with rootop: the line names as many days as it adds up
+    let first = |days, cols| headline(&Facts { state: State::Known, days, ..Default::default() }, cols);
+    let one = [None, None, None, None, None, None, Some(M)];
+    assert_eq!((first(one, 160), first(one, 40)), ("1.0M tokens in 1 day".into(), "1.0M in 1 day".into()));
+    assert_eq!(first([None, None, None, Some(M), Some(0), Some(M), Some(M)], 160), "3.0M tokens in 4 days");
     let c = |change, top: &str| headline(&Facts { change: Some(change), top: Some((top.into(), 62)), busy: None, ..f.clone() }, 160);
     assert!(c(0, "").ends_with("· same as the week before"));
     assert!(c(1100, "x").contains("· x12 the week before ·"));
@@ -191,6 +196,54 @@ fn stems_are_linear_from_zero() {
             (0..g.g).filter(|y| cv.get(x, *y) != [0.0; 3]).count() as i32
         };
         assert!(up(&opening(g.r, false), &k) > 2 * g.r, "{look:?}: a head still shows");
+    }
+}
+
+/// The leaves of a grown plant are whole, and clear of its head and its ribbon.
+#[test]
+fn leaves_are_whole_at_every_length() {
+    for look in [Look::Std, Look::Hd] {
+        for rows in [9, 18] {
+            let g = Geo::new(160, rows, look);
+            let dabs = opening(g.r, false);
+            let mut pairs = 0;
+            for len in 0..=g.room {
+                for best in [7, 1] {
+                    let mut k = Key { geo: g, flat: false, len: [BARE; 7], prev: [UNKNOWN; 7], best };
+                    k.len[1] = len as i16;
+                    let what = format!("{look:?} {rows} rows, {len} px, best {best}");
+                    let mut cv = Canvas::new(g.w, g.h);
+                    plants(&mut Brush::new(&mut cv, false), &k, &dabs, f64::INFINITY);
+                    let x = g.cx(1) + g.sx;
+                    let (near, far) = if look == Look::Hd { (3, 8) } else { (1, 2) };
+                    // (left and right of the stem, from the head's foot down)
+                    let foot = g.g - len + 1;
+                    let px = |c: Rgb, sides: &[i32]| -> Vec<i32> {
+                        (foot..g.g)
+                            .flat_map(|y| (near..=far).map(move |d| (y, d)))
+                            .filter(|(y, d)| sides.iter().any(|s| cv.get(x + s * d + i32::from(*s < 0 && near == 3), *y) == c))
+                            .map(|p| p.0)
+                            .collect()
+                    };
+                    let (left, right) = (px(LEAF_C, &[-1]), px(if look == Look::Hd { LEAF_C } else { CALYX }, &[1]));
+                    let whole = if look == Look::Hd { 11 } else { 2 };
+                    match k.leaves(1) {
+                        Some(_) => {
+                            pairs += 1;
+                            assert_eq!((left.len(), right.len()), (whole, whole), "{what}");
+                        }
+                        None => assert_eq!((left.len(), right.len()), (0, 0), "{what}"),
+                    }
+                    if best == 1 && g.ribbon(len) {
+                        let bow = px(RIBBON, &[-1, 1]);
+                        assert!(!bow.is_empty(), "{what}");
+                        let top = left.iter().chain(&right).min();
+                        assert!(top.is_none_or(|t| *t > bow.iter().max().unwrap() + 1), "{what}: the ribbon lies on a leaf");
+                    }
+                }
+            }
+            assert!(pairs > 0, "{look:?} {rows}");
+        }
     }
 }
 
@@ -518,6 +571,21 @@ impl Stand {
         }
         assert!(wk(&self.app).settled(), "at rest");
     }
+    /// Put `page` in place of the demo's (from here on nothing ticks but the week).
+    fn give(&mut self, page: Option<Page>) {
+        self.app.tok_settled = page.map(std::sync::Arc::new);
+        tick(&mut self.app, None);
+    }
+    fn resize(&mut self, cols: u16, rows: u16) {
+        self.term.backend_mut().resize(cols, rows);
+        self.app.term = (cols, rows);
+    }
+    /// Row `y` of the screen.
+    fn row(&self, y: usize) -> Vec<char> {
+        let b = self.term.backend().buffer();
+        let w = b.area.width as usize;
+        b.content[y * w..(y + 1) * w].iter().map(|c| c.symbol().chars().next().unwrap_or(' ')).collect()
+    }
     fn screen(&self) -> String {
         self.term.backend().buffer().content.iter().map(|c| c.symbol()).collect()
     }
@@ -589,6 +657,214 @@ fn it_is_painted_again_when_it_has_to_be() {
     assert_eq!(s.app.cv.px, wk(&s.app).full);
     press(&mut s.app, 'v');
     assert!(wk(&s.app).bg.is_empty() && wk(&s.app).full.is_empty() && wk(&s.app).dabs.is_empty());
+}
+
+/// A window too short for a garden empties the canvas: the picture comes back with the room.
+#[test]
+fn it_comes_back_after_a_window_too_short_for_it() {
+    let whole = |s: &Stand, what: &str| {
+        assert!(!wk(&s.app).full.is_empty() && s.app.cv.px == wk(&s.app).full, "{what}: the picture is not on the canvas");
+        assert!(s.screen().contains("tokens in 7 days"), "{what}: the words are gone");
+    };
+    // the garden over the Tokens page is shorter than the one over the runs
+    for (rows, out) in [(24, Out::Blocks), (20, Out::Blocks), (20, Out::Kitty), (20, Out::Hd)] {
+        let mut s = Stand::new(Sc::new(80, rows, out, 3), 3);
+        press(&mut s.app, 'v');
+        s.settle();
+        let what = format!("{out:?} 80x{rows}");
+        whole(&s, &what);
+        press(&mut s.app, '7');
+        s.draw(0.5);
+        s.draw(0.5);
+        assert!(!fits(&s.app, s.app.garden_rows), "{what}: a case with no room");
+        assert!(!s.screen().contains("flower: "), "{what}: nothing is there to explain");
+        press(&mut s.app, '3');
+        s.settle();
+        whole(&s, &what);
+    }
+    for out in [Out::Blocks, Out::Kitty, Out::Hd] {
+        let mut s = Stand::new(Sc::new(120, 40, out, 3), 3);
+        press(&mut s.app, 'v');
+        s.settle();
+        s.resize(120, 8);
+        s.draw(0.5);
+        s.draw(0.5);
+        s.resize(120, 40);
+        s.settle();
+        whole(&s, &format!("{out:?} resized"));
+    }
+}
+
+/// Each plot says its own day: weekday, amount, and what stands in it.
+#[test]
+fn every_plot_tells_its_own_day() {
+    for out in [Out::Blocks, Out::Kitty, Out::Hd] {
+        let mut s = Stand::new(Sc::new(120, 40, out, 3), 3);
+        let now = s.app.m.snap.when;
+        // twelve known days: two of last week, then nothing, seven of this one with a gap and a zero
+        let days = [Some(4 * M), Some(0), None, Some(2 * M), Some(3 * M), Some(M), Some(5 * M), None, Some(0), Some(6 * M), Some(2 * M), Some(3 * M)];
+        s.app.tok_settled = Some(std::sync::Arc::new(page(&days, now)));
+        press(&mut s.app, 'v');
+        s.settle();
+        let today = s.app.tok_settled.as_ref().unwrap().today;
+        let k = wk(&s.app).key.clone().unwrap();
+        let g = k.geo;
+        // --- the words, read off the screen
+        let rows = 0..40usize;
+        let y = rows.clone().find(|y| s.row(*y).iter().collect::<String>().contains("today")).expect("the weekdays");
+        let cells = |y: usize| -> Vec<String> {
+            let row = s.row(y);
+            (0..7)
+                .map(|i| {
+                    row[(g.margin + i * g.pc) as usize..(g.margin + (i + 1) * g.pc) as usize].iter().collect::<String>().trim_matches([' ', '▀']).to_string()
+                })
+                .collect()
+        };
+        let mut names: Vec<&str> = (1..7).rev().map(|age| ["Thu", "Fri", "Sat", "Sun", "Mon", "Tue", "Wed"][(today - age).rem_euclid(7) as usize]).collect();
+        names.push("today");
+        assert_eq!(cells(y), names, "{out:?}");
+        assert_eq!(cells(y + 1), ["1.0M", "5.0M", "no data", "-", "6.0M", "2.0M", "3.0M"], "{out:?}");
+        assert!(
+            s.screen().contains("17.0M tokens in 6 days") || s.screen().contains("17M tokens in 6 days"),
+            "{out:?}: {}",
+            s.row(y).iter().collect::<String>()
+        );
+        // --- the picture
+        let cv = &s.app.cv;
+        let mut plain = Canvas::new(g.w, g.h);
+        if g.look == Look::Hd {
+            hd::backdrop(&mut plain, &k);
+        } else {
+            backdrop(&mut Brush::new(&mut plain, false), &k);
+        }
+        let plot = |i: usize| (0..g.g).flat_map(move |y| (g.cx(i) - g.pitch / 2..g.cx(i) + g.pitch / 2).map(move |x| (x, y)));
+        let has = |i: usize, c: Rgb| plot(i).any(|(x, y)| cv.get(x, y) == c);
+        for i in 0..7 {
+            let what = format!("{out:?} plot {i}");
+            assert_eq!(has(i, STAKE), i == 2, "{what}: a stake is a day without data");
+            assert_eq!(has(i, RIBBON), i == 4, "{what}: the ribbon is on the biggest day");
+            // (an open flower shows its heart, today's bud does not)
+            assert_eq!(has(i, CORE), [0, 1, 4, 5].contains(&i), "{what}: open flowers");
+            assert_eq!(has(i, HONEY), ![2, 3].contains(&i), "{what}: a head");
+            // grass where nothing is known, tilled soil under a known day
+            let soil = cv.get(g.cx(i) + g.patch / 2, g.g);
+            assert_eq!(soil[0] > soil[1], i != 2, "{what}: {soil:?}");
+            // the week before, in its own place: a stem, a dash for a day without tokens, or nothing
+            let (gx, _) = g.ghost.unwrap();
+            let x = g.cx(i) + gx;
+            let pale = (0..g.g).filter(|y| cv.get(x, *y) != plain.get(x, *y)).count() as i32;
+            let len = [None, None, Some(4 * M), Some(0), None, Some(2 * M), Some(3 * M)][i];
+            match len {
+                None => assert_eq!(pale, 0, "{what}"),
+                Some(0) => assert_eq!(pale, 1, "{what}"),
+                Some(v) => {
+                    let want = (v as f64 / (6 * M) as f64 * g.room as f64).round() as i32;
+                    assert!((want..=want + g.r + 2).contains(&pale), "{what}: {pale} px for {want}");
+                }
+            }
+        }
+    }
+}
+
+/// The label row explains what is in the picture and nothing else.
+#[test]
+fn the_hints_name_only_what_is_there() {
+    let mut s = Stand::new(Sc::new(120, 40, Out::Kitty, 3), 3);
+    let now = s.app.m.snap.when;
+    press(&mut s.app, 'v');
+    let mut says = |p: Option<Page>| {
+        s.give(p);
+        s.settle();
+        let l = s.screen();
+        assert!(l.contains("the week · v or esc back"));
+        ["flower: ", "pale: ", "ribbon: "].map(|w| l.contains(w))
+    };
+    assert_eq!(says(None), [false; 3]);
+    assert_eq!(says(Some(page(&[], now))), [false; 3]);
+    assert_eq!(says(Some(page(&[Some(M)], now))), [true, false, false]);
+    assert_eq!(says(Some(page(&[Some(M), Some(2 * M)], now))), [true, false, true]);
+    assert_eq!(says(Some(page(&[Some(M); 14], now))), [true, true, true]);
+}
+
+/// From the first read to a new biggest day: every change of the data goes over under a
+/// crossfade, and the first real data grows.
+#[test]
+fn new_data_never_pops() {
+    for out in [Out::Blocks, Out::Kitty, Out::Hd] {
+        let mut s = Stand::new(Sc::new(120, 40, out, 3), 3);
+        let now = s.app.m.snap.when;
+        s.app.tok_settled = None;
+        press(&mut s.app, 'v');
+        s.settle();
+        let two: Vec<Option<u64>> = (0..14).map(|i| Some((1 + (i * 5) % 7) * M)).collect();
+        // midnight: every day moves one plot on, and a new one starts
+        let mut next = two.clone();
+        next.push(Some(M / 4));
+        let mut most = next.clone();
+        most[14] = Some(20 * M);
+        let mut later = page(&next, now);
+        later.today += 1;
+        let mut last = page(&most, now);
+        last.today += 1;
+        for (name, p) in [("no tokens", page(&[], now)), ("known", page(&two, now)), ("midnight", later), ("a new best", last)] {
+            let first = name == "known";
+            let mut prev = copy(&s.app.cv);
+            let before = s.app.cv.px.clone();
+            s.give(Some(p));
+            for k in 0..80 {
+                s.draw(1.0 / 16.0);
+                if k == 0 {
+                    assert!(!wk(&s.app).settled(), "{out:?} {name}: a crossfade");
+                    let far = s.app.cv.px.iter().zip(&before).filter(|(a, b)| (0..3).any(|i| (a[i] - b[i]).abs() > 60.0)).count();
+                    assert!(far < 20, "{out:?} {name}: {far} px jump in the first frame");
+                }
+                if first && k == 8 {
+                    assert!(wk(&s.app).full.is_empty(), "{out:?}: the plants grow");
+                }
+                let worst = pops(&prev, &s.app.cv).into_iter().map(|p| p.0).max().unwrap_or(0);
+                assert!(worst < 20, "{out:?} {name}, frame {k}: {worst} px");
+                prev = copy(&s.app.cv);
+            }
+            assert!(wk(&s.app).settled() && s.app.cv.px == wk(&s.app).full && s.app.cv.px != before, "{out:?} {name}");
+        }
+    }
+}
+
+/// The past is never covered, and the garden's caption never lies on the scene.
+#[test]
+fn a_replay_that_starts_by_itself_closes_it() {
+    let mut s = Stand::new(Sc::new(120, 40, Out::Kitty, 3), 3);
+    for _ in 0..12 {
+        s.tick();
+        s.draw(1.0);
+    }
+    press(&mut s.app, 'v');
+    s.settle();
+    s.app.rw.caption = Some(("while you were away".into(), s.app.t));
+    s.draw(0.1);
+    assert!(s.app.rw.caption.is_none() && wk(&s.app).on);
+    // (not through `App::key`, where the week gives way first)
+    rewind::key(&mut s.app, KeyCode::Char('R'));
+    assert!(s.app.rw.on && wk(&s.app).on);
+    s.draw(0.1);
+    assert!(s.app.rw.on && !wk(&s.app).on);
+}
+
+/// On the Tokens page under the garden, `l` and `h` turn the window: neither closes the scene.
+#[test]
+fn the_token_window_turns_under_it() {
+    let mut s = Stand::new(Sc::new(160, 50, Out::Kitty, 3), 7);
+    press(&mut s.app, 'v');
+    s.settle();
+    let win = s.app.tokv.win;
+    press(&mut s.app, 'l');
+    assert_eq!((s.app.tokv.win, wk(&s.app).on, s.app.closeup.on()), ((win + 1) % 3, true, false));
+    press(&mut s.app, 'h');
+    assert_eq!((s.app.tokv.win, wk(&s.app).on), (win, true));
+    // with a session open `l` is the close-up's again
+    s.app.tokv.open = Some("x".into());
+    press(&mut s.app, 'l');
+    assert!(!wk(&s.app).on);
 }
 
 #[test]
@@ -683,6 +959,9 @@ fn the_demo_shows_the_week() {
     round(3, &mut |app, t| on(t, 86.0, app, 'v'), &[(92.0, true), (96.5, true)]);
     round(3, &mut |app, t| on(t, 90.0, app, 'v'), &[(92.0, false), (96.5, false)]);
     round(8, &mut |_, _| {}, &[(92.0, false)]);
+    // in calm mode and while paused it leaves the garden alone
+    round(3, &mut |app, t| on(t, 70.0, app, 'z'), &[(92.0, false)]);
+    round(3, &mut |app, t| on(t, 70.0, app, 'p'), &[(92.0, false)]);
 }
 
 #[test]

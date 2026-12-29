@@ -67,7 +67,7 @@ pub struct Rewind {
     cursor_x: f32,
     drawn_t: f64,
     tick_t: f64,
-    caption: Option<(String, f64)>,
+    pub(super) caption: Option<(String, f64)>,
     pub unfocused_at: Option<f64>,
     script: Vec<(f64, Act)>,
 }

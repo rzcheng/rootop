@@ -282,7 +282,7 @@ impl Geo {
                     1
                 };
                 let (sx, ghost) = match pitch {
-                    34.. => (2, Some((10, 2))),
+                    34.. => (0, Some((8, 2))),
                     16.. => (-2, Some((5, 2))),
                     _ => (0, None),
                 };
@@ -290,7 +290,7 @@ impl Geo {
             }
             Look::Hd => {
                 let (sx, ghost) = match pitch {
-                    80.. => (4, Some((20, 4))),
+                    80.. => (0, Some((16, 4))),
                     32.. => (-4, Some((9, 3))),
                     _ => (0, None),
                 };
@@ -354,6 +354,21 @@ impl Key {
         let way = self.len[i] as f64 + (2 * self.geo.r + 2) as f64;
         let top = TOP * if self.geo.look == Look::Hd { 2.0 } else { 1.0 };
         (a, a + GROW.max(1.25 * way / top))
+    }
+    /// How far above the soil plant `i` has its pair of leaves: halfway up, or lower where the
+    /// head or the ribbon would meet them. None: no room for a pair.
+    fn leaves(&self, i: usize) -> Option<i32> {
+        let len = self.len[i] as i32;
+        // (from the head's foot down to the lower leaf, a px of air included)
+        let below = match (self.geo.look, self.best as usize == i) {
+            (Look::Half, _) => return None,
+            (Look::Std, false) => 5,
+            (Look::Std, true) => 9,
+            (Look::Hd, false) => 9,
+            (Look::Hd, true) => 18,
+        };
+        let up = (len / 2).min(len - below);
+        (len > 8 && up >= 2).then_some(up)
     }
     /// When everything stands, the ribbon too.
     fn grown_at(&self) -> f64 {
@@ -661,18 +676,16 @@ fn plants(b: &mut Brush, key: &Key, dabs: &[Dab], el: f64) {
             }
         }
     }
-    // a pair of leaves halfway up, fading in once the head is past
+    // a pair of leaves, fading in once the head is past
     for (i, p) in at.iter().enumerate() {
-        let (Some((x, _, up)), len) = (p, key.len[i] as i32) else { continue };
-        if len <= 8 || g.look == Look::Half {
-            continue;
-        }
-        let y = g.g - len / 2;
-        let past = (up - 2 * g.r - 2 - len / 2) as f32;
+        let (Some((x, _, up)), Some(leaf)) = (p, key.leaves(i)) else { continue };
+        let y = g.g - leaf;
+        // (over the last px of a short stem, so that a grown plant's leaves are whole)
+        let way = (key.len[i] as i32 - leaf).min(if hd { 8 } else { 4 });
+        let a = ((up - 2 * g.r - 2 - leaf) as f32 / way as f32).clamp(0.0, 1.0);
         if hd {
-            hd::leaves(b, *x, y, (past / 8.0).clamp(0.0, 1.0));
+            hd::leaves(b, *x, y, a);
         } else {
-            let a = (past / 4.0).clamp(0.0, 1.0);
             for (dx, dy, c) in [(-1, 0, LEAF_C), (-2, -1, LEAF_C), (1, -3, CALYX), (2, -4, CALYX)] {
                 b.dot(x + dx, y + dy, c, a);
             }
@@ -735,7 +748,10 @@ fn headline(f: &Facts, cols: i32) -> String {
         State::Known => {}
     }
     let sum = fmt::count(total(&f.days));
-    let mut parts = vec![if cols < 44 { format!("{sum} in 7 days") } else { format!("{sum} tokens in 7 days") }];
+    // (the sum of the days it knows, so it names that many)
+    let known = f.days.iter().flatten().count();
+    let s = if known == 1 { "" } else { "s" };
+    let mut parts = vec![format!("{sum}{} in {known} day{s}", if cols < 44 { "" } else { " tokens" })];
     match f.change {
         Some(0) => parts.push("same as the week before".into()),
         Some(c) if c >= 900 => parts.push(format!("x{} the week before", (c as f64 / 100.0 + 1.0).round())),
@@ -964,6 +980,8 @@ pub fn key(app: &mut App, code: KeyCode, mods: KeyModifiers) -> bool {
                 true
             }
             // they act on the garden: it comes back, and then they do their own job
+            // (on the Tokens page `l` turns the window instead, unless a session is open)
+            KeyCode::Char('l') if app.shows_tokens() && app.tokv.open.is_none() => false,
             KeyCode::Char('[' | ']' | 'R' | 'l' | '!') => {
                 close(app, true);
                 false
@@ -1063,7 +1081,19 @@ pub fn hint_row(p: &mut Pen, y: u16, app: &App) {
     let cpu = format!("cpu {:.0}%", app.cpu_s * 100.0);
     let with_cpu = w >= 60;
     let x = p.put(1, y, "the week", BODY);
-    let keys = ["v or esc back", "flower: a day's tokens", "pale: a week before", "ribbon: the biggest day"].map(String::from);
+    // (only what the picture shows is explained)
+    let mut keys = vec!["v or esc back".to_string()];
+    if let Some(k) = app.garden.extras.week.key.as_ref().filter(|_| fits(app, app.garden_rows)) {
+        for (there, say) in [
+            (k.len.iter().any(|l| *l >= 0), "flower: a day's tokens"),
+            (k.geo.ghost.is_some() && k.prev.iter().any(|l| *l >= BARE), "pale: a week before"),
+            (k.best < 7, "ribbon: the biggest day"),
+        ] {
+            if there {
+                keys.push(say.into());
+            }
+        }
+    }
     let room = (w as usize).saturating_sub(x as usize + 3 + 1 + if with_cpu { 10 } else { 0 });
     let s = fitting(&keys, room);
     if !s.is_empty() {

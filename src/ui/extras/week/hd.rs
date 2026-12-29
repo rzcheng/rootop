@@ -100,8 +100,11 @@ pub fn backdrop<P: Paint>(cv: &mut P, key: &Key) {
         }
     }
     let first = g.h - if g.two { 2 } else { 1 } * g.ch;
-    for y in first.max(0)..g.h {
-        let a = if y < first + 4 { 0.35 } else { 0.6 };
+    // (from nothing to full over the first row and a little above it: an edge would read as a bar)
+    let ramp = first - 4;
+    for y in ramp.max(0)..g.h {
+        let u = ((y - ramp + 1) as f32 / 12.0).min(1.0);
+        let a = 0.6 * u * u * (3.0 - 2.0 * u);
         for x in 0..g.w {
             cv.pa(x as f32, y as f32, hex(0x1B1830), a);
         }

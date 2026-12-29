@@ -418,6 +418,8 @@ pub(crate) fn garden_strip(buf: &mut Buffer, area: Rect, app: &mut App, rows: u1
     // a garden too short to draw (a terminal only a few rows tall): leave it out rather than
     // draw a sky with no room below it (the scene needs its 8-px soil plus some sky)
     if h < 24 {
+        // (and the resize left the canvas empty: the week's picture is gone from it)
+        app.garden.extras.week.unsettle();
         return;
     }
     // motion: the hellscape's looks (the tree's lava and embers, the eclipse, the flames, the
