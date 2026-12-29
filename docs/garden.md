@@ -9,6 +9,7 @@ The garden is the picture in the Machine and Runs views (and in Both), and the s
 | a bee | an agent session |
 | a weed | a heavy app outside your projects |
 | the Guardian Tree | disk in its crown, swap in its trunk, memory at its roots, today's AI tokens as blossoms |
+| the heirloom border by the tree | how many days with agent tokens rootop remembers |
 | the sun or moon | the local time |
 | a star on the sun's path | when a run should finish |
 
@@ -77,6 +78,25 @@ Each kind of machine state has one place on the tree, one kind of motion and one
 | rim of the crown | today's AI tokens: a small blossom per 100k, a honey bloom per million | blossoms open |
 
 It is drawn as a windswept pine, the Cloud Pine (`src/ui/pine.rs`). On the Disk view you see the whole tree, with a sap gauge for the disk in its trunk and Elder Moss on the swing.
+
+## The heirloom border
+
+A row of perennials beside the tree, one for each milestone in days with any agent tokens:
+
+| Days | Plant |
+|---|---|
+| 3 | moss cushion |
+| 10 | curl fern |
+| 30 | bell stalk |
+| 75 | papery pod bush |
+| 150 | spiral succulent |
+| 300 | moon tree |
+
+The seedling right of the trunk, in its own patch between two stones, grows in four steps toward the next one. A smaller window shows as many of the newest as fit. The smallest has room for one, in the seedling's place.
+
+It counts days rootop remembers, not tokens, and not days in a row, so a holiday costs nothing. The count is the "days grown" on the Tokens page, from the token totals rootop already keeps. Changing `roots` or deleting the token cache starts it again from the logs that are left. While the logs are being read for the first time, the border stays empty.
+
+When a plant opens while you watch, the footer says which. A bed that needs the space hides the plant behind it. The code is `src/ui/extras/border.rs`.
 
 ## Events, one at a time
 

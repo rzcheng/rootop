@@ -72,6 +72,6 @@ rootop never deletes anything.
 | File in `~/.cache/rootop/` | Holds |
 |---|---|
 | `disk.json`, `dirs.bin` | folder sizes, a day of free-space history |
-| `tokens-v3.json` | token totals; see [tokens.md](tokens.md#privacy-and-cost) |
+| `tokens-v3.json` | token totals; see [tokens.md](tokens.md#privacy-and-cost). The [heirloom border](garden.md#the-heirloom-border) is worked out from these; nothing more is kept. Changing `roots` or deleting this file starts its count again from the logs that are left |
 
 rootop also remembers which view you were in. Everything else (graphs, the timeline, the rewind) lives in memory and is gone when rootop closes.

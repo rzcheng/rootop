@@ -923,3 +923,91 @@ fn resting_bees_are_alive() {
     let calm: std::collections::HashSet<u64> = crops(16.0, true, 14.0).into_iter().collect();
     assert_eq!(calm.len(), 1, "in calm a resting bee holds still");
 }
+
+// ---------------------------------------------------------------- the heirloom border
+
+/// Its twin: the same garden whose border never got the 150th day.
+fn border_garden(w: i32, h: i32, cell: (i32, i32), hour: f64, on: bool) -> Scene {
+    let mut s = Scene::sized(w, h, hour);
+    (s.cv.pxc, s.cv.pyr) = cell;
+    s.g.extras.on.border = on;
+    s.g.extras.border.settle(149, 0.0, 0.0, false);
+    s
+}
+fn copy_of(c: &Canvas) -> Canvas {
+    Canvas { px: c.px.clone(), overlays: vec![], mask: vec![], ..Canvas::new(c.w, c.h) }
+}
+fn differ(a: &Canvas, b: &Canvas) -> usize {
+    a.px.iter().zip(&b.px).filter(|(a, b)| d(**a, **b) > 2.0).count()
+}
+
+/// The 150th day, seen live: the plant rises, a bed cuts it short, the bed leaves again, and the
+/// count falls back. Nothing pops, and it ends as the garden that never had that day.
+#[test]
+fn a_border_plant_opens_and_goes_without_a_pop() {
+    let runs = [
+        (200, 52, (1, 2), 16.0, 13.0),
+        (200, 52, (1, 2), 30.0, 23.0),
+        (320, 72, (2, 4), 24.0, 23.0),
+        (320, 72, (2, 4), 30.0, 13.0),
+        (320, 72, (2, 4), 16.0, 13.0),
+    ];
+    for (w, h, cell, fps, hour) in runs {
+        for cut in [false, true] {
+            let mk = |on: bool| {
+                let mut s = border_garden(w, h, cell, hour, true);
+                s.tag = format!("-{on}-{w}x{h}-{fps}-{cut}");
+                s
+            };
+            let (mut s, mut base) = (mk(true), mk(false));
+            let mut last: Option<(Canvas, Canvas)> = None;
+            let mut most = 0;
+            for k in 0..(12.0 * fps) as usize {
+                let t = 10.0 + k as f64 / fps;
+                s.g.extras.border.settle(if (11.0..18.5).contains(&t) { 150 } else { 149 }, t, t, true);
+                // (a bed that reaches every slot for a while, in both gardens)
+                let x1 = if cut && (12.6..14.6).contains(&t) { w - 40 } else { 40 };
+                let beds = [bed("demo-lab", 4, x1, vec![sprout("a", 8)], 0, 0)];
+                s.frame(&beds, t, 1.0);
+                base.frame(&beds, t, 1.0);
+                most = most.max(differ(&s.cv, &base.cv));
+                if let Some((a, ta)) = &last {
+                    assert_smooth(&format!("{w}x{h} {fps} fps at {hour} h, cut {cut}"), t, &actor_pops(a, &s.cv, ta, &base.cv));
+                }
+                last = Some((copy_of(&s.cv), copy_of(&base.cv)));
+            }
+            assert!(most > 12, "it was on show at all: {most} px");
+            assert_eq!(differ(&s.cv, &base.cv), 0, "gone again: the garden is the one that never had that day");
+        }
+    }
+}
+
+/// Calm: the border stands, holds still, and starts no act. And its cost is bounded.
+#[test]
+fn the_border_is_still_in_calm_and_cheap_always() {
+    for (w, h, cell, most) in [(200, 52, (1, 2), 180), (320, 72, (2, 4), 400)] {
+        let (mut s, mut base) = (border_garden(w, h, cell, 13.0, true), border_garden(w, h, cell, 13.0, false));
+        let beds = [bed("demo-lab", 4, 40, vec![sprout("a", 8)], 0, 0)];
+        (s.g.calm, base.g.calm) = (true, true);
+        let mut seen: Vec<Vec<(usize, Rgb)>> = vec![];
+        for k in 0..4 {
+            let t = 10.0 + k as f64;
+            s.frame(&beds, t, 1.0);
+            base.frame(&beds, t, 1.0);
+            seen.push(s.cv.px.iter().zip(&base.cv.px).enumerate().filter(|(_, (a, b))| a != b).map(|(i, (a, _))| (i, *a)).collect());
+        }
+        assert!(seen[0].len() > 60, "{} px", seen[0].len());
+        assert!(seen.windows(2).all(|w| w[0] == w[1]), "{w}x{h}: calm frames differ");
+        // out of calm, all six: a bounded number of pixels, and colours worked out once
+        s.g.calm = false;
+        s.g.extras.border.settle(300, 20.0, 20.0, true);
+        s.frame(&beds, 20.0, 1.0);
+        let luts = s.g.extras.border.luts;
+        for k in 1..=100 {
+            s.frame(&beds, 20.0 + k as f64 / 16.0, 1.0);
+            let n = s.g.extras.border.touched;
+            assert!((60..=most).contains(&n), "{w}x{h}: {n} px written");
+        }
+        assert!(s.g.extras.border.luts <= luts + 1, "the light held still");
+    }
+}

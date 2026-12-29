@@ -1844,3 +1844,38 @@ fn hd_a_napper_that_finishes_takes_its_cap_off() {
         assert_eq!(*cs.last().unwrap(), 0.0, "and is off by then: {cs:?}");
     }
 }
+
+/// The heirloom border: a plant opens in every strain and in calm, on the big island and the small.
+#[test]
+fn hd_border() {
+    let script = |t: f64, g: &mut Garden| {
+        g.extras.on.border = true;
+        g.extras.border.settle(if (101.0..107.5).contains(&t) { 150 } else { 149 }, t, t, true);
+        Step {
+            heat: if t < 104.0 {
+                0.0
+            } else if t < 106.0 {
+                2.0
+            } else {
+                3.0
+            },
+            calm: (108.6..109.4).contains(&t),
+            ..Step::of(beds(&[("demo-lab", vec![("a1", Run, 0.5), ("a2", Stall, 0.4)])]))
+        }
+    };
+    at_rates("border", 200, 24, 15.0, 10.0, &script);
+    at_rates("border_small", 80, 15, 23.0, 10.0, &script);
+    // its cost: a bounded number of pixels, and colours worked out once for a light that holds
+    let mut sc = Sc::new("border_cost", 200, 24, 15.0, 16.0);
+    let b = beds(&[("demo-lab", vec![("a1", Run, 0.5)])]);
+    sc.g.extras.on.border = true;
+    sc.g.extras.border.settle(300, 0.0, 0.0, false);
+    sc.frame(&b, 10.0);
+    let luts = sc.g.extras.border.luts;
+    for i in 1..=100 {
+        sc.frame(&b, 10.0 + i as f64 / 16.0);
+        let n = sc.g.extras.border.touched;
+        assert!((600..=1900).contains(&n), "{n} px written");
+    }
+    assert!(sc.g.extras.border.luts <= luts + 1);
+}

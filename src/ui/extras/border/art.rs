@@ -37,6 +37,9 @@ pub const PAL: [(u8, u32); 24] = [
     (b'*', 0xcfd9e6),
 ];
 
+/// The lower half of an HD mote.
+pub const MOTE_SHADE: u32 = 0x7f9bbd;
+
 /// One plant's rows.
 pub type Map = &'static [&'static str];
 

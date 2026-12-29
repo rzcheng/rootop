@@ -1254,3 +1254,98 @@ fn the_demo_round_shows_every_extra() {
         }
     }
 }
+
+// ---------------------------------------------------------------- the heirloom border
+
+/// The app on the demo with only the border on, held at `held` days (`None`: the script), drawn
+/// for the last 2 s before each of `at`; and when the footer first told of a plant.
+fn border_round(sc: &Sc, on: bool, held: Option<&str>, at: &[f64], look: &mut dyn FnMut(&App, usize)) -> Option<f64> {
+    let (mut app, mut term) = setup(sc);
+    app.garden.extras.on = extras::On { border: on, ..Default::default() };
+    app.garden.extras.held = held.map(|v| extras::Held { who: extras::Who::Border, variant: v.into() });
+    let (base, mut told) = (when_at(sc.hour), None);
+    for k in 0..=(at.iter().fold(0.0f64, |a, b| a.max(*b)) * 8.0) as usize {
+        app.t = k as f64 / 8.0;
+        if k % 4 == 0 {
+            let when = base + app.t;
+            sim_tick_with(&mut app, sc.cols, when, &mut |a| act(sc, a));
+        }
+        if told.is_none() && app.msg.as_ref().is_some_and(|m| m.0.contains("spiral succulent")) {
+            told = Some(app.t);
+        }
+        app.ease(0.125);
+        if !at.iter().any(|a| (a - 2.0..=*a).contains(&app.t)) {
+            continue;
+        }
+        term.draw(|f| views::draw(f, &mut app)).unwrap();
+        if let Some(i) = at.iter().position(|a| *a == app.t) {
+            look(&app, i);
+        }
+    }
+    told
+}
+
+#[test]
+fn the_demo_opens_a_border_plant() {
+    for (cols, rows, out) in [(120, 40, Out::Blocks), (120, 40, Out::Ansi256), (120, 40, Out::Kitty), (120, 40, Out::Hd), (80, 24, Out::Blocks)] {
+        let sc = Sc::new(cols, rows, out, 3);
+        let mut px = [vec![], vec![]];
+        let mut told = [None; 2];
+        for (j, held) in [None, Some("149")].into_iter().enumerate() {
+            told[j] = border_round(&sc, true, held, &[12.0, 18.0], &mut |app, _| px[j].push(app.cv.px.clone()));
+        }
+        assert!(told[0].is_some_and(|t| (12.5..14.0).contains(&t)) && told[1].is_none(), "{}: told at {told:?}", sc.name());
+        let n = |i: usize| px[0][i].iter().zip(&px[1][i]).filter(|(p, q)| (0..3).any(|c| (p[c] - q[c]).abs() > 8.0)).count();
+        assert!(n(0) == 0 && n(1) >= 8, "{}: {} px differ before the day, {} after", sc.name(), n(0), n(1));
+    }
+}
+
+/// Every look, once each at another size: an empty border changes nothing, a planted one shows,
+/// keeps to its slots and behind the leaves, and the thermometer doesn't mind it.
+#[test]
+fn the_border_keeps_to_its_place_in_every_look() {
+    for (cols, rows, out) in [(80, 24, Out::Blocks), (120, 40, Out::Ansi256), (160, 44, Out::Kitty), (200, 53, Out::Hd)] {
+        for (days, level) in [("0", 1), ("149", 1), ("300", 1), ("300", 3)] {
+            let sc = Sc { level: Some(level), ..Sc::new(cols, rows, out, 3) };
+            let mut bare = (vec![], 0.0);
+            border_round(&sc, false, Some(days), &[8.0], &mut |app, _| bare = (app.cv.px.clone(), app.garden.dock_x));
+            border_round(&sc, true, Some(days), &[8.0], &mut |app, _| {
+                let what = format!("{} at {days} days", sc.name());
+                assert_eq!(app.garden.dock_x, bare.1, "{what}: the thermometer");
+                let rooms = app.garden.extras.border.rooms(if out == Out::Hd { 2 } else { 1 });
+                let mut n = 0;
+                for (i, _) in app.cv.px.iter().zip(&bare.0).enumerate().filter(|(_, (a, b))| a != b) {
+                    let (x, y) = (i as i32 % app.cv.w, i as i32 / app.cv.w);
+                    n += 1;
+                    assert!(rooms.iter().any(|r| (r.0..=r.1).contains(&x)), "{what}: a pixel at {x},{y} is in no slot ({rooms:?})");
+                    let leaf = match out {
+                        Out::Hd => app.hd.layer().is_some_and(|l| y <= l.leaf_bottom[x as usize]),
+                        _ => app.garden.tree.covers(x, y),
+                    };
+                    assert!(!leaf, "{what}: over a leaf at {x},{y}");
+                }
+                assert!(if days == "0" { n == 0 } else { n > 8 }, "{what}: {n} px differ");
+            });
+        }
+    }
+}
+
+/// While an agent writes, every read of the logs publishes a partial page first: the border waits
+/// for the finished one.
+#[test]
+fn the_border_waits_for_a_finished_read() {
+    let (mut app, _) = setup(&Sc::new(120, 40, Out::Blocks, 3));
+    app.script = None;
+    app.garden.extras.on = extras::On { border: true, ..Default::default() };
+    for (days, scanning, want) in
+        [(7, true, None), (149, false, Some(149)), (60, true, Some(149)), (150, true, Some(149)), (149, false, Some(149)), (150, false, Some(150))]
+    {
+        let page = crate::tokens::page::Page { day: crate::tokens::page::Day { active: days, ..Default::default() }, ..Default::default() };
+        *app.tokens.sh.lock().unwrap() = crate::tokens::Summary { ready: true, scanning, page: std::sync::Arc::new(page), ..Default::default() };
+        app.refresh_tokens();
+        extras::tick(&mut app);
+        assert_eq!(app.garden.extras.border.known(), want, "{days} days, still reading: {scanning}");
+        let told = app.msg.as_ref().is_some_and(|m| m.0.contains("spiral succulent"));
+        assert_eq!(told, want == Some(150));
+    }
+}

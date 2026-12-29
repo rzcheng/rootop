@@ -127,8 +127,8 @@ fn fern() -> Vec<Px> {
 
 fn bell() -> Vec<Px> {
     let mut s = Pic::default();
-    s.stem(&[(0, 0), (0, -5), (1, -10), (0, -16), (-2, -19), (-4, -20)], b'm', 2);
-    for (x, y) in [(-6, -18), (4, -15), (-5, -10), (6, -7)] {
+    s.stem(&[(0, 0), (0, -5), (1, -10), (0, -16), (-2, -18), (-4, -19)], b'm', 2);
+    for (x, y) in [(-6, -17), (4, -15), (-5, -10), (6, -7)] {
         s.stem(&[(x, y - 2), (x + if x < 0 { 3 } else { -3 }, y - 3)], b'm', 1);
         s.map(x - 2, y - 1, BELL, false);
     }
@@ -190,10 +190,10 @@ fn moon() -> Vec<Px> {
     s.stem(&[(-2, 0), (-2, -3)], b't', 1);
     s.stem(&[(1, -7), (6, -10)], b'T', 1);
     s.stem(&[(0, -6), (-5, -9)], b'T', 1);
-    // four clumps of leaves with sky between them; each keeps a slate shadow, so the crown is
-    // white leaves and not a snowed-on tree
+    // four clumps of leaves with sky between them; the low ones are slate, so the crown is
+    // pale leaves and not a snowed-on tree
     for (at, r) in [((-5.0, -11.0), (3.0, 2.4)), ((5.0, -12.0), (3.0, 2.4)), ((-2.0, -16.0), (3.6, 2.6)), ((3.0, -17.0), (3.4, 3.0))] {
-        s.ball(at, r, b"xwW");
+        s.ball(at, r, if at.1 > -14.0 { b"xxw" } else { b"xwW" });
         let (x, y) = at;
         for (dx, dy) in [(-1.0, r.1 as i32), (0.0, r.1 as i32), (1.0, r.1 as i32), (0.0, 1), (1.0, 1), (2.0, 1), (2.0, 0)] {
             s.p(x + dx, y + dy as f32, b'x');

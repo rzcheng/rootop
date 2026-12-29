@@ -132,7 +132,7 @@ fn slots(w: i32, crown_x0: f32, trunk_x: f32, compact: bool, blocks: bool) -> Sl
         }
     }
     let x = w - inset;
-    s.right = ((x - hw) as f32 >= trunk_x + 6.0).then_some(x);
+    s.right = (x >= hw && (x - hw) as f32 >= trunk_x + 6.0).then_some(x);
     s
 }
 
@@ -337,7 +337,7 @@ impl Border {
         self.lut_key = key;
         self.lut.resize(128, [[0.0; 3]; 3]);
         for (role, c) in art::PAL {
-            self.lut[role as usize] = if role == b'*' { [hex(c); 3] } else { lit(role, hex(c)) };
+            self.lut[role as usize] = if role == b'*' { [hex(c), hex(c), hex(art::MOTE_SHADE)] } else { lit(role, hex(c)) };
         }
         #[cfg(test)]
         {
@@ -473,8 +473,9 @@ impl Border {
             let sway = 1.5 * (1.7 * v + j as f32).sin();
             let mx = (x + kf * ((j as f32 - 2.0) * 1.5 + sway)).round() as i32;
             let my = (top - kf * 5.0 * v).round() as i32;
-            let c = self.lut[b'*' as usize][0];
             for o in 0..k * k {
+                // (HD's have a shaded foot: its day sky is as pale as they are)
+                let c = self.lut[b'*' as usize][if o / k > 0 { 2 } else { 0 }];
                 self.dot(cv, mx + o % k, my + o / k, c, al);
             }
         }
@@ -488,7 +489,7 @@ fn light_key(parts: &[i32]) -> u64 {
 
 /// How much of its own colour a role keeps by night.
 fn own(role: u8) -> f32 {
-    if b"xwW".contains(&role) { 0.3 } else { 0.12 }
+    if b"xwW".contains(&role) { 0.35 } else { 0.2 }
 }
 
 /// On fire the border chars, as the land does (it carries no flames: those are the runs').
@@ -505,4 +506,21 @@ fn charred(c: Rgb, heat: f32) -> Rgb {
 }
 
 #[cfg(test)]
-mod tests {}
+impl Border {
+    /// Tests: this many days, settled at unix time `when` and scene time `t`. `live`: someone is
+    /// watching, so a plant acts its opening.
+    pub fn settle(&mut self, days: u32, when: f64, t: f64, live: bool) -> Option<usize> {
+        self.count(Some(days), when, t, live)
+    }
+    pub fn known(&self) -> Option<u32> {
+        self.days
+    }
+    /// The columns the slots may paint in (first, last), at `k` px to a standard one.
+    pub fn rooms(&self, k: i32) -> Vec<(i32, i32)> {
+        let s = &self.slots;
+        s.left[..s.n].iter().copied().chain(s.right).map(|x| ((x - s.hw) * k, (x + s.hw) * k)).collect()
+    }
+}
+
+#[cfg(test)]
+mod tests;
