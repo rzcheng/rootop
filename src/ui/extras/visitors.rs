@@ -636,7 +636,8 @@ impl Visitors {
         let (who, s) = on?;
         let st = stages[who as usize]?;
         let a = self.dim.step(!rained(&st), t, 0.6, 0.6) * (1.0 - (heat - 2.0).clamp(0.0, 1.0));
-        (a > 0.0).then(|| (st, pose(s, &st), a))
+        // (16 poses a second at most: at 24 frames a third of them sends nothing new)
+        (a > 0.0).then(|| (st, pose((s * 16.0 + 1e-2).floor() / 16.0, &st), a))
     }
 
     /// The standard looks: in the sky, with the land's mask in (behind the hills).
