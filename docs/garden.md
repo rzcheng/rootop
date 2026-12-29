@@ -92,11 +92,11 @@ A row of perennials beside the tree, one for each milestone in days with any age
 | 150 | spiral succulent |
 | 300 | moon tree |
 
-The seedling right of the trunk, in its own patch between two stones, grows in four steps toward the next one. A smaller window shows as many of the newest as fit. The smallest has room for one, in the seedling's place.
+The seedling right of the trunk, in its own patch between two stones, grows in four steps toward the next one. A smaller window shows as many of the newest as fit. Where there is no room between the beds (or HD's pond) and the tree, the newest one stands in the seedling's place.
 
 It counts days rootop remembers, not tokens, and not days in a row, so a holiday costs nothing. The count is the "days grown" on the Tokens page, from the token totals rootop already keeps. Changing `roots` or deleting the token cache starts it again from the logs that are left. While the logs are being read for the first time, the border stays empty.
 
-When a plant opens while you watch, the footer says which. A bed that needs the space hides the plant behind it. The code is `src/ui/extras/border.rs`.
+When a plant opens while you watch, the footer says which. A long bed hides the plants it reaches, until it shrinks. The code is `src/ui/extras/border.rs`.
 
 ## Events, one at a time
 

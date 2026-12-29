@@ -26,19 +26,19 @@ pub const PAL: [(u8, u32); 24] = [
     // bark
     (b't', 0x4a3a34),
     (b'T', 0x77655a),
-    // moon leaves, slate to white
-    (b'x', 0x7f9bbd),
-    (b'w', 0xcfd9e6),
-    (b'W', 0xf6f9ff),
+    // moon leaves: silver, a little green (blue-white ones were snow)
+    (b'x', 0x70857c),
+    (b'w', 0xabbdb0),
+    (b'W', 0xd6ebe4),
     // edging stones
     (b'r', 0x6e675e),
     (b'R', 0xa39a8c),
     // a mote, which is its own light
-    (b'*', 0xcfd9e6),
+    (b'*', 0xd6ebe4),
 ];
 
-/// The lower half of an HD mote.
-pub const MOTE_SHADE: u32 = 0x7f9bbd;
+/// The rim of an HD mote.
+pub const MOTE_RIM: u32 = 0x5f7d68;
 
 /// One plant's rows.
 pub type Map = &'static [&'static str];
@@ -51,14 +51,14 @@ pub const STD: [Map; 6] = [
     &["....P....", "...pPp...", ".P.qPq.P.", "pPp.q.pPp", "qPq.P.qPq", ".q.pPp.q.", ".t.qPq.t.", "..t.q.t..", "..tTtTt..", "...tT...."],
     &["....l....", "..l.m.l..", "l.mlmlm.l", "mlmvVvmlm", ".mvVuVvm.", "lmmvuVmml", ".dmmvmmd.", "..ddmdd.."],
     &[
-        "...WWw...",
-        "..WWWwx..",
-        ".WWwWWxw.",
-        "xWWxxwWWw",
-        ".xwWWwxwx",
-        "WWxxTxxWw",
-        "xwxxT.xwx",
-        ".xx.T....",
+        "...Ww....",
+        "..WWwx...",
+        "..Wwxx.W.",
+        "WW.xx.WWw",
+        "WwxT..Wwx",
+        "wxxT..xxx",
+        ".xxTT.Tx.",
+        "...TTT...",
         "....T....",
         "....TT...",
         "...TT....",
@@ -75,7 +75,7 @@ pub const BLOCKS: [Map; 6] = [
     &["..ll...", ".bl.b..", "bBbmBb.", "b.bmb.b", "..bm...", ".bBbm..", "...m...", "..dmd.."],
     &["...P...", ".P.p.P.", "pPp.pPp", ".q.P.q.", ".tpPpt.", "..tqt..", "...T..."],
     &["...l...", "l.lml.l", "mlvVvlm", ".mVuVm.", "lmvuVml", ".ddmdd."],
-    &["..WWw..", ".WWWwx.", "WWxwWWw", "xwxTxwx", ".xxT.x.", "...T...", "...TT..", "..tTt.."],
+    &["..Ww...", ".WWwx..", "..xx.W.", "WW.TWWx", "wxxT.xx", "...T...", "...TT..", "..tTt.."],
 ];
 
 /// The seedling's four steps. `W` and `w` are its closed bud: they wear the next plant's colours.

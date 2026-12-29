@@ -1879,3 +1879,42 @@ fn hd_border() {
     }
     assert!(sc.g.extras.border.luts <= luts + 1);
 }
+
+/// In HD too a first count that comes late fades in, and the colours follow the light.
+#[test]
+fn hd_border_comes_late_and_follows_the_light() {
+    let b = beds(&[("demo-lab", vec![("a1", Run, 0.5)])]);
+    let mk = |on: bool| {
+        let mut s = Sc::new("border_late", 120, 24, 15.0, 24.0);
+        s.g.extras.on.border = on;
+        s
+    };
+    let (mut s, mut base) = (mk(true), mk(false));
+    let mut v = vec![];
+    for k in 0..48 {
+        let t = 10.0 + k as f64 / 24.0;
+        if k == 12 {
+            s.g.extras.border.settle(150, t, t, true);
+        }
+        s.frame(&b, t);
+        base.frame(&b, t);
+        v.push(s.cv.px.iter().zip(&base.cv.px).map(|(a, b)| (0..3).map(|i| (a[i] - b[i]).abs()).sum::<f32>()).sum::<f32>());
+    }
+    let full = v[47];
+    assert!(v[..12].iter().all(|i| *i == 0.0) && full > 1000.0);
+    assert!(v.windows(2).all(|p| p[1] - p[0] < 0.2 * full), "it came in one go: {v:?}");
+    let mut lum = vec![];
+    for (i, (hour, heat)) in [(15.0, 0.0), (23.0, 0.0), (23.0, 3.0), (15.0, 0.0)].into_iter().enumerate() {
+        let mut new = mk(true);
+        new.g.extras.border.settle(150, 0.0, 0.0, false);
+        for g in [&mut s, &mut new] {
+            (g.hour, g.heat) = (hour, heat);
+            g.frame(&b, 20.0 + 10.0 * i as f64);
+        }
+        for role in *b"mVpW" {
+            assert_eq!(s.g.extras.border.tone(role), new.g.extras.border.tone(role), "at {hour} h, strain {heat}");
+        }
+        lum.push(s.g.extras.border.tone(b'W').iter().sum::<f32>());
+    }
+    assert!(lum[1] < 0.9 * lum[0] && lum[2] < 0.6 * lum[1] && lum[3] == lum[0], "day, night, fire, day: {lum:?}");
+}

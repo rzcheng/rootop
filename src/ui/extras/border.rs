@@ -31,7 +31,7 @@ const NAMES: [&str; 6] = ["moss cushion", "curl fern", "bell stalk", "papery pod
 /// apart, and live `MOTE` s.
 const RISE: f64 = 3.0;
 const MOTES: f64 = 2.2;
-const MOTE_GAP: f64 = 0.15;
+const MOTE_GAP: f64 = 0.2;
 const MOTE: f64 = 2.0;
 const N_MOTES: usize = 5;
 /// Presence (s): a plant or a seedling step fades in, gives way to a bed, is taken over, and goes
@@ -40,6 +40,8 @@ const IN: f32 = 0.6;
 const GIVE_WAY: f32 = 0.6;
 const HAND_OVER: f32 = 1.0;
 const FEWER: f32 = 2.0;
+/// How far a bed's mailbox reaches past the bed, its flag included (HD px).
+const MAILBOX: i32 = 16;
 /// The demo's plant opens this many seconds into its round.
 const DEMO_OPENS: f64 = 12.5;
 
@@ -116,11 +118,14 @@ impl Slots {
     }
 }
 
-fn slots(w: i32, crown_x0: f32, trunk_x: f32, compact: bool, blocks: bool) -> Slots {
-    let (hw, pitch, inset) = if blocks { (4, 8, 4) } else { (5, 10, 6) };
+/// `pond`: the last column of HD's pond. It is there whenever it fits, so the row is what is left
+/// between it and the tree: the newest plants must not stand in a place that never comes free.
+fn slots(w: i32, crown_x0: f32, trunk_x: f32, compact: bool, look: Look, pond: Option<i32>) -> Slots {
+    let (hw, pitch, inset) = if look == Look::Blocks { (4, 8, 4) } else { (5, 10, 6) };
     let mut s = Slots { hw, ..Default::default() };
-    // (100: where a full bed of six ends in a narrow window)
-    let floor = (w / 2).max(100);
+    // (97: where a full bed of six ends in a narrow window; HD's has a mailbox at its end)
+    let bed = 97 + if look == Look::Hd { MAILBOX / 2 } else { 0 };
+    let floor = (w / 2).max(bed + hw + 1).max(pond.map_or(0, |x| x + 2 + hw + 1));
     if !compact {
         for k in 0..6 {
             let x = crown_x0.round() as i32 - 6 - k * pitch;
@@ -151,7 +156,8 @@ fn step_of(n: u32) -> Option<(usize, usize)> {
 
 fn news(p: usize) -> String {
     let next = DAYS.get(p + 1).map(|d| format!(" · next at {d}")).unwrap_or_default();
-    format!("rootop remembers {} days with agents: the {} opened{next}", DAYS[p], NAMES[p])
+    // (the plant and its days fit the footer of 80 columns; what follows may be cut)
+    format!("{} · {} days remembered{next}", NAMES[p], DAYS[p])
 }
 
 /// The count to go by on this tick (`None`: nothing settled yet).
@@ -178,7 +184,12 @@ pub struct Border {
     /// which plant's colours each seedling step's bud wears (kept while it fades out)
     bud: [u8; 4],
     slots: Slots,
-    /// left slots a bed (or HD's pond) needs
+    /// where each plant of the row is drawn: when its slot moves (HD's pond was dug elsewhere) it
+    /// fades out here first, then in there
+    at: [Option<i32>; 6],
+    /// the window (canvas px) of the last frame
+    size: (i32, i32),
+    /// left slots a bed needs
     taken: [bool; 6],
     last_t: f64,
     /// colours by role: body, lit edge, dark edge; and the light they were worked out for
@@ -229,15 +240,14 @@ impl Border {
         self.log.push((when, n));
         let old = old?; // the first count: the plants are simply there
         if n < old {
-            self.open = None;
-            return None;
+            return None; // (one that is still rising fades where it is: `paint`)
         }
         let p = (0..6).rev().find(|&i| old < DAYS[i] && DAYS[i] <= n)?;
         if n - old > 1 {
             return None; // days found in old logs: they fade in, and are no news
         }
         let held = self.slots.of(p).is_some_and(|k| self.taken[k]);
-        if live && !held {
+        if live && !held && self.open.is_none_or(|o| o.0 != p) {
             // (it is all there from the start: rising out of the soil is its entrance)
             self.open = Some((p, t));
             if self.slots.n > 0 {
@@ -262,13 +272,12 @@ impl Border {
         self.open = None;
     }
 
+    /// (Before the first count there is nothing to show, but the fades are stepped all the same, so
+    /// a count that comes late, after a long first read, fades in.)
     pub fn draw(&mut self, cv: &mut Canvas, sc: &Scene, g: &Gate) {
-        if self.days.is_none() {
-            return;
-        }
         let blocks = cv.pxc == 1;
         let look = if blocks { Look::Blocks } else { Look::Std };
-        self.place(slots(cv.w, sc.tree.crown_x0(), sc.tree.trunk_x(), sc.si.compact, blocks), sc.si.t, &|x, reach| {
+        self.place(slots(cv.w, sc.tree.crown_x0(), sc.tree.trunk_x(), sc.si.compact, look, None), sc.si.t, &|x, reach| {
             sc.si.beds.iter().any(|b| x + reach >= (b.x0 - 1) as f32 && x - reach <= (b.x1 + 1) as f32)
         });
         let (gr, heat) = (&sc.grade, sc.si.heat);
@@ -287,15 +296,12 @@ impl Border {
     }
 
     pub fn draw_hd(&mut self, cv: &mut Canvas, sc: &HdScene, g: &Gate) {
-        if self.days.is_none() {
-            return;
-        }
         let (geo, l) = (&sc.layer.geo, sc.l);
-        self.place(slots(cv.w / 2, geo.cx0 / 2.0, geo.tx / 2.0, sc.si.compact, false), sc.si.t, &|x, reach| {
-            // (the beds and the pond of the layer on show, so they and the plants change together)
+        // (the beds and the pond of the layer on show, so they and the plants change together)
+        let pond = geo.spots.pond.map(|q| q.1 / 2);
+        self.place(slots(cv.w / 2, geo.cx0 / 2.0, geo.tx / 2.0, sc.si.compact, Look::Hd, pond), sc.si.t, &|x, reach| {
             let (a, b) = ((x - reach) * 2.0, (x + reach) * 2.0);
-            let hits = |x0: i32, x1: i32, by: i32| b >= (x0 - by) as f32 && a <= (x1 + by) as f32;
-            geo.beds.iter().any(|q| hits(q.x0, q.x1, 2)) || geo.spots.pond.is_some_and(|q| hits(q.0, q.1, 4))
+            geo.beds.iter().any(|q| b >= (q.x0 - 2) as f32 && a <= (q.x1 + if q.lift == 0 { MAILBOX } else { 2 }) as f32)
         });
         let heat = sc.si.heat;
         let k = [Look::Hd as i32, (sc.si.hour * 30.0).round() as i32, (heat * 20.0).round() as i32, (l.m.snow * 8.0) as i32];
@@ -337,7 +343,7 @@ impl Border {
         self.lut_key = key;
         self.lut.resize(128, [[0.0; 3]; 3]);
         for (role, c) in art::PAL {
-            self.lut[role as usize] = if role == b'*' { [hex(c), hex(c), hex(art::MOTE_SHADE)] } else { lit(role, hex(c)) };
+            self.lut[role as usize] = if role == b'*' { [hex(c), hex(c), hex(art::MOTE_RIM)] } else { lit(role, hex(c)) };
         }
         #[cfg(test)]
         {
@@ -354,7 +360,8 @@ impl Border {
         if !g.moves() || self.open.is_some_and(|(_, t0)| t < t0 || t - t0 > MOTES + MOTE_GAP * N_MOTES as f64 + MOTE || (gap && self.last_t >= t0)) {
             self.open = None;
         }
-        self.last_t = t;
+        let snap = gap || g.calm || self.size != (cv.w, cv.h);
+        (self.last_t, self.size) = (t, (cv.w, cv.h));
         let n = self.shown(g.past);
         let (have, s) = (planted(n), self.slots);
         let fade = |f: &mut Fade, on: bool, dout: f32| {
@@ -376,21 +383,26 @@ impl Border {
         };
         let mut stones_a = [0.0f32; 16];
         for i in 0..6 {
-            // (a plant whose slot another window gave away just isn't there)
-            let taken = s.of(i).is_some_and(|k| self.taken[k]);
-            let on = s.stands(i, have) && !taken;
+            let slot = s.of(i);
+            let x = slot.map(|k| s.left[k]);
+            if snap || self.at[i].is_none() || self.left[i].raw() <= 0.0 {
+                self.at[i] = x;
+            }
+            let moves = self.at[i] != x;
+            let taken = slot.is_some_and(|k| self.taken[k]);
+            let on = s.stands(i, have) && !taken && !moves;
             let dout = if i >= have {
                 FEWER
-            } else if taken {
+            } else if taken || moves {
                 GIVE_WAY
             } else {
                 HAND_OVER
             };
             let a = fade(&mut self.left[i], on, dout);
             if a > 0.0
-                && let Some(k) = s.of(i)
+                && let Some(x) = self.at[i]
             {
-                let (p, st, u) = put(Some(i), s.left[k], a, &sheet.plants[i], None);
+                let (p, st, u) = put(Some(i), x, a, &sheet.plants[i], None);
                 (todo[i], stones_a[i]) = (Some((p, st)), a * u);
             }
         }
@@ -416,7 +428,14 @@ impl Border {
             self.stones(cv, gr, p.x, stones, stones_a[j]);
         }
         if let Some((p, t0)) = open {
-            let x = if s.n > 0 { s.of(p).map(|k| s.left[k]) } else { s.right };
+            if p >= have {
+                // the count fell: it fades as high as it had risen, without motes
+                if self.left[p].raw() <= 0.0 && self.right[p].raw() <= 0.0 {
+                    self.open = None;
+                }
+                return;
+            }
+            let x = if s.n > 0 { self.at[p] } else { s.right };
             let a = if s.n > 0 { self.left[p].get() } else { self.right[p].get() };
             if let Some(x) = x {
                 let tall = -sheet.plants[p].iter().map(|p| p.dy as i32).min().unwrap_or(0);
@@ -464,19 +483,28 @@ impl Border {
     /// A few pale motes off a plant that just opened: `u` s in, from (x, top), at scale `k`.
     fn motes(&mut self, cv: &mut Canvas, x: f32, top: f32, k: i32, u: f64, a: f32) {
         let kf = k as f32;
-        for j in 0..N_MOTES {
+        // (one after another is not side by side, or they would hang together as a chain)
+        const PLACE: [f32; N_MOTES] = [0.0, -2.0, 1.0, -1.0, 2.0];
+        for (j, place) in PLACE.into_iter().enumerate() {
             let v = (u - MOTES - MOTE_GAP * j as f64) as f32;
             if !(0.0..MOTE as f32).contains(&v) {
                 continue;
             }
             let al = 0.8 * a * (v / 0.3).min(1.0) * ((MOTE as f32 - v) / 0.8).min(1.0);
             let sway = 1.5 * (1.7 * v + j as f32).sin();
-            let mx = (x + kf * ((j as f32 - 2.0) * 1.5 + sway)).round() as i32;
+            let mx = (x + kf * (place * 2.0 + sway)).round() as i32;
             let my = (top - kf * 5.0 * v).round() as i32;
-            for o in 0..k * k {
-                // (HD's have a shaded foot: its day sky is as pale as they are)
-                let c = self.lut[b'*' as usize][if o / k > 0 { 2 } else { 0 }];
-                self.dot(cv, mx + o % k, my + o / k, c, al);
+            let [c, _, rim] = self.lut[b'*' as usize];
+            if k == 1 {
+                self.dot(cv, mx, my, c, al);
+                continue;
+            }
+            // (HD's are 2x2 with a jade rim: its day sky is as pale as they are)
+            for (dx, dy) in (0..16).map(|o| (o % 4, o / 4)) {
+                let (ex, ey) = (dx % 3 == 0, dy % 3 == 0);
+                if !(ex && ey) {
+                    self.dot(cv, mx + dx - 1, my + dy - 1, if ex || ey { rim } else { c }, al);
+                }
             }
         }
     }
@@ -487,9 +515,10 @@ fn light_key(parts: &[i32]) -> u64 {
     parts.iter().fold(0, |h, v| key(&[&u64::to_le_bytes(h), &v.to_le_bytes()]))
 }
 
-/// How much of its own colour a role keeps by night.
+/// How much of its own colour a role keeps by night: more for the light ones, so a dark plant
+/// keeps a lit edge against the dark hills.
 fn own(role: u8) -> f32 {
-    if b"xwW".contains(&role) { 0.35 } else { 0.2 }
+    if b"lhgBPVxwW".contains(&role) { 0.5 } else { 0.2 }
 }
 
 /// On fire the border chars, as the land does (it carries no flames: those are the runs').
@@ -514,6 +543,13 @@ impl Border {
     }
     pub fn known(&self) -> Option<u32> {
         self.days
+    }
+    /// The plants on show at all, and the worked-out body colour of a role.
+    pub fn on_show(&self) -> Vec<usize> {
+        (0..6).filter(|&i| self.left[i].raw() > 0.0 || self.right[i].raw() > 0.0).collect()
+    }
+    pub fn tone(&self, role: u8) -> Rgb {
+        self.lut[role as usize][0]
     }
     /// The columns the slots may paint in (first, last), at `k` px to a standard one.
     pub fn rooms(&self, k: i32) -> Vec<(i32, i32)> {

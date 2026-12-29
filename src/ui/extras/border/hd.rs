@@ -188,15 +188,15 @@ fn moon() -> Vec<Px> {
     let mut s = Pic::default();
     s.stem(&[(-1, 0), (-1, -4), (1, -8), (0, -13)], b'T', 2);
     s.stem(&[(-2, 0), (-2, -3)], b't', 1);
-    s.stem(&[(1, -7), (6, -10)], b'T', 1);
-    s.stem(&[(0, -6), (-5, -9)], b'T', 1);
-    // four clumps of leaves with sky between them; the low ones are slate, so the crown is
-    // pale leaves and not a snowed-on tree
-    for (at, r) in [((-5.0, -11.0), (3.0, 2.4)), ((5.0, -12.0), (3.0, 2.4)), ((-2.0, -16.0), (3.6, 2.6)), ((3.0, -17.0), (3.4, 3.0))] {
-        s.ball(at, r, if at.1 > -14.0 { b"xxw" } else { b"xwW" });
-        let (x, y) = at;
-        for (dx, dy) in [(-1.0, r.1 as i32), (0.0, r.1 as i32), (1.0, r.1 as i32), (0.0, 1), (1.0, 1), (2.0, 1), (2.0, 0)] {
-            s.p(x + dx, y + dy as f32, b'x');
+    s.stem(&[(1, -7), (6, -9)], b'T', 1);
+    s.stem(&[(0, -5), (-6, -9)], b'T', 1);
+    s.stem(&[(0, -12), (3, -15)], b'T', 1);
+    // round pads of leaves with sky between them, each with its own light and shade: one white
+    // crown over a blue shadow was a snowed-on tree
+    for at in [(-6.0, -11.0), (6.0, -11.0), (-3.0, -16.0), (4.0, -17.0)] {
+        s.ball(at, (2.8, 2.6), b"xwW");
+        for (dx, dy) in [(0.0, 0.0), (1.0, 0.0), (0.0, 1.0)] {
+            s.p(at.0 + dx, at.1 + dy, b'x');
         }
     }
     s.done()

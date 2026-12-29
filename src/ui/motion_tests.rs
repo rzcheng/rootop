@@ -1011,3 +1011,48 @@ fn the_border_is_still_in_calm_and_cheap_always() {
         assert!(s.g.extras.border.luts <= luts + 1, "the light held still");
     }
 }
+
+/// A first count that comes while the garden is on screen fades in, and the colours follow the
+/// light: a garden that went from day to night and into the fire wears what a new one would.
+#[test]
+fn a_border_that_comes_late_fades_in_and_follows_the_light() {
+    for (w, h, cell) in [(200, 52, (1, 2)), (320, 72, (2, 4))] {
+        let mk = |on: bool| {
+            let mut s = Scene::sized(w, h, 13.0);
+            (s.cv.pxc, s.cv.pyr) = cell;
+            s.g.extras.on.border = on;
+            s
+        };
+        let (mut s, mut base) = (mk(true), mk(false));
+        let beds = [bed("demo-lab", 4, 40, vec![sprout("a", 8)], 0, 0)];
+        let ink = |a: &Canvas, b: &Canvas| a.px.iter().zip(&b.px).map(|(a, b)| d(*a, *b)).sum::<f32>();
+        let mut v = vec![];
+        for k in 0..48 {
+            let t = 10.0 + k as f64 / 24.0;
+            if k == 12 {
+                s.g.extras.border.settle(150, t, t, true);
+            }
+            s.frame(&beds, t, 0.0);
+            base.frame(&beds, t, 0.0);
+            v.push(ink(&s.cv, &base.cv));
+        }
+        let full = v[47];
+        assert!(v[..12].iter().all(|i| *i == 0.0) && full > 100.0);
+        assert!(v.windows(2).all(|p| p[1] - p[0] < 0.2 * full), "{w}x{h}: it came in one go: {v:?}");
+        let mut lum = vec![];
+        for (i, (hour, heat)) in [(13.0, 0.0), (23.0, 0.0), (23.0, 3.0), (13.0, 0.0)].into_iter().enumerate() {
+            let t = 20.0 + 10.0 * i as f64;
+            let mut new = mk(true);
+            new.g.extras.border.settle(150, 0.0, 0.0, false);
+            for g in [&mut s, &mut new] {
+                g.hour = hour;
+                g.frame(&beds, t, heat);
+            }
+            for role in *b"mVpW" {
+                assert_eq!(s.g.extras.border.tone(role), new.g.extras.border.tone(role), "{w}x{h} at {hour} h, strain {heat}");
+            }
+            lum.push(s.g.extras.border.tone(b'W').iter().sum::<f32>());
+        }
+        assert!(lum[1] < 0.9 * lum[0] && lum[2] < 0.6 * lum[1] && lum[3] == lum[0], "{w}x{h}: day, night, fire, day: {lum:?}");
+    }
+}
