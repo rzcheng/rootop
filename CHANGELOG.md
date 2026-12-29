@@ -4,6 +4,7 @@
 
 - **The Works in small windows:** in graphics terminals under 120x38 it now shows its rooms, where it was a page of text. 80x24 has six rooms, a half screen or a tall narrow pane six to nine, and the smallest pictures are 80x14, 51x24 and 40x33. The sky, the side list and the machine make way before any room does. One plank says how many agents don't fit, and `o` lists them all. From 120x38 up nothing changed.
 - **Its text page**, for anything smaller and for terminals without graphics, has a line for each agent that fits and says how many more there are. Before, a small window often had only a dot for each.
+- **Fix:** shrinking the window until rootop says it is too small no longer leaves the last picture of the Works or the Tokens view over it.
 
 ## 0.7.1
 

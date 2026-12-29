@@ -197,6 +197,10 @@ pub fn draw(f: &mut Frame, app: &mut App) {
     if area.height < 8 || area.width < 40 {
         let mut p = Pen { buf, area, pal: &app.pal, fade: 1.0 };
         p.put(0, 0, "rootop: terminal too small", DIM);
+        // (no view drew: the pictures of the last size go)
+        app.garden_rect = None;
+        app.works.art_at = None;
+        (app.tokv.art.jar_at, app.tokv.art.shelf_at) = (None, None);
         return;
     }
     let fade = if app.started_popin || app.calm { 1.0 } else { 0.0 };
@@ -1646,7 +1650,7 @@ fn machine(buf: &mut Buffer, area: Rect, app: &mut App, fade: f32) {
         }
         if !hidden.is_empty() {
             let s = format!("+{} more · {}", hidden.len(), hidden.join(" · "));
-            p.put(x0 + 1, a.height - 1, &fmt::trunc(&s, cw.saturating_sub(2) as usize), FAINT);
+            p.put(x0 + 1, a.height.saturating_sub(1), &fmt::trunc(&s, cw.saturating_sub(2) as usize), FAINT);
         }
     }
 }
