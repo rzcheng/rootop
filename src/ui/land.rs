@@ -10,7 +10,8 @@
 use super::color::*;
 
 /// The calendar season, of the hemisphere the machine is in. It tints the land (hills, crest and
-/// far trees, the grass lip, and snow on edges) and picks what lies on it (`extras::year`), never the Guardian's crown colours, which belong to the data.
+/// far trees, the grass lip, and snow on edges) and picks what lies on it (`extras::year`),
+/// never the Guardian's crown colours, which belong to the data.
 #[derive(Clone, Copy, PartialEq, Eq, Debug, Default, Hash)]
 pub enum Season {
     Spring,
@@ -79,17 +80,18 @@ static SOUTH: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
 /// Whose seasons (`[garden] hemisphere`): "north", "south", or "auto", which reads it off the
 /// time zone's summer time.
 pub fn set_hemisphere(choice: &str) {
-    SOUTH.get_or_init(|| match choice {
+    // (the offsets on 15 January and 15 July of this year)
+    let now = crate::tokens::util::now() as i64;
+    let new_year = now - local_tm(now as f64).tm_yday as i64 * 86400;
+    let off = |yday: i64| crate::tokens::util::utc_offset(new_year + yday * 86400);
+    SOUTH.get_or_init(|| chosen(choice, off(14), off(195)));
+}
+fn chosen(choice: &str, jan: i64, jul: i64) -> bool {
+    match choice {
         "north" => false,
         "south" => true,
-        _ => {
-            // (the offsets on 15 January and 15 July of this year)
-            let now = crate::tokens::util::now() as i64;
-            let new_year = now - local_tm(now as f64).tm_yday as i64 * 86400;
-            let off = |yday: i64| crate::tokens::util::utc_offset(new_year + yday * 86400);
-            south(off(14), off(195))
-        }
-    });
+        _ => south(jan, jul),
+    }
 }
 /// Summer time (the larger UTC offset) in January: the south. With none it can't be told: north.
 fn south(jan: i64, jul: i64) -> bool {
@@ -461,12 +463,15 @@ impl Folds {
 #[allow(clippy::too_many_arguments)]
 fn bare_tree(near: &mut Layer, k: f32, x: f32, y: f32, r: f32, twig: Rgb, thicket: Rgb, snow: Rgb) {
     if r < 2.2 * k {
-        let r = (r - k).max(0.7 * k);
-        near.disc(x, y + 0.6 * k, r, thicket);
-        let top = (y + 0.6 * k - r).ceil() as i32;
-        let half = (r * 0.6).round() as i32;
-        for dx in -half..=half {
-            near.set(x.round() as i32 + dx, top, snow);
+        let (r, y) = ((r - k).max(k), y + 0.6 * k);
+        near.disc(x, y, r, thicket);
+        // (snow lies only where there is thicket under it, never out over the edge)
+        for px in (x - r).ceil() as i32..=(x + r).floor() as i32 {
+            let rise = (r * r - (px as f32 - x).powi(2)).max(0.0).sqrt();
+            let (top, foot) = ((y - rise).ceil() as i32, (y + rise).floor() as i32);
+            if foot - top >= k as i32 {
+                near.set(px, top, snow);
+            }
         }
         return;
     }
@@ -635,8 +640,9 @@ pub fn build(land: &Land, lk: &Look) -> Planes {
             }
         };
         let twig = flat(grove(g.g(super::extras::year::BARK, dep * 0.9)));
-        let twigs = flat(mix(grove(g.g(super::extras::year::BARK, dep * 0.9)), col, 0.5));
-        let cap = flat(g.moon(g.g(super::extras::year::SNOW, dep * 0.6), day, 0.75 + 0.25 * hl.near, true));
+        let twigs = flat(mix(grove(g.g(super::extras::year::BARK, dep * 0.9)), col, 0.4));
+        // (at night the moon lights the snow: weighed against the pale hill it came out black)
+        let cap = flat(mix(g.g(super::extras::year::SNOW, dep * 0.6), g.weather(mix(col, hex(0x9db2f2), 0.8)), night));
         // (bigger on nearer hills, and smaller in a short land, where they would crowd the beds)
         let r0 = (0.9 + 2.8 * hl.near) * k * (span / (60.0 * k)).clamp(0.4, 1.0);
         let groves = 2 + if wf > 300.0 * k { 1 } else { 0 };

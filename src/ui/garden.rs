@@ -1541,7 +1541,8 @@ impl Garden {
         key.extend(wet.iter().map(|v| v.to_bits()));
         let low = si.disk_low > 0.5;
         key.push(self.extras.year.tag());
-        self.extras.year.ground_key(&mut key, cv.pxc, low, self.tree.crown_x0(), si.beds);
+        let hot = hh > 0.5; // (unrounded: where the crossfade into the fire begins)
+        self.extras.year.ground_key(&mut key, cv.pxc, low, hot, self.tree.crown_x0(), si.beds);
         // soil bands: deeper soil (tall gardens) gains gravel and bedrock
         let soil = self.land.soil as f32;
         let bands: &[(f32, Rgb)] = if soil >= 20.0 * k {
@@ -1662,6 +1663,7 @@ impl Garden {
                 pxc: cv.pxc,
                 k: ki,
                 hq,
+                hot,
                 flat,
                 low,
                 crown_x0: tree.crown_x0(),

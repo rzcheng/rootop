@@ -8,6 +8,7 @@ use crate::ui::canvas::Canvas;
 use crate::ui::color::{Rgb, hex, mix};
 use crate::ui::garden::{Bed, Season};
 use crate::ui::land::{self, hs};
+use crate::ui::motion;
 pub use hd::litter_hd;
 
 /// Seconds of the demo round at which it must show in the final picture (true) or must not
@@ -57,6 +58,9 @@ pub struct Year {
     /// world crossfades, the flecks are live: the old ones fade out, then the new ones in)
     air: Option<Season>,
     was: Option<(Season, f64)>,
+    /// when flecks were last drawn, and since when they are back after a pause (calm, another view)
+    last: Option<f64>,
+    back: Option<f64>,
 }
 
 /// How far through its season a date is, 0 to under 1 (`mon0`: 0 = January; the same in both
@@ -109,8 +113,10 @@ pub struct Ground<'a> {
     /// px per cell column (1 = half blocks) and the scene's density
     pub pxc: i32,
     pub k: i32,
-    /// how far the fire is in (0..1, in steps), 256 flat colours, the disk nearly full
+    /// how far the fire is in (0..1, in steps); on fire nothing lies here
     pub hq: f32,
+    pub hot: bool,
+    /// 256 flat colours; the disk nearly full
     pub flat: bool,
     pub low: bool,
     pub crown_x0: f32,
@@ -295,10 +301,17 @@ impl Air {
         let (y0, y1) = ((pill_bottom + 3.0).max(0.35 * horizon), gy - 2.0);
         (x1 >= 24.0 && y1 - y0 >= 6.0).then_some(Air { x1, y0, y1 })
     }
-    fn count(&self, blocks: bool) -> usize {
-        if blocks { (self.x1 / 20.0).round().clamp(3.0, 10.0) as usize } else { (self.x1 / 50.0).round().clamp(2.0, 4.0) as usize }
+    /// How many: every fleck sends some of the picture again, so there are few (`MOST_*`).
+    fn count(&self, apart: f32, (least, most): (usize, usize)) -> usize {
+        ((self.x1 / apart).round() as usize).clamp(least, most)
     }
 }
+/// How far apart the flecks are (standard px, about) and how few and many there may be: half
+/// blocks, the standard graphics, HD.
+const MANY_BLOCKS: (f32, (usize, usize)) = (20.0, (3, 10));
+const MANY_STD: (f32, (usize, usize)) = (50.0, (2, 3));
+const MANY_HD: (f32, (usize, usize)) = (50.0, (2, 4));
+
 /// Fleck `i` at a step of the shared clock (8 a second): it fades in in open air, drifts to the
 /// right and fades out before it lands, then rests a few seconds and begins somewhere else.
 fn fleck(i: usize, step: i64, area: &Air, season: Season) -> Option<Fleck> {
@@ -352,7 +365,7 @@ impl Year {
     }
     /// (the dress holds through a rewind; only the flecks forget the season before)
     pub fn snap(&mut self) {
-        (self.air, self.was) = (None, None);
+        (self.air, self.was, self.last, self.back) = (None, None, None, None);
     }
     pub fn dress(&self) -> Option<Dress> {
         self.shown
@@ -366,18 +379,18 @@ impl Year {
         self.shown.map_or(0, |d| 1 + d.season.id() * 4 + d.step as u32)
     }
     /// What the ground's cache must know besides `tag` (nothing while undressed).
-    pub fn ground_key(&self, key: &mut Vec<u32>, pxc: i32, low: bool, crown_x0: f32, beds: &[Bed]) {
+    pub fn ground_key(&self, key: &mut Vec<u32>, pxc: i32, low: bool, hot: bool, crown_x0: f32, beds: &[Bed]) {
         if self.shown.is_none() {
             return;
         }
-        key.extend([pxc as u32, low as u32, crown_x0.to_bits()]);
+        key.extend([pxc as u32, low as u32, hot as u32, crown_x0.to_bits()]);
         for b in beds.iter().filter(|b| b.lift == 0) {
             key.extend([b.x0 as u32, b.x1 as u32]);
         }
     }
     /// Litter on the grass, in the ground's cached build (standard looks).
     pub fn litter(&self, g: &mut Ground) {
-        let Some(d) = self.shown.filter(|_| g.hq < 0.5) else { return };
+        let Some(d) = self.shown.filter(|_| !g.hot) else { return };
         let (w, top, h) = (g.w, g.top, g.h);
         let lawn = Lawn::new(d, g.k, g.low, g.crown_x0, g.trunk_x);
         let tone = |c: Rgb| {
@@ -428,15 +441,17 @@ impl Year {
     /// Petals, seeds, leaves, flakes. `dry`: 1 - how much of a shower is on show.
     pub fn flecks(&mut self, cv: &mut Canvas, sc: &Scene, g: &Gate, dry: f32) {
         let Some(season) = self.shown.map(|d| d.season) else { return };
+        let back = self.resume(g.t);
         let Some(area) = Air::new(season, sc.tree.crown_x0(), 2.0 * cv.pyr as f32, sc.land.horizon as f32, sc.gy as f32) else { return };
-        let k = if season == Season::Winter { dry } else { 1.0 };
+        let k = back * if season == Season::Winter { dry } else { 1.0 };
+        let (apart, many) = if cv.pxc == 1 { MANY_BLOCKS } else { MANY_STD };
         let rows: Art = match season {
             Season::Spring => &["W"],
             Season::Summer => &["s"],
             Season::Autumn => &["ab"],
             Season::Winter => &["N"],
         };
-        for f in (0..area.count(cv.pxc == 1)).filter_map(|i| fleck(i, g.step(), &area, season)) {
+        for f in (0..area.count(apart, many)).filter_map(|i| fleck(i, g.step(), &area, season)) {
             // (256 colours: a fade is a step)
             let a = if sc.flat { (f.a * k).round() } else { f.a * k };
             sprite(rows, f.x.round() as i32, f.y.round() as i32, false, &mut |x, y, c| {
@@ -446,8 +461,18 @@ impl Year {
             });
         }
     }
+    /// After a pause the flecks fade in again, and only today's: they are not drawn in calm, and
+    /// the season may have turned meanwhile. (A first picture has them all: a snapshot is one.)
+    fn resume(&mut self, t: f64) -> f32 {
+        if self.last.is_some_and(|l| !(0.0..motion::GAP).contains(&(t - l))) {
+            (self.air, self.was, self.back) = (None, None, Some(t));
+        }
+        self.last = Some(t);
+        self.back.map_or(1.0, |b| ((t - b) as f32 / 0.8 * 4.0).round().clamp(0.0, 4.0) / 4.0)
+    }
     pub fn flecks_hd(&mut self, cv: &mut Canvas, sc: &HdScene, g: &Gate, dry: f32) {
         let Some(now) = self.shown.map(|d| d.season) else { return };
+        let back = self.resume(g.t);
         if self.air != Some(now) {
             self.was = self.air.replace(now).map(|s| (s, g.t));
         }
@@ -457,7 +482,7 @@ impl Year {
             Some((_, u)) if (1.0..2.0).contains(&u) => (now, u - 1.0),
             _ => (now, 1.0),
         };
-        hd::flecks(cv, sc, g.step(), season, (fade as f32 * 4.0).round() / 4.0 * if season == Season::Winter { dry } else { 1.0 });
+        hd::flecks(cv, sc, g.step(), season, (fade as f32 * 4.0).round() / 4.0 * back * if season == Season::Winter { dry } else { 1.0 });
     }
     /// Tests: put a dress on at once.
     #[cfg(test)]
@@ -533,10 +558,12 @@ mod tests {
         for w in [80, 100, 120, 140, 160, 180, 200, 240, 280, 320, 360, 400] {
             for blocks in [true, false] {
                 let px = w as f32 * if blocks { 1.0 } else { 2.0 };
+                let (apart, many) = if blocks { MANY_BLOCKS } else { MANY_HD };
                 for season in ALL {
                     let Some(area) = Air::new(season, px * 0.75, if blocks { 4.0 } else { 8.0 }, 40.0, 80.0) else { continue };
-                    let n = area.count(blocks);
+                    let n = area.count(apart, many);
                     assert!(if blocks { (3..=10).contains(&n) } else { (2..=4).contains(&n) }, "{n} flecks");
+                    assert!(area.count(MANY_STD.0, MANY_STD.1) <= 3);
                     let mut seen = 0;
                     for i in 0..n {
                         let mut last: Option<Fleck> = None;

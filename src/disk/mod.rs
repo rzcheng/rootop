@@ -1254,8 +1254,9 @@ fn tree_scene(buf: &mut Buffer, ti: Rect, app: &mut App) {
         app.disk.tower.density = app.caps.density();
     }
     app.disk.tower.resize(cw, ch);
-    // (the panel wears what the garden wears; opened before any garden was drawn, today's)
-    if app.garden.extras.year.dress().is_none() {
+    // (the panel wears what the garden wears, and turns with it: no garden is drawn meanwhile. The
+    // past keeps its own)
+    if app.garden.extras.year.dress().is_none() || app.garden.extras.year.turning() && !app.rw.on {
         app.garden.extras.year.turn();
     }
     let mut cv = std::mem::replace(&mut app.disk.tower, crate::ui::canvas::Canvas::new(1, 1));

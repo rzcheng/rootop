@@ -978,15 +978,19 @@ fn roots<P: Paint>(cv: &mut P, l: &Light, g: &Geo) -> Vec<Vec<(f32, f32, f32)>> 
     out
 }
 
+/// How white the grass is: in a dressed winter its blades are frosted, as in the standard look.
+fn frost(m: &Mood, dressed: bool) -> f32 {
+    if m.snow > 0.5 && dressed { 0.45 } else { 0.0 }
+}
+
 /// The grass lip: a lit top row, a short dark band, tufts that overhang the cut edge, and blade
 /// clusters with backlit tips (one crisp pixel each). `skip`: spans kept clear (beds, pond);
 /// `flowers`: a few of its own, where no season lays any.
 fn grass<P: Paint>(cv: &mut P, l: &Light, g: &Geo, skip: &[(i32, i32)], straw: f32, flowers: bool) {
     let m = &l.m;
     let snow = m.snow > 0.5;
-    // (in a dressed winter the blades are frosted, as in the standard look)
-    let frost = if snow && !flowers { 0.45 } else { 0.0 };
-    let straw_c = |c: Rgb| mix(mix(c, hx(0xc8b070), straw), hx(0xe8eef6), frost);
+    let white = frost(m, !flowers);
+    let straw_c = |c: Rgb| mix(mix(c, hx(0xc8b070), straw), hx(0xe8eef6), white);
     let (g_lit, g_mid, g_dk) = (straw_c(hx(0x8cc860)), straw_c(hx(0x6aa84a)), straw_c(hx(0x3f6e30)));
     let (cl_, cm, cd) = (l.sh(g_lit, 0.95), l.sh(g_mid, 0.7), l.sh(g_dk, 0.35));
     let tipc = mix(mix(m.key, WHITE, 0.3), cl_, 0.5);
@@ -1586,7 +1590,7 @@ impl Builder {
                 self.wood = trunk(cv, &l, top, &rows);
                 self.wood.extend(wood);
                 let straw = if self.inp.pressure >= 2 || self.inp.ld >= 2 { 0.45 } else { 0.0 };
-                let roots = super::pine::foot(cv, &l, g, top, &rows, straw);
+                let roots = super::pine::foot(cv, &l, g, top, &rows, straw, frost(&l.m, self.inp.dress.is_some()));
                 self.wood.extend(roots);
                 self.vessels = vessel_cols(g, top, &rows);
                 (self.trunk_top, self.trunk_rows) = (top, rows);

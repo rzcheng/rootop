@@ -387,8 +387,8 @@ pub fn cone<P: Paint>(cv: &mut P, l: &Light, x: f32, y: f32, fire: bool) {
 /// The trunk's foot going into the ground: root buttresses flaring out along the grass on both
 /// sides and sinking into it (lit along their tops, dark where they meet the ground), a contact
 /// shadow round the foot, and grass growing up over the roots' tips. `rows`: the trunk's rows
-/// (centre, half width) from `top`. Returns the roots' pixels (the pads shade them too).
-pub fn foot<P: Paint>(cv: &mut P, l: &Light, g: &Geo, top: i32, rows: &[(f32, f32)], straw: f32) -> Vec<(i32, i32)> {
+/// (centre, half width) from `top`; `frost`: how white the season leaves that grass. Returns the roots' pixels (the pads shade them too).
+pub fn foot<P: Paint>(cv: &mut P, l: &Light, g: &Geo, top: i32, rows: &[(f32, f32)], straw: f32, frost: f32) -> Vec<(i32, i32)> {
     let mut wood = vec![];
     let Some(&(cx, hw)) = rows.last() else { return wood };
     // (the roots follow the pine's own trunk width, not the swell round the gauge: a narrow
@@ -460,7 +460,7 @@ pub fn foot<P: Paint>(cv: &mut P, l: &Light, g: &Geo, top: i32, rows: &[(f32, f3
     }
     // grass growing up over the roots' tips and the foot's edges
     if !fire {
-        let gc = |c: Rgb| l.sh(mix(c, hx(0xc8b070), straw), 0.8);
+        let gc = |c: Rgb| l.sh(mix(mix(c, hx(0xc8b070), straw), hx(0xe8eef6), frost), 0.8);
         let (lit, mid) = (gc(hx(0x8cc860)), gc(hx(0x6aa84a)));
         for x in (cx - reach) as i32..=(cx + reach) as i32 {
             let xf = x as f32;

@@ -82,7 +82,7 @@ pub(super) fn flecks(cv: &mut Canvas, sc: &HdScene, step: i64, season: Season, k
     let Some(area) = Air::new(season, g.cx0 / 2.0, 8.0, g.horizon as f32 / 2.0, g.gy as f32 / 2.0) else { return };
     // (the fire takes them)
     let k = k * (1.0 - cl(sc.si.heat - 2.0));
-    for f in (0..area.count(false)).filter_map(|i| fleck(i, step, &area, season)) {
+    for f in (0..area.count(MANY_HD.0, MANY_HD.1)).filter_map(|i| fleck(i, step, &area, season)) {
         let rows: Art = match season {
             Season::Spring => &["wW", "W."],
             Season::Summer => &["s.s", ".s.", ".S."],
