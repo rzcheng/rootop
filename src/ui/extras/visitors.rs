@@ -1,22 +1,618 @@
-//! Rare visitors: Cloudback (a record day of tokens) and the Old Tortoise (a run over 24 hours).
-//! (Scaffold: nobody comes.)
-use super::{Gate, HdScene, Note, Scene, Tick};
+//! Rare visitors: two old giants pass along the horizon, each for one true thing.
+//!
+//! - **Cloudback**, a whale of cloud with moss on its back: today is the biggest day of agent
+//!   tokens rootop remembers.
+//! - **The Old Tortoise**, a pine on its shell: a run that is still going began over 24 hours ago.
+//!
+//! They come when the fact begins and at each full hour while it holds, never by chance; when the
+//! fact is not known nobody comes. A pass is 11 s and a pure function of the seconds in it: out of
+//! a bank of cloud, along the lane, back into the bank. The maps are in `visitors/art.rs`.
+mod art;
+
+use super::{Act, Gate, HdScene, Note, Scene, Tick};
+use crate::tokens::util;
 use crate::ui::canvas::Canvas;
+use crate::ui::color::{Rgb, hex, mix};
+use crate::ui::{land, motion};
 
 /// Seconds of the demo round at which it must show in the final picture (true) or must not
 /// (false): checked against a twin without it in `scenes::the_demo_round_shows_every_extra`.
 #[cfg(test)]
-pub const SHOWS: &[(f64, bool)] = &[];
+pub const SHOWS: &[(f64, bool)] = &[(6.0, true), (14.0, false), (48.0, true)];
+
+/// How long a pass takes, and the quiet after it (s).
+pub const DUR: f64 = 11.0;
+const REST: f64 = 5.0;
+/// How long a visitor waits for a free sky (s): then it does not come.
+const PATIENCE: f64 = 600.0;
+const DAY: f64 = 86_400.0;
+/// Where `ROOTOP_DEMO_SHOW` holds a pass: up, mid-lane, mist over the whale.
+const HOLD: f32 = 5.2;
+
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Guest {
+    Whale,
+    Tortoise,
+}
+impl Guest {
+    const BOTH: [Guest; 2] = [Guest::Whale, Guest::Tortoise];
+    pub fn name(self) -> &'static str {
+        match self {
+            Guest::Whale => "Cloudback",
+            Guest::Tortoise => "the Old Tortoise",
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug)]
+struct Pass {
+    guest: Guest,
+    /// scene time
+    t0: f64,
+}
 
 #[derive(Default)]
-pub struct Visitors {}
+pub struct Visitors {
+    pass: Option<Pass>,
+    /// who waits for a free sky, and since when (scene time)
+    due: [Option<f64>; 2],
+    /// the last known answer to "is today the record?", with its local day
+    rec: Option<(i32, bool)>,
+    /// the day whose record was already news, and the last run told of (its path)
+    whale_day: Option<i32>,
+    told_run: String,
+    /// the last full local hour seen, and the last whole second worked out
+    last_h: Option<i64>,
+    sec: i64,
+    days: Option<util::Days>,
+    /// the demo: who the script had on stage at the last tick, so each comes once
+    acted: Option<Guest>,
+    /// `ROOTOP_DEMO_SHOW`
+    hold: Option<Guest>,
+    /// no room for this one in the last frame drawn
+    shut: [bool; 2],
+    /// a shower reaching the lane fades a pass out
+    dim: motion::Fade,
+    /// the stages of this window
+    stages: Option<(Window, [Option<Stage>; 2])>,
+    /// tests: pixels written by the last draw, and the visitor's place (x, body top)
+    #[cfg(test)]
+    pub touched: usize,
+    #[cfg(test)]
+    pub at: Option<(f32, f32)>,
+}
 
+/// Who the demo has on stage `p` seconds into its round, and for how long already.
+fn demo(p: f64) -> Option<(Guest, f64)> {
+    [(Guest::Whale, 1.0), (Guest::Tortoise, 43.5)].into_iter().map(|(g, t0)| (g, p - t0)).find(|(_, s)| (0.0..DUR).contains(s))
+}
+
+fn passes(words: &str, who: Guest) -> String {
+    format!("{words} · {} passes by", who.name())
+}
+
+// ---------------------------------------------------------------- when they come
 impl Visitors {
-    pub fn feed(&mut self, _i: &Tick) -> Option<Note> {
-        None
+    /// Send one now (the demo and `E`); one that is still on its way stays.
+    pub fn act(&mut self, who: Guest, t: f64) {
+        if self.on_stage(t).is_none() {
+            self.pass = Some(Pass { guest: who, t0: t });
+        }
     }
-    pub fn snap(&mut self) {}
-    /// `wet`: the columns a shower takes, as shares of the width: no visitor starts where they overlap.
-    pub fn draw(&mut self, _cv: &mut Canvas, _sc: &Scene, _g: &Gate, _wet: Option<(f32, f32)>) {}
-    pub fn draw_hd(&mut self, _cv: &mut Canvas, _sc: &HdScene, _g: &Gate, _wet: Option<(f32, f32)>) {}
+    /// Who is on stage at scene time `t`, and for how many seconds.
+    pub fn on_stage(&self, t: f64) -> Option<(Guest, f32)> {
+        if let Some(g) = self.hold {
+            return Some((g, HOLD));
+        }
+        self.pass.map(|p| (p.guest, t - p.t0)).filter(|(_, s)| (0.0..DUR).contains(s)).map(|(g, s)| (g, s as f32))
+    }
+    /// A crossfade carries the change (Rewind): a pass under way is over.
+    pub fn snap(&mut self) {
+        self.pass = None;
+    }
+
+    pub fn feed(&mut self, i: &Tick) -> Option<Note> {
+        self.hold = None;
+        match i.act {
+            Act::Rest => None,
+            Act::Hold(v) => {
+                self.hold = Some(if v == "tortoise" { Guest::Tortoise } else { Guest::Whale });
+                None
+            }
+            Act::Script(p) => self.script(i, p),
+            Act::Real => {
+                // (the demo ticks 16 times a second; facts this slow are looked at once in one)
+                let sec = i.now.floor() as i64;
+                if sec == self.sec {
+                    return None;
+                }
+                self.sec = sec;
+                self.real(i)
+            }
+        }
+    }
+
+    fn script(&mut self, i: &Tick, p: f64) -> Option<Note> {
+        let on = demo(p);
+        let was = std::mem::replace(&mut self.acted, on.map(|o| o.0));
+        let (who, s) = on.filter(|o| was != Some(o.0))?;
+        let words = match who {
+            Guest::Whale => "demo: a record day",
+            Guest::Tortoise => "demo: lr5 s0 for over 24h",
+        };
+        let g = &i.gate;
+        let up = !g.calm && g.past.is_none() && !g.still && !self.shut[who as usize];
+        if up {
+            self.act(who, i.t - s);
+        }
+        let text = if up && g.seen { passes(words, who) } else { words.to_string() };
+        Some(Note { text, secs: 5.0, log: None })
+    }
+
+    /// The real facts: news when one begins, and a visit each full hour while it holds.
+    fn real(&mut self, i: &Tick) -> Option<Note> {
+        let day = self.days.get_or_insert_with(util::Days::new).of(i.now);
+        // no page, or yesterday's (it can be 30 s old at midnight): the record is not known
+        let page = i.page.filter(|p| p.today == day);
+        let record = page.map(|p| p.day.rank == 1 && p.day.active >= 8);
+        let long = i.oldest.filter(|(_, r)| r.t0.is_some_and(|t0| (DAY..=366.0 * DAY).contains(&(i.now - t0))));
+
+        let mut news: Option<(Guest, String)> = None;
+        if let Some(r) = record {
+            match self.rec {
+                // already so when rootop started: true, but not news
+                None if r => self.whale_day = Some(day),
+                Some((d, was)) if r && !(was && d == day) && self.whale_day != Some(day) => {
+                    self.whale_day = Some(day);
+                    news = Some((Guest::Whale, String::new()));
+                }
+                _ => {}
+            }
+            self.rec = Some((day, r));
+        }
+        // (one at a time: the run's window is two minutes wide, so it can wait for the next second)
+        if news.is_none()
+            && let Some((project, r)) = long
+            && r.t0.is_some_and(|t0| i.now - t0 < DAY + 120.0)
+            && *r.path.as_os_str() != *self.told_run
+        {
+            self.told_run = r.path.to_string_lossy().into_owned();
+            news = Some((Guest::Tortoise, project.to_string()));
+        }
+
+        let holds = [record == Some(true), long.is_some()];
+        let h = (i.now as i64 + util::utc_offset(i.now as i64)).div_euclid(3600);
+        let full = self.last_h.replace(h) == Some(h - 1);
+        for who in Guest::BOTH {
+            let (k, new) = (who as usize, news.as_ref().is_some_and(|n| n.0 == who));
+            if (full && holds[k]) || new {
+                self.due[k].get_or_insert(i.t);
+            }
+            // what is no longer true is no longer a reason to come
+            self.due[k] = self.due[k].filter(|since| holds[k] && i.t - since <= PATIENCE);
+        }
+
+        let words = |who: Guest| match who {
+            // (the page's own figure for today: the one its rank was worked out from)
+            Guest::Whale => page.map(|p| format!("today is your biggest day of {}: {} tokens", p.day.active, crate::fmt::count(p.day.week[6].work()))),
+            Guest::Tortoise => long.map(|(_, r)| format!("{} has been running for over 24h", crate::fmt::trunc(&r.label, 24))),
+        };
+        let log = news.as_ref().and_then(|(who, project)| Some((project.clone(), words(*who)?)));
+        let next = Guest::BOTH.into_iter().find(|w| self.due[*w as usize].is_some()).filter(|w| self.free(i, *w));
+        if let Some(who) = next {
+            self.due[who as usize] = None;
+            self.act(who, i.t);
+            return Some(Note { text: passes(&words(who)?, who), secs: 5.0, log });
+        }
+        // news is told at once, whoever can come; a visit may still follow
+        let log = log?;
+        Some(Note { text: log.1.clone(), secs: 5.0, log: Some(log) })
+    }
+
+    /// May `who` set off now?
+    fn free(&self, i: &Tick, who: Guest) -> bool {
+        let busy = self.pass.is_some_and(|p| (0.0..DUR + REST).contains(&(i.t - p.t0)));
+        i.gate.seen && i.gate.moves() && i.t >= 2.0 && i.heat <= 2.0 && !i.flying && !busy && !self.shut[who as usize]
+    }
+}
+
+// ---------------------------------------------------------------- where they pass
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+enum Look {
+    Blocks,
+    Standard,
+    Hd,
+}
+
+/// What a stage depends on: the look, the canvas, the ground line, the horizon, the crown's left
+/// edge and the pills' height (px).
+#[derive(Clone, Copy, PartialEq, Debug)]
+struct Window {
+    look: Look,
+    w: i32,
+    h: i32,
+    gy: i32,
+    horizon: i32,
+    crown_x0: i32,
+    pill_h: i32,
+}
+
+/// Where one visitor passes in this window.
+#[derive(Clone, Copy, Debug)]
+struct Stage {
+    who: Guest,
+    look: Look,
+    x0: f32,
+    travel: f32,
+    /// the waterline: the first row its body does not reach
+    wl: i32,
+    /// rows of the map under it in mid-pass
+    sink: i32,
+    art: &'static [&'static str],
+    /// the bank's scale (0 = none)
+    k: f32,
+    /// its share of the width (against a shower's), and the rows nothing may leave
+    lane: (f32, f32),
+    top: i32,
+    foot: i32,
+    /// the eye's rows on the map
+    eye: (i32, i32),
+}
+impl Stage {
+    fn width(&self) -> i32 {
+        self.art[0].len() as i32
+    }
+    /// How far it rises out of the bank: the rows above the waterline in mid-pass.
+    fn up(&self) -> i32 {
+        self.art.len() as i32 - self.sink
+    }
+}
+
+/// The stage of `who`, or `None` when the window has no room. `near` and `far`: the top rows of
+/// the hills and of the far range at a column (HD has neither).
+fn stage(win: &Window, who: Guest, near: &dyn Fn(f32) -> f32, far: &dyn Fn(f32) -> f32) -> Option<Stage> {
+    let whale = who == Guest::Whale;
+    let (art, sink, most, k): (&'static [&'static str], i32, f32, f32) = match (win.look, who) {
+        (Look::Blocks, Guest::Whale) => (&art::WHALE_HB, 1, 44.0, 0.3),
+        (Look::Blocks, Guest::Tortoise) => (&art::TORT_HB, 0, 16.0, 0.0),
+        (Look::Standard, Guest::Whale) => (&art::WHALE_SD, 3, 88.0, 0.6),
+        (Look::Standard, Guest::Tortoise) => (&art::TORT_SD, 3, 24.0, 0.5),
+        (Look::Hd, Guest::Whale) => (&art::WHALE_HD, 5, 150.0, 1.0),
+        (Look::Hd, Guest::Tortoise) => (&art::TORT_HD, 5, 48.0, 0.9),
+    };
+    let hd = win.look == Look::Hd;
+    if !hd && win.gy < 28 {
+        return None;
+    }
+    let wf = win.w as f32;
+    let (a, b) = (0.18 * wf, (0.52 * wf).min(win.crown_x0 as f32 - 8.0));
+    let (lane, bw) = (b - a, art[0].len() as f32);
+    let (need, margin) = if hd { (8.0, 4.0) } else { (6.0, 2.0) };
+    if lane < bw + need {
+        return None;
+    }
+    let travel = (lane - bw - margin).clamp(0.0, most);
+    let x0 = a + (lane - bw - travel) / 2.0;
+    let up = art.len() as i32 - sink;
+    let fits = |wl: i32| wl - up > win.pill_h;
+    let over = |f: &dyn Fn(f32) -> f32, x0: f32, x1: f32| {
+        (x0.floor() as i32..=x1.ceil() as i32).map(|x| f(x as f32).round() as i32).fold((i32::MAX, i32::MIN), |m, y| (m.0.min(y), m.1.max(y)))
+    };
+    let wl = match (win.look, who) {
+        (Look::Hd, _) => (win.horizon + 7).min(win.gy - 36) - if whale { 0 } else { 6 },
+        // in half blocks it walks on the far range: a bank under its feet would be a tray
+        (Look::Blocks, Guest::Tortoise) => over(far, x0, x0 + travel + bw).1 + 1,
+        _ => {
+            let wl = (over(near, a, b).0 + 3).min(win.gy - 17);
+            if win.look == Look::Blocks && !fits(wl) { wl + 1 } else { wl }
+        }
+    };
+    if !fits(wl) {
+        return None;
+    }
+    let eyes = || art.iter().enumerate().filter(|(_, r)| r.contains('e')).map(|(y, _)| y as i32);
+    let eye = (eyes().min().unwrap_or(-1), eyes().max().unwrap_or(-1));
+    Some(Stage { who, look: win.look, x0, travel, wl, sink, art, k, lane: (a / wf, b / wf), top: win.pill_h, foot: win.gy - 1, eye })
+}
+
+// ---------------------------------------------------------------- a pass, second by second
+/// Where a visitor is `s` seconds into its pass.
+#[derive(Clone, Copy, PartialEq, Debug)]
+struct Pose {
+    s: f32,
+    /// its left edge, and the row of its map's top (px)
+    x: f32,
+    y: f32,
+    /// nose down per column, the tail's lift (at its tip) and the head's dip (px)
+    pitch: f32,
+    tail: f32,
+    head: f32,
+    blink: bool,
+    /// how far the bank has grown, 0..1
+    bank: f32,
+}
+
+/// 0..1 over `len` seconds at a steady speed, eased for 0.4 s at both ends.
+fn ramp(t: f32, len: f32) -> f32 {
+    const E: f32 = 0.4;
+    let (t, v) = (t.clamp(0.0, len), 1.0 / (len - E));
+    if t < E {
+        v * t * t / (2.0 * E)
+    } else if t > len - E {
+        1.0 - v * (len - t) * (len - t) / (2.0 * E)
+    } else {
+        v * (t - E / 2.0)
+    }
+}
+
+fn pose(s: f32, st: &Stage) -> Pose {
+    use std::f32::consts::PI;
+    let up = st.up() as f32;
+    let risen = ramp(s - 0.6, 3.0) - ramp(s - 7.4, 3.0);
+    let y = st.wl as f32 + 2.0 - risen * (up + 2.0);
+    let bank = motion::ease((s / 0.8).clamp(0.0, 1.0)) * motion::ease(((DUR as f32 - s) / 0.8).clamp(0.0, 1.0));
+    let still = Pose { s, x: st.x0, y, pitch: 0.0, tail: 0.0, head: 0.0, blink: (5.6..5.8).contains(&s), bank };
+    let px = match st.look {
+        Look::Blocks => 0.8,
+        Look::Standard => 1.2,
+        Look::Hd => 3.0,
+    };
+    match st.who {
+        Guest::Whale => {
+            let bow = |t: f32| (PI * (t / 3.0).clamp(0.0, 1.0)).sin();
+            Pose { x: st.x0 + st.travel * s / DUR as f32, pitch: 0.10 * (bow(s - 7.4) - bow(s - 0.6)), tail: px * (2.0 * PI * s / 2.2).sin(), ..still }
+        }
+        Guest::Tortoise => {
+            // ten steps: 0.77 s on its way, then it holds and bows its head
+            let (n, u) = ((s / 1.1).floor(), (s / 1.1).fract() * 1.1);
+            let dip = motion::ease(((u - 0.77) / 0.165).clamp(0.0, 1.0)) * motion::ease(((1.1 - u) / 0.165).clamp(0.0, 1.0));
+            Pose { x: st.x0 + st.travel * (n + motion::ease((u / 0.77).min(1.0))) / 10.0, head: dip * if st.look == Look::Hd { 2.0 } else { 1.0 }, ..still }
+        }
+    }
+}
+
+// ---------------------------------------------------------------- what they look like
+/// The map's colours by day, before any light: (char, colour, how much of the light it faces).
+const WHALE: &[(u8, u32, f32)] = &[
+    (b'o', 0x34425a, 0.3),
+    (b'd', 0x5d6f88, 0.35),
+    (b'm', 0x7689a1, 0.6),
+    (b'l', 0x98abbf, 0.85),
+    (b'h', 0xc6d4df, 1.0),
+    (b'b', 0xd8e2ea, 0.7),
+    (b's', 0xb4bfc9, 0.5),
+    (b'G', 0x8fa865, 0.9),
+    (b'g', 0x5c7748, 0.5),
+    (b'e', 0x1d2634, -1.0),
+    (b'w', 0xf4f7f8, -1.0),
+];
+const TORTOISE: &[(u8, u32, f32)] = &[
+    (b'o', 0x2e2a24, 0.3),
+    (b'd', 0x4f4335, 0.35),
+    (b'm', 0x6d5c46, 0.6),
+    (b'l', 0x8d7d66, 0.85),
+    (b'h', 0xae9b78, 1.0),
+    (b's', 0x6b7258, 0.5),
+    (b'S', 0x8b9270, 0.85),
+    (b'G', 0x7f9a58, 0.9),
+    (b'g', 0x55713f, 0.5),
+    (b't', 0x5b4632, 0.5),
+    (b'n', 0x37584a, 0.5),
+    (b'N', 0x57806a, 0.8),
+    (b'e', 0x1b1d18, -1.0),
+    (b'w', 0xf1f0e4, -1.0),
+];
+/// The bank of cloud in the standard looks: dark, mid, lit.
+const BANK: [u32; 3] = [0xbccbdf, 0xdbe5f0, 0xf5f8fc];
+
+/// The standard looks: how much of the horizon's haze a visitor takes, and the moonlight on it.
+const HAZE: f32 = 0.18;
+const MOON: Rgb = hex(0x9db2f2);
+
+/// One frame's colours, by map char, and the bank's.
+struct Tones {
+    c: [Rgb; 128],
+    bank: [Rgb; 3],
+}
+impl Tones {
+    /// `lit(colour, facing)`; a facing below 0 is the eye, which keeps its own colour.
+    fn new(who: Guest, bank: [Rgb; 3], lit: &dyn Fn(Rgb, f32) -> Rgb) -> Tones {
+        let mut c = [[0.0; 3]; 128];
+        for &(ch, base, face) in if who == Guest::Whale { WHALE } else { TORTOISE } {
+            c[ch as usize] = lit(hex(base), face);
+        }
+        Tones { c, bank }
+    }
+    fn standard(who: Guest, sc: &Scene) -> Tones {
+        let g = &sc.grade;
+        let flat = |c: Rgb| if sc.flat { land::snap256(c) } else { c };
+        // (dark lumps on a dark land at night: what faces up catches the moon)
+        let moon = |c: Rgb, face: f32| mix(c, MOON, 0.45 * g.night() * face);
+        let bank = [0, 1, 2].map(|k| flat(moon(g.g(hex(BANK[k]), HAZE), 0.4 + 0.4 * k as f32)));
+        let bank = if sc.flat { [bank[0], bank[1], flat(g.g([255.0; 3], 0.0))] } else { bank };
+        Tones::new(who, bank, &|c, face| flat(if face < 0.0 { g.g(c, 0.0) } else { moon(g.g(c, HAZE), face * face) }))
+    }
+    fn hd(who: Guest, sc: &HdScene) -> Tones {
+        let (l, m) = (sc.l, &sc.l.m);
+        let moon = if who == Guest::Tortoise { 0.3 * m.night } else { 0.0 };
+        let bank = [0.35, 0.75, 1.0].map(|k| mix(m.cloud_dark, m.cloud_lit, k));
+        Tones::new(who, bank, &|c, face| if face < 0.0 { c } else { mix(l.tone(c, face, Some(0.5)), m.key, moon * face * face) })
+    }
+}
+
+/// Paint a visitor at opacity `a`; the pixels written. All three looks (`cv.pa` keeps the mask).
+fn paint(cv: &mut Canvas, st: &Stage, p: &Pose, tones: &Tones, a: f32) -> usize {
+    let mut n = 0;
+    let (w, h) = (st.width(), st.art.len() as i32);
+    let x0 = p.x.round() as i32;
+    let skin = tones.c[if st.who == Guest::Whale { b'm' } else { b'S' } as usize];
+    mist(cv, st, tones, p.s, a, &mut n);
+    for col in 0..w {
+        let c = col as f32;
+        let tail = p.tail * (1.0 - c / (0.3 * w as f32)).max(0.0);
+        let head = p.head * ((c / w as f32 - 0.74) / 0.05).clamp(0.0, 1.0);
+        let top = (p.y + p.pitch * (c - w as f32 / 2.0) + tail + head).round() as i32;
+        for row in 0..h.min(st.wl - top) {
+            let ch = st.art[row as usize].as_bytes()[col as usize];
+            if ch == b'.' || top + row <= st.top {
+                continue;
+            }
+            let lid = p.blink && (ch == b'e' || ch == b'w');
+            let c = match lid {
+                true if row == (st.eye.0 + st.eye.1) / 2 => tones.c[b'o' as usize],
+                true => skin,
+                false => tones.c[ch as usize],
+            };
+            cv.pa((x0 + col) as f32, (top + row) as f32, c, a);
+            n += 1;
+        }
+    }
+    bank(cv, st, p, x0, tones, a, &mut n);
+    n
+}
+
+/// The bank of cloud over the waterline: round lobes with one light, merged tone by tone.
+fn bank(cv: &mut Canvas, st: &Stage, p: &Pose, x0: i32, tones: &Tones, a: f32, n: &mut usize) {
+    use crate::ui::hd::px::hs;
+    if p.bank <= 0.0 || st.k <= 0.0 {
+        return;
+    }
+    let (k, blocks) = (st.k, st.look == Look::Blocks);
+    let all = st.width() as f32 + 4.0 * k;
+    let mut lobes = [(0.0f32, 0.0f32, 0.0f32); 40];
+    let (mut m, mut x, mut i) = (0, k, 0.0);
+    while x < all && m < lobes.len() {
+        let e = (x.min(all - x) / (0.22 * all)).min(1.0);
+        let r = k * (2.6 + 5.2 * hs(i, 3.0)) * (0.45 + 0.55 * e);
+        // (half blocks: broken, or it is a tray)
+        if !blocks || hs(i, 9.0) >= 0.35 {
+            lobes[m] = (x0 as f32 + x - 2.0 * k, st.wl as f32 + 0.3 * r + 2.5 * k * hs(i, 5.0) * e, r * p.bank);
+            m += 1;
+        }
+        x += r * (0.8 + 0.5 * hs(i, 7.0));
+        i += 1.0;
+    }
+    let (y0, y1) = if blocks { (st.wl, st.wl + 1) } else { (st.top + 1, st.foot) };
+    // (its first specks come in softly)
+    let a = a * (p.bank * 3.0).min(1.0);
+    // each tone is a smaller round further toward the light: (up, left, size) in radii. All dark
+    // ones first, so the lobes merge into one bank with a scalloped light
+    const TONE: [(f32, f32, f32); 3] = [(0.0, 0.0, 1.0), (0.24, 0.14, 0.86), (0.46, 0.2, 0.54)];
+    for (tone, &(up, left, size)) in TONE.iter().enumerate().skip(blocks as usize) {
+        for &(lx, ly, lr) in &lobes[..m] {
+            let (up, left, size) = if tone == blocks as usize { TONE[0] } else { (up, left, size) };
+            let (cx, cy, r) = (lx - left * lr, ly - up * lr, size * lr);
+            for y in ((cy - r).floor() as i32).max(y0)..=((cy + r).ceil() as i32).min(y1) {
+                let half = |cy: f32, r: f32| (r * r - 1.2 * (y as f32 - cy).powi(2)).max(-1.0);
+                let (h, hl) = (half(cy, r), half(ly, lr));
+                if h < 0.0 || hl < 0.0 {
+                    continue;
+                }
+                let (h, hl) = (h.sqrt(), hl.sqrt());
+                for x in (cx - h).max(lx - hl).ceil() as i32..=(cx + h).min(lx + hl).floor() as i32 {
+                    cv.pa(x as f32, y as f32, tones.bank[tone], a);
+                    *n += 1;
+                }
+            }
+        }
+    }
+}
+
+/// The whale's breath: three puffs that stay where it let them go, and rise.
+fn mist(cv: &mut Canvas, st: &Stage, tones: &Tones, s: f32, a: f32, n: &mut usize) {
+    if st.who != Guest::Whale {
+        return;
+    }
+    let col = (0.72 * st.width() as f32) as i32;
+    let back = st.art.iter().position(|r| r.as_bytes()[col as usize] != b'.').unwrap_or(0) as f32;
+    let (rise, k) = match st.look {
+        Look::Hd => (8.0, 2.0),
+        Look::Standard => (4.0, 1.0),
+        Look::Blocks => (4.0, 0.0),
+    };
+    for t0 in [4.0f32, 4.5, 5.0] {
+        let u = s - t0;
+        if !(0.0..1.4).contains(&u) {
+            continue;
+        }
+        let fade = (u / 0.2).min((1.4 - u) / 0.5).min(1.0);
+        let r = k * (1.0 + 1.5 * u / 1.4);
+        let (cx, cy) = (pose(t0, st).x.round() + col as f32, (st.wl - st.up()) as f32 + back - 1.0 - rise * u);
+        let ri = r.ceil() as i32;
+        for dy in -ri..=ri {
+            for dx in -ri..=ri {
+                let y = cy.round() as i32 + dy;
+                if (dx * dx + dy * dy) as f32 <= r * r + 0.3 && y > st.top {
+                    cv.pa(cx + dx as f32, y as f32, tones.bank[2], 0.7 * fade * a);
+                    *n += 1;
+                }
+            }
+        }
+    }
+}
+
+// ---------------------------------------------------------------- the two painters
+impl Visitors {
+    /// Bookkeeping before a draw: this window's stages, who has room, and who to paint, where and
+    /// how strongly. `wet`: the columns a shower takes, as shares of the width.
+    fn cue(&mut self, win: Window, t: f64, heat: f32, g: &Gate, wet: Option<(f32, f32)>, hills: [&dyn Fn(f32) -> f32; 2]) -> Option<(Stage, Pose, f32)> {
+        #[cfg(test)]
+        {
+            (self.touched, self.at) = (0, None);
+        }
+        if g.past.is_some() || g.works || g.still {
+            return None;
+        }
+        if g.calm {
+            self.pass = None;
+        }
+        let on = self.on_stage(t);
+        // (the crown grows with the disk: a pass under way keeps the lane it began in)
+        let same = |k: &Window| if on.is_some() { Window { crown_x0: win.crown_x0, ..*k } == win } else { *k == win };
+        if !self.stages.as_ref().is_some_and(|s| same(&s.0)) {
+            self.stages = Some((win, Guest::BOTH.map(|who| stage(&win, who, hills[0], hills[1]))));
+        }
+        let stages = &self.stages.as_ref()?.1;
+        let rained = |st: &Stage| wet.is_some_and(|w| w.0 < st.lane.1 && w.1 > st.lane.0);
+        for who in Guest::BOTH {
+            self.shut[who as usize] = stages[who as usize].as_ref().is_none_or(rained);
+        }
+        let (who, s) = on?;
+        let st = stages[who as usize]?;
+        let a = self.dim.step(!rained(&st), t, 0.6, 0.6) * (1.0 - (heat - 2.0).clamp(0.0, 1.0));
+        (a > 0.0).then(|| (st, pose(s, &st), a))
+    }
+
+    /// The standard looks: in the sky, with the land's mask in (behind the hills).
+    pub fn draw(&mut self, cv: &mut Canvas, sc: &Scene, g: &Gate, wet: Option<(f32, f32)>) {
+        let look = if cv.pxc == 1 { Look::Blocks } else { Look::Standard };
+        let land = sc.land;
+        let win = Window { look, w: cv.w, h: cv.h, gy: sc.gy, horizon: land.horizon, crown_x0: sc.tree.crown_x0() as i32, pill_h: 2 * cv.pyr };
+        let near = |x: f32| land.hills.iter().map(|h| h.top(x, land.k)).fold(sc.gy as f32, f32::min);
+        let far = |x: f32| land.far_top(x);
+        let Some((st, p, a)) = self.cue(win, sc.si.t, sc.si.heat, g, wet, [&near, &far]) else { return };
+        // on the far range: behind the whole land
+        let lvl = cv.mask_lvl;
+        if look == Look::Blocks && st.who == Guest::Tortoise {
+            cv.mask_lvl = 1;
+        }
+        let _n = paint(cv, &st, &p, &Tones::standard(st.who, sc), a);
+        cv.mask_lvl = lvl;
+        #[cfg(test)]
+        {
+            (self.touched, self.at) = (_n, Some((p.x, p.y)));
+        }
+    }
+
+    pub fn draw_hd(&mut self, cv: &mut Canvas, sc: &HdScene, g: &Gate, wet: Option<(f32, f32)>) {
+        let geo = &sc.layer.geo;
+        let win = Window { look: Look::Hd, w: cv.w, h: cv.h, gy: geo.gy, horizon: geo.horizon, crown_x0: geo.cx0 as i32, pill_h: 2 * cv.pyr };
+        let none = |_: f32| 0.0;
+        let Some((st, p, a)) = self.cue(win, sc.si.t, sc.si.heat, g, wet, [&none, &none]) else { return };
+        let _n = paint(cv, &st, &p, &Tones::hd(st.who, sc), a);
+        #[cfg(test)]
+        {
+            (self.touched, self.at) = (_n, Some((p.x, p.y)));
+        }
+    }
 }

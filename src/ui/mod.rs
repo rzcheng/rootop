@@ -1109,7 +1109,7 @@ impl App {
             self.flash("burst budget reached: end state drawn directly");
         }
         let ok = self.burst_ok();
-        match k % 7 {
+        match k % 9 {
             0 => {
                 if ok {
                     self.garden.ev_plant(&sp.key, sp.x, t);
@@ -1152,6 +1152,12 @@ impl App {
                 }
                 self.demo.insert(sp.key.clone(), (St::Dead, t + 30.0));
                 self.flash("demo: run wilted");
+            }
+            v @ (7 | 8) => {
+                use extras::visitors::Guest;
+                let who = if v == 7 { Guest::Whale } else { Guest::Tortoise };
+                self.garden.extras.visitors.act(who, t);
+                self.flash(&format!("demo: {}", who.name()));
             }
             _ => {
                 let beds = self.beds.clone();
