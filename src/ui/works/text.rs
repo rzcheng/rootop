@@ -1,6 +1,8 @@
-//! Below 120×40: the board's answers as plain text. Who needs you (numbered, with the ask), then
-//! everyone else, a line each where there is room (what is wrong or what they do now, for how long,
-//! their context), else the quiet problems and a dot per agent by project; the machine and today.
+//! Where not even a small window's rooms fit, or there are no graphics to draw them with, below
+//! 120×38: the board's answers as plain text. Who needs you (numbered, with the ask), then everyone
+//! else, a line each (what is wrong or what they do now, for how long, their context), as many as
+//! there is height for; where a line would say nothing, the quiet problems and a dot per agent by
+//! project; the machine and today.
 
 use super::board::{self, Board, Doing, Prob, Wait};
 use super::draw::{self, AMBER, CHALK, CRASH_T, DIM, FAINT, LIMIT_T, PAGE, PROB_T, SEC, TXT, age_c};
@@ -28,6 +30,8 @@ pub struct Text<'a> {
     pub focus: Option<&'a str>,
     /// the picked one's resume command was just copied
     pub copied: bool,
+    /// a graphics terminal: a little more room shows the rooms
+    pub graphics: bool,
     /// why nobody is here (see `super::quiet`)
     pub quiet: &'a str,
 }
@@ -128,9 +132,19 @@ pub fn draw(p: &mut Pen, f: &Text) -> Vec<(Rect, usize)> {
             }
         }
     }
-    // everyone else, a line each, if they all fit
-    let rest: Vec<usize> = board::listed(b, f.focus).into_iter().filter(|q| q.1.is_none()).map(|q| q.0).collect();
-    let lines = w >= 60 && !rest.is_empty() && y + 2 + rest.len() as u16 + pick + 1 < bot;
+    // everyone else, a line each: as many as there is height for, the picked one always among them
+    let mut rest: Vec<usize> = board::listed(b, f.focus).into_iter().filter(|q| q.1.is_none()).map(|q| q.0).collect();
+    let all = y + 2 + rest.len() as u16 + pick + 1 < bot;
+    // (under twenty rows the machine and today make way for them)
+    let foot = if h >= 20 { 4 } else { 0 };
+    let room = if all { rest.len() } else { (bot + (bot < h) as u16).saturating_sub(y + 3 + pick + foot) as usize };
+    let lines = w >= 40 && !rest.is_empty() && room >= 1;
+    let hid = if lines { rest.len().saturating_sub(room) } else { 0 };
+    if hid > 0 {
+        let at = rest.iter().position(|&i| f.sel == Some(i)).unwrap_or(0);
+        rest.rotate_left((at + 1).saturating_sub(room));
+        rest.truncate(room);
+    }
     if lines {
         y += 1;
         label(p, y, "AGENTS", SEC);
@@ -138,6 +152,10 @@ pub fn draw(p: &mut Pen, f: &Text) -> Vec<(Rect, usize)> {
         for &i in &rest {
             agent_line(p, f, i, y, w);
             hits.push((Rect { x: p.area.x, y: p.area.y + y, width: w, height: 1 }, i));
+            y += 1;
+        }
+        if hid > 0 {
+            p.put_bg(6, y, &format!("+{hid} more · ↑↓"), DIM, PAGE, false);
             y += 1;
         }
     }
@@ -272,8 +290,9 @@ pub fn draw(p: &mut Pen, f: &Text) -> Vec<(Rect, usize)> {
             p.put_bg(LX, y, &draw::pad(&today, w.saturating_sub(LX + 1) as usize), TXT, PAGE, false);
         }
     }
-    if bot < h {
-        p.put_bg(1, h - 1, &draw::pad("make the window bigger for the Rootworks (120x38 or more)", w.saturating_sub(2) as usize), FAINT, PAGE, false);
+    if bot < h && y < h - 1 {
+        let s = if f.graphics { "rooms from 80x14, 51x24 or 40x33" } else { "make the window bigger for the board (120x38 or more)" };
+        p.put_bg(1, h - 1, &draw::pad(s, w.saturating_sub(2) as usize), FAINT, PAGE, false);
     }
     hits
 }
@@ -290,13 +309,14 @@ fn agent_line(p: &mut Pen, f: &Text, i: usize, y: u16, w: u16) {
     p.put_bg(0, y, &" ".repeat(w as usize), TXT, bg, false);
     p.put_bg(1, y, "▌", hue, bg, false);
     p.put_bg(4, y, "•", lamp, bg, false);
-    let (nw, pw) = if w >= 96 { (44usize, 13usize) } else { (28, 0) };
+    let (nw, pw) = if w >= 96 { (44usize, 13usize) } else { ((w as usize).saturating_sub(35).clamp(9, 28), 0) };
     let mut x = p.put_bg(6, y, &draw::pad(&draw::terse(&a.name), nw), tc, bg, false) + 1;
     if pw > 0 {
         x = p.put_bg(x, y, &draw::pad(&a.project, pw), dc, bg, false) + 1;
     }
-    p.put_bg(x, y, &draw::pad(&board::now_at(a), 14), c, bg, false);
     let ages = board::age(board::now_for(a, f.now));
+    let room = w.saturating_sub(x + 9 + ages.chars().count() as u16).min(16);
+    p.put_bg(x, y, &draw::pad(&board::now_at(a), room as usize), c, bg, false);
     p.put_bg(w - 8 - ages.chars().count() as u16, y, &ages, fc, bg, false);
     if let Some(q) = a.ctx {
         let s = format!("{:.0}%", q * 100.0);

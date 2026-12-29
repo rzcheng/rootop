@@ -76,7 +76,7 @@ fn frame_text(buf: &Buffer, v: &View) -> String {
 
 /// (name, size, graphics, hd, keys)
 type Case = (&'static str, (u16, u16), bool, bool, &'static str);
-const CASES: [Case; 12] = [
+const CASES: [Case; 14] = [
     ("full-200x53", (200, 53), true, false, ""),
     ("full-200x53-hd", (200, 53), true, true, ""),
     ("full-200x53-cells", (200, 53), false, false, ""),
@@ -88,6 +88,8 @@ const CASES: [Case; 12] = [
     ("mid-120x38", (120, 38), true, false, ""),
     ("mid-120x38-hd-focus", (120, 38), true, true, "rrrr"),
     ("mid-120x38-cells-focus", (120, 38), false, false, "1"),
+    ("small-80x22", (80, 22), true, false, ""),
+    ("small-60x48-hd-focus", (60, 48), true, true, "1"),
     ("text-80x22", (80, 22), false, false, "1"),
 ];
 
@@ -1748,3 +1750,6 @@ fn the_picked_and_the_waiting_are_named() {
         }
     }
 }
+
+#[path = "small_tests.rs"]
+mod small;

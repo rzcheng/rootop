@@ -516,7 +516,7 @@ pub fn draw(p: &mut Pen, px: &mut Px, f: &Frame, live: &rw::Live, tags: &mut Tag
 
     // work the places out again when anything they come from has changed
     let mut key = std::collections::hash_map::DefaultHasher::new();
-    (w, h, &live.keep, &seen).hash(&mut key);
+    (w, h, &live.keep, &seen, f.over).hash(&mut key);
     who.iter().for_each(|q| (&q.id, q.x, q.y, q.room, q.worth.to_bits(), &f.b.agents[q.i].name).hash(&mut key));
     let key = key.finish() | 1;
     let dt = tags.t.map_or(f64::INFINITY, |t| f.t - t);
@@ -528,7 +528,8 @@ pub fn draw(p: &mut Pen, px: &mut Px, f: &Frame, live: &rw::Live, tags: &mut Tag
         for q in &mut who {
             let (a, picked) = (&f.b.agents[q.i], q.worth >= PICKED);
             // (an id alone is only written if it is picked: else it is a head no other's may hang over)
-            if picked || has_name(a) {
+            // (a small window's card says it already)
+            if if picked { !f.snug } else { has_name(a) } {
                 q.names = names(a, picked);
             }
         }
@@ -540,6 +541,7 @@ pub fn draw(p: &mut Pen, px: &mut Px, f: &Frame, live: &rw::Live, tags: &mut Tag
             map.mark([x0 + 1, y0 - 3, x1 - 1, y0], CORDS);
         }
         live.glass.iter().for_each(|g| map.mark(*g, VIEW));
+        f.over.iter().for_each(|r| map.mark(super::plaques::px_of(r), NEVER));
         for &(x, y, hw, tall, top) in &seen {
             // the face (lying down, all of it), and what is held up
             let lies = tall < 14;

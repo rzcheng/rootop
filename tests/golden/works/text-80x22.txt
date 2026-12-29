@@ -8,15 +8,15 @@
  ▌5 ? Cache tokenizer      demo-lab    run python train.py --lr 3e-4         6s  │bde1bcc6c3429c41
   +1 more · oldest 1m  │e61007a17cceff97
   │df5aa02f3671ac05
- QUIET    Write the ablation table quiet 6m  │a705372c37b6bfa8
-          Fix date formatting rate limited 4pm  │3cd2e546c847860d
-          Add API reference pages ✗ crashed 2m  │3b58ea5d1233e0f9
-  │df5aa02f3671ac05
- AGENTS  ▌api-server  ● ● ● ● ● ● ●  │7742252d69825ade
-         ▌demo-lab    ● ● ● ● ● ● ○ ● ● ●  │843ffa502ad88af4
-         ▌web-app     ● ● ● ● ● ● ● ●  │8ae156b6b22d8735
-         ▌docs-site   ○ ● ● ● ●  │86cd6ee2265f918b
+ AGENTS  │72122ee1f284960b
+ ▌  • Write ablation table         quiet                              6m    49%  │639e4fb964fc43f2
+ ▌  • Fix date formatting          limited till 4pm                  16m    12%  │85efb985ebc240b6
+ ▌  • Add API reference pages      crashed                            2m    29%  │5aa91d83f44886a5
+ ▌  • Paginate orders query        thinking                           2m    75%  │3f0afc935fde9391
+      +20 more · ↑↓  │9f47f6297697331f
  ▸ Split the user service  asks 1m  ctx 78%  api-server  ≈$6.30  │8e949a5ac6156f2c
    fetch docs.example.com                                         y copy resume  │e115a405f08033d5
+  │df5aa02f3671ac05
+ MACHINE  cpu 47% · mem 24.1/36G · swap 1.2G · load 5.2  │362187e9fd990ca6
  TODAY    17.5M tokens · ≈$104 · ≈$25.44/h  │45645388a59e9e6c
- make the window bigger for the Rootworks (120x38 or more)  │99ebb9a74e9aa445
+ make the window bigger for the board (120x38 or more)  │99ebb9a74e9aa445

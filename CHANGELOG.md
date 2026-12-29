@@ -1,5 +1,10 @@
 # Changelog
 
+## Unreleased
+
+- **The Works in small windows:** in graphics terminals under 120x38 it now shows its rooms, where it was a page of text. 80x24 has six rooms, a half screen or a tall narrow pane six to nine, and the smallest pictures are 80x14, 51x24 and 40x33. The sky, the side list and the machine make way before any room does. One plank says how many agents don't fit, and `o` lists them all. From 120x38 up nothing changed.
+- **Its text page**, for anything smaller and for terminals without graphics, has a line for each agent that fits and says how many more there are. Before, a small window often had only a dot for each.
+
 ## 0.7.1
 
 - **Any number of cores:** machines with more cores than fit show them all. Neighbours share a kiln in the Works or a meter in the Machine view, which burns with their mean. It says how many share it where there is room, and pointing at a kiln tells which cores. Before, the ones that didn't fit were left out.

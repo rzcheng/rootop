@@ -288,12 +288,12 @@ impl Live {
             if let Some((b, _)) = self.ground.boards.iter().find(|b| b.0.r == q.r) { let [x0, y0, x1, y1] = b.rect(); v.push((Thing::Room(i), (x0, y0, x1, y1))); }
             if q.r == R::Lounge { v.push((Thing::Spring, (q.x0 + 3, q.fy + WATER.0, q.x1 - 3, q.fy + WATER.2 + 1))); }
         }
-        for (i, kn) in kilns(rw, self.cores.iter().copied()).iter().enumerate() { v.push((Thing::Kiln(i), (kn.x, kn.top, kn.x + kn.w, kn.foot + 5))); }
+        if rw.mech { for (i, kn) in kilns(rw, self.cores.iter().copied()).iter().enumerate() { v.push((Thing::Kiln(i), (kn.x, kn.top, kn.x + kn.w, kn.foot + 5))); }
         let (x0, x1, y0, y1) = cistern(rw); v.push((Thing::Cistern, (x0 - 2, y0 - 2, x1 + 2, y1 + 6)));
-        let (x0, x1) = gem_at(rw); v.push((Thing::Gems, (x0, gem_top(rw), x1, hearth(rw) + 5)));
-        let s = still_at(rw); for h in 0..24 { let x = s.x + h as i32 * s.pitch; v.push((Thing::Hour(h), (x, s.top, x + s.pitch, s.foot + 2))); }
-        v.push((Thing::Flask, ((s.f.0 - s.r.0) as i32, (s.f.1 - s.r.1) as i32 - 3, (s.f.0 + s.r.0) as i32 + 1, (s.f.1 + s.r.1) as i32 + 1)));
-        let y = Sc::vein_y(rw); v.push((Thing::Vein, (4, y - 2, rw.vault.0, y + 6)));
+        let (x0, x1) = gem_at(rw); v.push((Thing::Gems, (x0, gem_top(rw), x1, hearth(rw) + 5))); }
+        if rw.still { let s = still_at(rw); for h in 0..24 { let x = s.x + h as i32 * s.pitch; v.push((Thing::Hour(h), (x, s.top, x + s.pitch, s.foot + 2))); }
+        v.push((Thing::Flask, ((s.f.0 - s.r.0) as i32, (s.f.1 - s.r.1) as i32 - 3, (s.f.0 + s.r.0) as i32 + 1, (s.f.1 + s.r.1) as i32 + 1))); }
+        if rw.vein { let y = Sc::vein_y(rw); v.push((Thing::Vein, (4, y - 2, rw.vault.0, y + 6))); }
         v
     }
     /// What is at (x, y) (std px of the scene).

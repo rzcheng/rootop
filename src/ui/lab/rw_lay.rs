@@ -137,7 +137,7 @@ struct Rm4 { r: R, name: &'static str, x0: i32, x1: i32, ceil: i32, fy: i32, spo
 #[derive(Clone)]
 struct Shaft { x: i32, top: i32, bot: i32, k: Ek }
 #[derive(Clone)]
-struct Rw { w: i32, h: i32, crust: i32, gy: i32, tiers: Vec<(i32, i32)>, rooms: Vec<Rm4>, vault: (i32, i32, i32, i32), boil: (i32, i32, i32, i32), shafts: Vec<Shaft>, hatch: i32, trunk: i32, vent: i32, scope: i32, z: Sz4, /** the live scene: rooms across the whole underground, no board in it */ open: bool, /** where the boiler line ends and the flask begins */ gx: i32 }
+struct Rw { w: i32, h: i32, crust: i32, gy: i32, tiers: Vec<(i32, i32)>, rooms: Vec<Rm4>, vault: (i32, i32, i32, i32), boil: (i32, i32, i32, i32), shafts: Vec<Shaft>, hatch: i32, trunk: i32, vent: i32, scope: i32, z: Sz4, /** the live scene: rooms across the whole underground, no board in it */ open: bool, /** where the boiler line ends and the flask begins */ gx: i32, /** what a small window goes without: the machine under the rooms, its still, the memory vein */ mech: bool, still: bool, vein: bool }
 #[derive(Clone, Copy, PartialEq, Debug)]
 enum Sz4 { Full, Mid }
 fn sp(xs: &[i32], fy: i32) -> Vec<(i32, i32)> { xs.iter().map(|&x| (x, fy)).collect() }
@@ -179,7 +179,7 @@ fn rw_full(gy: i32) -> Rw {
         ],
         vault: (292, 56, 400, 185), boil: (0, 185, 400, 208),
         shafts: vec![Shaft { x: 100, top: a.1, bot: b.1, k: Ek::Climb }, Shaft { x: 282, top: a.1, bot: b.1, k: Ek::Pole }, Shaft { x: 198, top: b.1, bot: c.1, k: Ek::Climb }, Shaft { x: 8, top: b.1, bot: c.1, k: Ek::Pole }],
-        hatch: 22, trunk: 364, vent: 246, scope: 111, z: Sz4::Full, open: false, gx: 292 }
+        hatch: 22, trunk: 364, vent: 246, scope: 111, z: Sz4::Full, open: false, gx: 292, mech: true, still: true, vein: true }
 }
 /// 120x40: two tiers, the rooms merged
 fn rw_mid(gy: i32) -> Rw {
@@ -194,7 +194,7 @@ fn rw_mid(gy: i32) -> Rw {
         ],
         vault: (152, 46, 240, 128), boil: (0, 128, 240, 148),
         shafts: vec![Shaft { x: 92, top: a.1, bot: b.1, k: Ek::Climb }, Shaft { x: 144, top: a.1, bot: b.1, k: Ek::Pole }],
-        hatch: 12, trunk: 214, vent: 120, scope: 0, z: Sz4::Mid, open: false, gx: 152 }
+        hatch: 12, trunk: 214, vent: 120, scope: 0, z: Sz4::Mid, open: false, gx: 152, mech: true, still: true, vein: true }
 }
 /// The seats of a room `w` px wide in the open plan, from its left wall: the same
 /// stagings as the design's, less what a narrower room has no space for.
@@ -263,7 +263,7 @@ fn rw_open(w: i32, h: i32, crust: i32, n: i32, band: i32) -> Rw {
             rooms.push(rm4(r, name, x0, x1, tiers[ti], &seats)); x0 = x1;
         } }
     let shafts = shafts.iter().enumerate().map(|(i, &(x, k))| Shaft { x, top: tiers[i].1, bot: tiers[i + 1].1, k }).collect();
-    Rw { w, h, crust, gy: crust + 4, tiers, rooms, vault: (w - 6, crust, w, crust), boil, shafts, hatch: 12, trunk: w - 26, vent: 0, scope, z: Sz4::Mid, open: true, gx: if wide { w * 13 / 20 / 2 * 2 } else { (152 + e / 4) / 2 * 2 } }
+    Rw { w, h, crust, gy: crust + 4, tiers, rooms, vault: (w - 6, crust, w, crust), boil, shafts, hatch: 12, trunk: w - 26, vent: 0, scope, z: Sz4::Mid, open: true, gx: if wide { w * 13 / 20 / 2 * 2 } else { (152 + e / 4) / 2 * 2 }, mech: true, still: true, vein: true }
 }
 /// where a room's work goes when the layout has merged it
 fn rmap(z: Sz4, r: R) -> R { match z { Sz4::Full => r, Sz4::Mid => match r { R::Press | R::Engine | R::Meet | R::Shop => R::Shop, R::Web | R::Study => R::Study, R::Dorm | R::Lounge => R::Lounge, x => x } } }
@@ -271,7 +271,7 @@ impl Rw {
     /// how far right the rooms go
     fn rooms_x1(&self) -> i32 { self.rooms.iter().map(|q| q.x1).max().unwrap_or(0).max(self.vault.0) }
     /// the room a kind of work goes to here
-    fn map(&self, r: R) -> R { if self.room(r).is_some() { r } else { rmap(self.z, r) } }
+    fn map(&self, r: R) -> R { if self.room(r).is_some() { return r; } let m = rmap(self.z, r); if self.room(m).is_none() && m == R::Study { R::Shop } else { m } }
     fn room(&self, r: R) -> Option<&Rm4> { self.rooms.iter().find(|q| q.r == r) }
     fn world(&self) -> World {
         let mut w = World::small(10.0, 10.0);

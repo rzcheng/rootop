@@ -84,6 +84,8 @@ pub(crate) struct LiveSize {
     pub crust: i32,
     /// how high the machine under the rooms is (standard px): taller where the sky has rows to spare
     band: i32,
+    /// a small window's rooms (`rw_snug`), how many; 0: the layouts of 120x38 and up
+    snug: usize,
 }
 
 impl LiveSize {
@@ -95,14 +97,31 @@ impl LiveSize {
     /// strip `h` px tall.
     pub fn fit(cols: i32, rows: i32, ground: impl Fn(i32) -> i32) -> Option<LiveSize> {
         if cols < Self::MIN.0 || rows < Self::MIN.1 {
-            return None;
+            return Self::snug(cols, rows, ground);
         }
         // the soil over the rooms (the memory pipe), the floors, the boiler line
         let sky = |n: i32, band: i32| (1..rows).rev().find(|&g| ground(g * 4) + 12 + n * 37 + band <= rows * 4).unwrap_or(1);
         let floors = if cols * 2 < WIDE && sky(3, 20) >= 12 { 3 } else { 2 };
         let band = 20 + 4 * ((sky(floors, 20) - 16) / 3).clamp(0, 3);
         let sky = sky(floors, band);
-        Some(LiveSize { cols, rows, floors, sky, crust: ground(sky * 4), band })
+        Some(LiveSize { cols, rows, floors, sky, crust: ground(sky * 4), band, snug: 0 })
+    }
+    /// The scene in a smaller window: as many rooms as fit; then, with what is left, the machine
+    /// under them; then the garden, or a strip of sky where there is no height for one. None: too
+    /// small for rooms that say anything.
+    fn snug(cols: i32, rows: i32, ground: impl Fn(i32) -> i32) -> Option<LiveSize> {
+        let (n, floors) = snug_fit(cols * 2, rows * 4)?;
+        let left = rows * 4 - floors * FLOOR;
+        let band = if left >= BAND + SOIL { BAND } else { 0 };
+        let left = left - band;
+        // (the garden needs six rows, and soil under it for its roots)
+        let sky = (6..rows).rev().find(|&g| ground(g * 4) + 12 <= left).unwrap_or(0);
+        let crust = if sky > 0 { ground(sky * 4) } else { Some(left - 12).filter(|&c| c >= 4).unwrap_or(0) };
+        Some(LiveSize { cols, rows, floors, sky, crust, band, snug: n })
+    }
+    /// Whether this is a small window's scene, where only the rooms are sure of their place.
+    pub fn is_snug(self) -> bool {
+        self.snug > 0
     }
     /// The scene's size in cells.
     pub fn cells(self) -> (i32, i32) {
@@ -142,6 +161,9 @@ impl LiveSize {
 
 fn rw_of(z: LiveSize) -> Rw {
     let (w, h) = (z.cols * 2, z.rows * 4);
+    if z.snug > 0 {
+        return rw_snug(w, h, z.crust, z.snug, z.floors, z.band);
+    }
     let top = h - z.band - z.floors * 37;
     rw_open(w, h, z.crust.min(top - 10), z.floors, z.band)
 }
@@ -635,7 +657,7 @@ pub(crate) fn live_frame(l: &mut Live, z: LiveSize, k: i32, agents: &[LiveAg], m
         let rw = rw_of(z);
         // (the same set of rooms, only moved: everyone keeps their seat, carried with the rooms;
         // a different set starts the world over)
-        let carry = l.sim.is_some() && l.rw.as_ref().is_some_and(|o| o.z == rw.z && o.open == rw.open && o.rooms.len() == rw.rooms.len());
+        let carry = l.sim.is_some() && l.rw.as_ref().is_some_and(|o| o.z == rw.z && o.open == rw.open && o.rooms.iter().map(|q| q.r).eq(rw.rooms.iter().map(|q| q.r)));
         l.rw = Some(rw);
         l.hearths(fam);
         l.ground = Ground::paint(l.rw.as_ref().unwrap(), z, k, &l.cores);
@@ -760,7 +782,11 @@ pub(crate) fn live_frame(l: &mut Live, z: LiveSize, k: i32, agents: &[LiveAg], m
     let w = s.cv.w as usize;
     let crust = (rw.crust * k) as usize;
     s.cv.px[(garden.h.max(0) as usize).min(crust) * w..crust * w].iter_mut().for_each(|p| *p = [0.0; 3]);
-    paste(&mut s, garden, 0);
+    if z.sky > 0 {
+        paste(&mut s, garden, 0);
+    } else {
+        bare_sky(&mut s.cv, rw.crust * k, hour, l.heat.0);
+    }
     let ats: Vec<At> = (0..ags.len()).map(|i| sim.at(i, t)).collect();
     let (mut ask, mut turn, mut subs) = (0, 0, 0u16);
     for (i, a) in ats.iter().enumerate() {
@@ -1195,8 +1221,15 @@ impl Ground {
                 let p = &mut cv.px[i as usize]; let t = [gc[0] * shade, gc[1] * shade, gc[2] * shade];
                 *p = [p[0] + (t[0] - p[0]) * 0.6, p[1] + (t[1] - p[1]) * 0.6, p[2] + (t[2] - p[2]) * 0.6];
             }
+        } else {
+            // (no garden over it: its own green, by the light of the hour)
+            let t = soil_tint(hour);
+            for &(i, _) in &self.turf {
+                let p = &mut cv.px[i as usize];
+                *p = [p[0] * t[0], p[1] * t[1], p[2] * t[2]];
+            }
         }
-        let _ = (k, hour);
+        let _ = k;
     }
     /// The sky and the fire on the ground between the rooms (the soil band, the frames, beams and
     /// shafts), at the end of the frame, over the pipes and roots: `tint` multiplied in, fading
@@ -1675,6 +1708,67 @@ mod open_tests {
                     }
                     assert!(w.spots.values().all(|n| seen.contains(n)), "{at}: a seat no one can walk to");
                 }
+            }
+        }
+    }
+
+    /// A small window's rooms: at every size under 120x35, side by side with no gap and as many as
+    /// a smaller window has; each at least as wide as its furniture, every seat inside it and clear
+    /// of its neighbours; a way from the hatch to each; and soil over them.
+    #[test]
+    fn small_rooms_hold_at_every_size() {
+        let ground = |h: i32| crate::ui::works::garden_ground(h, true, 1) + 1;
+        let fit = |c, r| LiveSize::fit(c, r, ground);
+        for cols in 28..=200 {
+            for rows in 4..100 {
+                let Some(z) = fit(cols, rows) else {
+                    assert!(cols < 79 || rows < 11, "{cols}x{rows}: no rooms");
+                    continue;
+                };
+                if !z.is_snug() {
+                    assert!(cols >= 120 && rows >= 35, "{cols}x{rows}");
+                    continue;
+                }
+                let at = format!("{cols}x{rows}");
+                for less in [fit(cols - 1, rows), fit(cols, rows - 1)].into_iter().flatten() {
+                    assert!(less.snug <= z.snug, "{at}: fewer rooms than in a smaller window");
+                }
+                let rw = rw_of(z);
+                assert_eq!(rw.rooms.len(), z.snug, "{at}");
+                assert_eq!(rw.rooms[0].r, R::Front, "{at}: the porch is top left");
+                assert!(rw.tiers[0].0 - rw.crust >= 5, "{at}: no soil over the rooms");
+                for t in &rw.tiers {
+                    let mut x = 0;
+                    for q in rw.rooms.iter().filter(|q| q.fy == t.1) {
+                        assert_eq!(q.x0, x, "{at}: a gap before the {}", q.name);
+                        x = q.x1;
+                        assert!(q.x1 - q.x0 >= snug_wide(q.r).0, "{at}: the {} is {} px wide", q.name, q.x1 - q.x0);
+                        for (i, s) in q.spots.iter().enumerate() {
+                            assert!(s.0 >= q.x0 + 5 && s.0 <= q.x1 - 5, "{at}: {} seat {i} at {} in {}..{}", q.name, s.0, q.x0, q.x1);
+                            for (j, o) in q.spots.iter().enumerate().skip(i + 1) {
+                                let bunks = matches!(q.kinds[i], Seat::Bunk(_)) && q.kinds[i] != q.kinds[j];
+                                let hall = q.kinds[i] == Seat::Hall || q.kinds[j] == Seat::Hall;
+                                assert!(bunks || hall || s.1 != o.1 || (s.0 - o.0).abs() >= 12, "{at}: {} seats {i} and {j}", q.name);
+                            }
+                        }
+                    }
+                    assert_eq!(x, rw.w, "{at}: the floor stops short");
+                }
+                assert_eq!(rw.shafts.len() + 1, rw.tiers.len(), "{at}: a ladder between every two floors");
+                let w = rw.world();
+                let mut seen = vec![w.gate];
+                let mut k = 0;
+                while k < seen.len() {
+                    let a = seen[k];
+                    for e in &w.e {
+                        let to = if e.0 == a { e.1 } else if e.1 == a && !e.3 { e.0 } else { continue };
+                        if !seen.contains(&to) {
+                            seen.push(to);
+                        }
+                    }
+                    k += 1;
+                }
+                assert!(w.spots.values().all(|n| seen.contains(n)), "{at}: a seat no one can walk to");
             }
         }
     }

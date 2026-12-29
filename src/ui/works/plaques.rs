@@ -94,9 +94,14 @@ pub type Dear = ([i32; 4], f32);
 /// as dear as someone's face: more than any way round it
 pub const FACE: f32 = 2000.0;
 
+/// Whether two places (standard px) overlap.
+pub fn meet(a: [i32; 4], r: [i32; 4]) -> bool {
+    a[0] < r[2] && r[0] < a[2] && a[1] < r[3] && r[1] < a[3]
+}
+
 /// What a board on `r` (standard px) would hide.
 fn hides(dear: &[Dear], r: [i32; 4]) -> f32 {
-    dear.iter().filter(|(a, _)| a[0] < r[2] && r[0] < a[2] && a[1] < r[3] && r[1] < a[3]).map(|a| a.1).sum()
+    dear.iter().filter(|(a, _)| meet(*a, r)).map(|a| a.1).sum()
 }
 
 /// The standard px of some cells of the scene.
@@ -106,7 +111,7 @@ pub fn px_of(r: &Rect) -> [i32; 4] {
 
 /// Where a board of `bw` x `bh` cells hides the least of what is `dear`, in a picture of `w` x `h`;
 /// `far`: how far a place is from where it would rather be. With what that costs.
-fn least((bw, bh): (u16, u16), (w, h): (u16, u16), dear: &[Dear], far: impl Fn(u16, u16) -> f32) -> (f32, Rect) {
+pub(super) fn least((bw, bh): (u16, u16), (w, h): (u16, u16), dear: &[Dear], far: impl Fn(u16, u16) -> f32) -> (f32, Rect) {
     let mut best = (f32::INFINITY, Rect { x: 0, y: 0, width: bw.min(w), height: bh.min(h) });
     for y in 0..=h.saturating_sub(bh) {
         for x in 1..w.saturating_sub(bw) {
@@ -307,6 +312,9 @@ pub fn find(p: &mut Pen, px: &mut Px, f: &Find, folk: &[One], b: &board::Board, 
     }
     let mut x = l;
     for (key, what) in [("↑↓", "which"), ("⏎", "go to it"), ("esc", "close")] {
+        if x as usize + key.chars().count() + 1 + what.len() > end as usize {
+            break;
+        }
         x = p.over(x, y, key, draw::SEC, false) + 1;
         x = p.over(x, y, what, draw::FAINT, false) + 3;
     }
@@ -385,10 +393,51 @@ const KEYS: [(&str, [(&str, &str); 8]); 3] = [
 /// A column of it: the key, what it does, a gap (cells).
 const COLUMN: u16 = 37;
 
+/// How many columns of keys fit in a picture of `w` x `h` cells, and the board's rows: under three
+/// columns the groups follow each other, as many of them as there is height for.
+fn columns((w, h): (u16, u16)) -> (u16, u16) {
+    let nc = if w >= 3 * COLUMN + 7 { 3 } else { (w.saturating_sub(5) / COLUMN).clamp(1, 2) };
+    let rows = KEYS[0].1.len() as u16 + 1;
+    (nc, if nc == 3 { rows } else { (rows * 3).div_ceil(nc).min(h) })
+}
+
+/// The board of keys where three columns don't fit: group after group, down one column and on
+/// into the next; what there is no height for is left out, the last (for fun) first.
+fn short_legend(p: &mut Pen, px: &mut Px, r: Rect, there: impl Fn(u16) -> bool) {
+    let per = r.height as usize;
+    let lines = KEYS.iter().flat_map(|(head, col)| std::iter::once((None, *head)).chain(col.iter().map(|&(k, w)| (Some(k), w))));
+    for (n, (keys, what)) in lines.enumerate().take(per * (r.width / COLUMN).max(1) as usize) {
+        let (x, y) = (r.x + 3 + (n / per) as u16 * COLUMN, r.y + (n % per) as u16);
+        if !there(y) {
+            continue;
+        }
+        let room = (r.x + r.width).saturating_sub(x + 1) as usize;
+        match keys {
+            None => _ = p.over(x, y, what, draw::TXT, true),
+            Some("") => _ = p.over(x, y, pad(what, room).trim_end(), draw::DIM, false),
+            Some(keys) => {
+                keycaps(p, px, (x, y), keys);
+                p.over(x + 7, y, pad(what, room.saturating_sub(7)).trim_end(), draw::SEC, false);
+            }
+        }
+    }
+}
+
+/// The keys of one line, each on its cap.
+fn keycaps(p: &mut Pen, px: &mut Px, (x, y): (u16, u16), keys: &str) {
+    let mut kx = x;
+    // (arrows share a cap; the rest have their own)
+    for cap in keys.split(' ') {
+        keycap(px, (kx, y, cap.chars().count() as u16));
+        kx = p.over(kx, y, cap, draw::LINE, true) + 2;
+    }
+}
+
 /// Where the board of keys hangs in a picture of `w` x `h` cells: where it hides the least of what
 /// is `dear`, up in the sky if it can.
 pub fn legend_at((w, h): (u16, u16), dear: &[Dear]) -> Rect {
-    let (bw, bh) = ((3 * COLUMN + 5).min(w - 2), KEYS[0].1.len() as u16 + 1);
+    let (nc, rows) = columns((w, h));
+    let (bw, bh) = ((nc * COLUMN + if nc < 3 { 3 } else { 5 }).min(w.saturating_sub(2)), rows);
     let mid = (w - bw) / 2;
     least((bw, bh), (w, h), dear, |x, y| y as f32 * 0.5 + x.abs_diff(mid) as f32 * 0.2).1
 }
@@ -401,6 +450,9 @@ pub fn legend(p: &mut Pen, px: &mut Px, u: f32, r: Rect) {
     looks.resize(r.height as usize, (1, Plank::default()));
     planks(p, px, (r.x, r.y, r.width), &looks, foot, 1.0);
     let there = |r: u16| (r as i32 + 1) * 4 * k <= foot + k;
+    if r.width < 3 * COLUMN {
+        return short_legend(p, px, r, there);
+    }
     for (c, (head, col)) in KEYS.iter().enumerate() {
         let x = r.x + 3 + c as u16 * COLUMN;
         if there(r.y) {
@@ -411,12 +463,7 @@ pub fn legend(p: &mut Pen, px: &mut Px, u: f32, r: Rect) {
                 p.over(x, y, what, draw::DIM, false);
                 continue;
             }
-            let mut kx = x;
-            // (arrows share a cap; the rest have their own)
-            for cap in keys.split(' ') {
-                keycap(px, (kx, y, cap.chars().count() as u16));
-                kx = p.over(kx, y, cap, draw::LINE, true) + 2;
-            }
+            keycaps(p, px, (x, y), keys);
             p.over(x + 7, y, what, draw::SEC, false);
         }
     }
@@ -451,10 +498,13 @@ fn keycap(px: &mut Px, (x, y, n): (u16, u16, u16)) {
     }
 }
 
+/// How wide the sundial is (cells).
+pub const DIAL: u16 = 34;
+
 /// The hour the sky was turned to, on a small board: the day as a band of its own light, a bead
 /// where the sky is, a notch at the clock's hour.
 pub fn sundial(p: &mut Pen, px: &mut Px, (x, y): (u16, u16), hour: f64, clock: f64, u: f32) {
-    const W: u16 = 34;
+    const W: u16 = DIAL;
     let k = px.k;
     planks(p, px, (x, y, W), &[(2, Plank { picked: true, ..Default::default() })], (y + 2) as i32 * 4 * k, u);
     let (x0, x1) = ((x as i32 + 3) * 2 * k, ((x + W) as i32 - 3) * 2 * k);

@@ -36,6 +36,12 @@ pub struct Frame<'a> {
     pub lamps: &'a [Rgb],
     /// the Sky Garden's rows
     pub sky: u16,
+    /// a small window: no list in the sky, a line that opens it
+    pub snug: bool,
+    /// how many are here that no room shows (a small window has fewer seats)
+    pub unseen: usize,
+    /// a small window: what hangs over the rooms, where no name is written
+    pub over: &'a [Rect],
     /// the whole list is open
     pub open: bool,
     /// the slim list's height (rows, eased)
@@ -221,10 +227,11 @@ fn list_at(w: u16, sky: u16) -> (u16, u16) {
         if w >= 170 {
             w - 48
         } else if sky < 20 {
-            w - 21
+            w.saturating_sub(21)
         } else {
             w - 1
-        } - bw,
+        }
+        .saturating_sub(bw),
         bw,
     )
 }
@@ -243,6 +250,80 @@ pub fn card_at(w: u16, sky: u16) -> Option<Rect> {
     (sky >= 8 && cw >= 50).then(|| Rect { x: x - 1 - cw, y: (sky >= 20) as u16, width: cw, height: 8 })
 }
 
+/// Whether a small window's garden has room for the list beside its tree.
+pub fn roomy(w: u16, sky: u16) -> bool {
+    w >= 84 && sky >= 7
+}
+
+/// How wide a small window's card is.
+pub fn slip_wide(w: u16) -> u16 {
+    w.saturating_sub(4).min(58)
+}
+
+/// Where the picked one's card goes in a small window, `rows` high: over the rooms, there is no
+/// other place, but where it hides the least of what is `dear`; `rows`: what it needs
+/// ([`draw::slip_rows`]).
+pub fn slip_at((w, h): (u16, u16), rows: u16, dear: &[super::plaques::Dear]) -> Rect {
+    super::plaques::least((slip_wide(w), rows.min(h)), (w, h), dear, |x, y| x.abs_diff(w / 2) as f32 * 0.1 + y as f32 * 0.5).1
+}
+
+/// The picked one's card in a small window: who it is and since when, what it asks or is at,
+/// whose it is and what it has used, the keys.
+pub fn slip(p: &mut Pen, px: &mut Px, c: &draw::Card, r: Rect) {
+    let glow = match c.a.waiting() {
+        Some(Wait::Ask) => 1.0,
+        Some(Wait::Done) => 0.45,
+        None => 0.0,
+    };
+    let plain = Plank::default();
+    let looks = [(1, Plank { picked: true, ..plain }), (r.height.saturating_sub(3), Plank { glow, ..plain }), (2, plain)];
+    planks(p, px, (r.x, r.y, r.width), &looks, (r.y + r.height) as i32 * 4 * px.k, 1.0);
+    wood::mark(px, (r.x + 1, r.y, 1), hues::pair(c.a.hue), i32::MAX, 1.0);
+    draw::slip_words(p, c, r);
+}
+
+/// Its words: how many no room shows (none: nothing), and how many there are.
+fn more_words(n: usize, unseen: usize) -> (String, String) {
+    (if unseen > 0 { format!("+{unseen} more") } else { String::new() }, format!("all {n}"))
+}
+
+/// Where a small window's one plank of the list hangs.
+fn line_rect(w: u16, n: usize, unseen: usize, quiet: &str) -> Rect {
+    let len = |s: &str| s.chars().count() as u16;
+    let (more, all) = more_words(n, unseen);
+    let words = if n == 0 { len(quiet).min(w.saturating_sub(6)) } else { 2 + len(&all) + if more.is_empty() { 0 } else { len(&more) + 2 } };
+    Rect { x: w.saturating_sub(words + 5), y: 0, width: words + 4, height: 1 }
+}
+
+/// Where the list is, closed: in the sky, or a small window's one plank.
+pub fn listing(w: u16, sky: u16, snug: bool, n: usize, unseen: usize, quiet: &str) -> Rect {
+    if snug && !roomy(w, sky) { line_rect(w, n, unseen, quiet) } else { list_rect(w, sky, n) }
+}
+
+/// Where the note of what changed while you were away hangs in a small window: two rows at the
+/// top, beside the list's plank `line` or under it.
+pub fn note_slip(w: u16, line: Rect) -> Rect {
+    let beside = line.x.saturating_sub(2);
+    if beside >= 40 { Rect { x: 1, y: 0, width: beside.min(60), height: 2 } } else { Rect { x: 1, y: 1, width: w.saturating_sub(2).min(60), height: 2 } }
+}
+
+/// A small window's list: one plank at the top right, which says how many no room shows and opens
+/// the whole list; with nobody here, why.
+fn line_of_more(p: &mut Pen, px: &mut Px, f: &Frame, n: usize) -> Option<(Rect, usize)> {
+    let r = line_rect(p.area.width, n, f.unseen, f.quiet);
+    let (more, all) = more_words(n, f.unseen);
+    planks(p, px, (r.x, 0, r.width), &[(1, Plank::default())], 4 * px.k, 1.0);
+    let x = r.x + 2;
+    if n == 0 {
+        p.over(x, 0, pad(f.quiet, r.width as usize - 4).trim_end(), draw::DIM, false);
+        return None;
+    }
+    let x = if more.is_empty() { x } else { p.over(x, 0, &more, draw::TXT, false) + 2 };
+    let x = p.over(x, 0, "o", draw::SEC, false) + 1;
+    p.over(x, 0, &all, draw::DIM, false);
+    Some((Rect { x: p.area.x + r.x, y: p.area.y, width: r.width, height: 1 }, ALL))
+}
+
 /// Draw the sessions over the scene: `p` and `px` are the scene's (its first row is under the
 /// view's top line). Returns the hit boxes (absolute cells).
 pub fn draw(p: &mut Pen, px: &mut Px, f: &Frame, was: &mut Rows) -> Vec<(Rect, usize)> {
@@ -251,6 +332,14 @@ pub fn draw(p: &mut Pen, px: &mut Px, f: &Frame, was: &mut Rows) -> Vec<(Rect, u
     let all = board::listed(f.b, f.focus);
     if f.open {
         whole(p, px, f, &all, &mut hits);
+        return hits;
+    }
+    if f.snug && !roomy(w, f.sky) {
+        // (while a name is typed, its plank is there)
+        if f.play.typing() {
+            return hits;
+        }
+        hits.extend(line_of_more(p, px, f, all.len()));
         return hits;
     }
     // the corner of the sky
@@ -319,17 +408,27 @@ pub fn draw(p: &mut Pen, px: &mut Px, f: &Frame, was: &mut Rows) -> Vec<(Rect, u
 fn whole(p: &mut Pen, px: &mut Px, f: &Frame, all: &[(usize, Option<usize>)], hits: &mut Vec<(Rect, usize)>) {
     let (w, h) = (p.area.width, p.area.height);
     let n = all.len() as u16;
-    let most = h.saturating_sub(6).max(1);
-    let nc = n.div_ceil(most.min(16)).clamp(1, (w - 6) / 40);
+    // (a small window gives it all it has)
+    let (rim, least) = if f.snug { (2, 38) } else { (6, 40) };
+    let most = h.saturating_sub(if f.snug { 1 } else { 6 }).max(1);
+    let nc = n.div_ceil(most.min(16)).clamp(1, (w.saturating_sub(rim) / least).max(1));
     let per = n.div_ceil(nc).min(most).max(1);
-    let cw = ((w - 6) / nc).min(if nc == 1 { 72 } else { 64 });
+    let cw = (w.saturating_sub(rim) / nc).min(if nc == 1 { 72 } else { 64 });
+    // (more than there is room for: the page the picked one is on)
+    let page = (nc * per) as usize;
+    let first = all.iter().position(|q| f.sel == Some(q.0)).unwrap_or(0) / page * page;
+    let all = &all[first..];
     let (bw, bh) = (cw * nc, per + 1);
-    let y = (f.sky + (h - f.sky).saturating_sub(bh) / 2).min(h - bh);
+    let y = (f.sky + h.saturating_sub(f.sky).saturating_sub(bh) / 2).min(h - bh);
     let x0 = (w - bw) / 2;
     let foot = h as i32 * 4 * px.k;
     planks(p, px, (x0, y, bw), &[(1, Plank { picked: true, ..Default::default() })], foot, 1.0);
-    p.over(x0 + LEAD, y, &format!("{n} sessions"), draw::TXT, true);
-    p.over(x0 + bw - 18, y, "o or esc: close", draw::SEC, false);
+    let x = p.over(x0 + LEAD, y, &format!("{n} sessions"), draw::TXT, true);
+    if page < n as usize {
+        p.over(x + 2, y, &format!("{}-{}", first + 1, (first + page).min(n as usize)), draw::DIM, false);
+    }
+    let close = if bw >= 50 { "o or esc: close" } else { "o close" };
+    p.over(x0 + bw - 3 - close.len() as u16, y, close, draw::SEC, false);
     for c in 0..nc {
         let mine: Vec<_> = all.iter().skip((c * per) as usize).take(per as usize).copied().collect();
         let mut looks: Vec<(u16, Plank)> =
@@ -372,7 +471,10 @@ pub fn note(p: &mut Pen, px: &mut Px, f: &Frame, n: &Note, r: Rect, show_cost: b
     let ink = |c: Rgb| mix(WOOD, c, u);
     let (x0, end) = (r.x + 3, r.x + r.width - 3);
     let x = p.over(x0, r.y, "While you were away", ink(draw::TXT), true);
-    p.over(x + 2, r.y, &crate::fmt::dur(n.secs), ink(draw::DIM), false);
+    let secs = crate::fmt::dur(n.secs);
+    if x as usize + secs.len() + 4 + 9 <= end as usize {
+        p.over(x + 2, r.y, &secs, ink(draw::DIM), false);
+    }
     let x = p.over(end - 9, r.y, "esc", ink(draw::SEC), false);
     p.over(x + 1, r.y, "close", ink(draw::FAINT), false);
     let mut x = x0;
@@ -383,7 +485,7 @@ pub fn note(p: &mut Pen, px: &mut Px, f: &Frame, n: &Note, r: Rect, show_cost: b
         x = p.over(x, r.y + 1, &s, ink(c), false) + 3;
     }
     let mut y = r.y + 2;
-    if let Some(&i) = f.b.tickets.first() {
+    if let Some(&i) = f.b.tickets.first().filter(|_| y < r.y + r.height) {
         let a = &f.b.agents[i];
         let age = board::age(a.wait_age(f.now));
         p.over(x0, y, "n", ink(draw::SEC), false);

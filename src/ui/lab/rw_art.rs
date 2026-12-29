@@ -282,7 +282,7 @@ impl Sc {
                 let (kx, ky) = (x0 + 30, c + 5); self.r(kx - 3, ky + 1, kx + 4, ky + 16, wood[1]); self.r(kx - 3, ky + 1, kx - 2, ky + 16, wood[2]); self.r(kx - 1, ky + 7, kx + 2, ky + 15, mix(wood[0], INK, 0.4)); self.r(kx - 2, ky, kx + 3, ky + 1, wood[3]); self.r(kx - 4, ky + 16, kx + 5, ky + 17, wood[2]);
                 self.ell(kx as f32 + 0.5, ky as f32 + 3.8, 2.8, 2.8, &|_, _, d, _, _| Some(if d > 0.74 { OLD_BRASS[2] } else { hx(0xeeecd8) })); self.thin((kx as f32 + 0.5, ky as f32 + 3.8), (kx as f32 + 0.5, ky as f32 + 2.3), INK); self.thin((kx as f32 + 0.5, ky as f32 + 3.8), (kx as f32 + 1.6, ky as f32 + 4.2), INK);
                 // the slate (chalked by whoever thinks), in a moulded frame, a ledge for the chalk
-                let (sx0, sx1, sy0, sy1) = (x0 + 40, x0 + 74, c + 8, c + 23); self.r(sx0 - 2, sy0 - 2, sx1 + 2, sy1 + 1, wood[1]); self.r(sx0 - 2, sy0 - 2, sx1 + 2, sy0 - 1, wood[3]); self.r(sx0 - 2, sy0 - 2, sx0 - 1, sy1 + 1, wood[2]); self.r(sx0 - 1, sy0 - 1, sx1 + 1, sy0, wood[0]); self.r(sx0, sy0, sx1, sy1, SLATE); self.r(sx0 - 1, sy1, sx1 + 1, sy1 + 1, wood[3]); self.r(sx0 + 26, sy1 - 1, sx0 + 29, sy1, CHALK);
+                let (sx0, sx1, sy0, sy1) = (x0 + 40, x0 + 74, c + 8, c + 23); if sx1 + 2 <= x1 { self.r(sx0 - 2, sy0 - 2, sx1 + 2, sy1 + 1, wood[1]); self.r(sx0 - 2, sy0 - 2, sx1 + 2, sy0 - 1, wood[3]); self.r(sx0 - 2, sy0 - 2, sx0 - 1, sy1 + 1, wood[2]); self.r(sx0 - 1, sy0 - 1, sx1 + 1, sy0, wood[0]); self.r(sx0, sy0, sx1, sy1, SLATE); self.r(sx0 - 1, sy1, sx1 + 1, sy1 + 1, wood[3]); self.r(sx0 + 26, sy1 - 1, sx0 + 29, sy1, CHALK); }
                 // the rolling ladder against the bookcase (its reader stands on a rung)
                 for (p, _) in q.spots.iter().zip(&q.kinds).filter(|(_, k)| **k == Seat::Shelf) { let lx = p.0;
                     for (rx, top) in [(lx - 4, c + 5), (lx + 3, c + 7)] { self.r(rx, top, rx + 1, f, wood[3]); self.p1(rx, top, OLD_BRASS[2]); }
@@ -388,8 +388,8 @@ impl Sc {
                 for (y, h, lo) in [(f - 22, 2, x0 + 30), (f - 18, 1, x0 + 30)] { self.r(lo, y, x1 - 22, y + h, STEEL[1]); self.fra(lo as f32, y as f32, x1 as f32 - 22.0, y as f32 + one, STEEL[3], 1.0); let mut x = lo + 6; while x < x1 - 24 { self.r(x, y - 1, x + 2, y + h + 1, STEEL[2]); self.p1(x, y - 1, STEEL[3]); self.p1(x + 1, y + h, STEEL[0]); x += 17; } }
                 for vx in [x0 + 44, x0 + 70] { if vx > x1 - 28 { break; } self.r(vx, f - 24, vx + 1, f - 22, STEEL[2]); self.ell(vx as f32 + 0.5, f as f32 - 25.0, 2.6, 1.6, &|nx, ny, d, _, _| if d > 0.45 { Some(if nx + ny < -0.2 { hx(0xc86a78) } else { hx(0x84404e) }) } else { None }); }
                 // the flywheel's pedestal, its belt pulley on the line shaft under the ceiling
-                let (wx, wy) = flywheel(q); self.ell(wx as f32 + 0.5, wy as f32 + 0.5, 11.0, 11.0, &|_, _, d, _, _| Some(if d > 0.93 { p.w[0] } else { mix(p.w[0], p.w[1], 0.45) })); self.r(wx - 4, wy + 2, wx + 5, f, STEEL[0]); self.r(wx - 4, wy + 2, wx - 3, f, STEEL[1]); self.r(wx - 6, f - 2, wx + 7, f, hx(0x20262e)); self.r(wx - 6, f - 2, wx + 7, f - 1, STEEL[1]);
-                self.r(x0 + 4, c + 3, x1 - 3, c + 4, STEEL[1]); self.ell(wx as f32 + 0.5, (c + 3) as f32 + 0.5, 2.5, 2.5, &|nx, ny, _, _, _| Some(if nx + ny < -0.3 { STEEL[3] } else { STEEL[2] }));
+                let (wx, wy) = flywheel(q); if has_wheel(q) { self.ell(wx as f32 + 0.5, wy as f32 + 0.5, 11.0, 11.0, &|_, _, d, _, _| Some(if d > 0.93 { p.w[0] } else { mix(p.w[0], p.w[1], 0.45) })); self.r(wx - 4, wy + 2, wx + 5, f, STEEL[0]); self.r(wx - 4, wy + 2, wx - 3, f, STEEL[1]); self.r(wx - 6, f - 2, wx + 7, f, hx(0x20262e)); self.r(wx - 6, f - 2, wx + 7, f - 1, STEEL[1]); }
+                self.r(x0 + 4, c + 3, x1 - 3, c + 4, STEEL[1]); if has_wheel(q) { self.ell(wx as f32 + 0.5, (c + 3) as f32 + 0.5, 2.5, 2.5, &|nx, ny, _, _, _| Some(if nx + ny < -0.3 { STEEL[3] } else { STEEL[2] })); }
                 self.rw_drum_still(q);
                 // the coal: a heap with blue lights on its faces, a few lumps rolled off it
                 self.ell((x0 + 10) as f32, (f - 1) as f32, 7.5, 4.5, &|nx, ny, d, x, y| { if d > 0.8 && hsh(x, y * 3) > 0.5 { return None; } let h = hsh(x / 2, y / 2); Some(if h > 0.86 { hx(0x6c84a8) } else if h > 0.6 { hx(0x38465c) } else if nx + ny < -0.3 { hx(0x242c3a) } else { hx(0x12161e) }) }); self.r(x0 + 3, f - 1, x0 + 18, f, hx(0x12161e)); self.p1(x0 + 20, f - 1, hx(0x242c3a));
@@ -458,7 +458,7 @@ impl Sc {
             R::Study => {
                 let (kx, ky) = (x0 + 30, c + 5);
                 let a = (t * 1.6).sin() as f32 * 0.35; self.ln((kx as f32 + 0.5, ky as f32 + 6.0), (kx as f32 + 0.5 + a * 8.0, ky as f32 + 13.0), OLD_BRASS[1], 0.6); self.p1(kx + (a * 8.0).round() as i32, ky + 13, OLD_BRASS[3]);
-                self.rw_slate(q, (cx.chalk.0, cx.chalk.1), cx.chalk.2);
+                if x1 - x0 >= 76 { self.rw_slate(q, (cx.chalk.0, cx.chalk.1), cx.chalk.2); }
                 let lx = x1 - 10; if cx.lit(R::Study) > 0.3 && x1 - x0 >= 90 { self.glow(lx as f32, (f - 10) as f32, 14.0, hx(0xfff0b0), 0.18 * cx.lit(R::Study)); }
             }
             R::Press => {
@@ -496,11 +496,12 @@ impl Sc {
             R::Engine => {
                 let bx0 = x0 + 6; self.rw_drum(q, cx.m.cpu);
                 // the gauges either side of the catwalk (the one on it reads them)
-                self.gauge((x0 + 37) as f32, (c + 9) as f32, 4.5, cx.m.load / (cx.m.n.0 + cx.m.n.1).max(1) as f32); self.gauge((x0 + 59) as f32, (c + 9) as f32, 4.5, cx.m.cpu);
+                self.gauge((x0 + 37) as f32, (c + 9) as f32, 4.5, cx.m.load / (cx.m.n.0 + cx.m.n.1).max(1) as f32); if x1 - x0 >= 68 { self.gauge((x0 + 59) as f32, (c + 9) as f32, 4.5, cx.m.cpu); }
                 if cx.m.cpu > 0.75 { self.puffa(bx0 + 15, c + 3, 0.0, 0.8); self.puffa(bx0 + 15, c + 3, 0.33, 0.8); }
                 // the flywheel runs on the machine (faster with the CPU), with or without anyone
                 // here: a steel rim, six spokes, its hub lilac with the GPU; the belt up to the
                 // line shaft
+                if !has_wheel(q) { return; }
                 let (wx, wy) = flywheel(q); let a = (self.wheel * std::f64::consts::TAU) as f32; let g = cx.m.gpu;
                 let (fx, fy) = (wx as f32 + 0.5, wy as f32 + 0.5);
                 for s in [-1.0f32, 1.0] { self.ln((fx + s * 8.5, fy), (fx + s * 2.0, (c + 3) as f32 + 0.5), hx(0x5a5048), 0.6); }
@@ -598,6 +599,8 @@ impl Sc {
     fn rw_tube_v(&mut self, x: i32, y0: i32, y1: i32, m: [Rgb; 4]) { self.r(x - 1, y0, x + 2, y1, m[2]); self.r(x - 1, y0, x, y1, m[3]); self.r(x + 1, y0, x + 2, y1, m[1]); let mut y = y0 + 3; while y < y1 - 1 { self.r(x - 2, y, x + 3, y + 1, m[1]); y += 9; } }
 }
 fn rw_hx(rw: &Rw) -> i32 { rw.hatch }
+/// whether the engine room is wide enough for its flywheel
+fn has_wheel(q: &Rm4) -> bool { q.x1 - q.x0 >= 88 }
 /// the engine's flywheel: its middle (std px), by the right wall
 fn flywheel(q: &Rm4) -> (i32, i32) { (q.x1 - 14, q.fy - 12) }
 /// where the porch's big bell hangs: at its far end, clear of the back row's bells

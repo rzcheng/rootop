@@ -103,6 +103,7 @@ impl Sc {
 
     /// The machine as it stands, cold: for the ground's picture.
     fn rw_band_still(&mut self, rw: &Rw, cores: &[bool]) {
+        if !rw.mech { return; }
         self.rw_cellar(rw);
         let foot = hearth(rw); let ks = kilns(rw, cores.iter().copied());
         for (ci, kn) in ks.iter().enumerate() { self.rw_kiln_still(kn, ci as i32); }
@@ -119,7 +120,7 @@ impl Sc {
         }
         // the flagstones everything stands on
         let mut sx = 0; let mut i = 0; while sx < rw.w { let w = 4 + (hsh(i, 421) * 5.0) as i32; let c = mix(hx(0x3a3550), hx(0x4c4666), hsh(i, 422)); self.r(sx, foot, sx + w, foot + 1, c); self.p1(sx + w - 1, foot, CELL[0]); sx += w; i += 1; }
-        self.rw_gems_still(rw); self.rw_cistern_still(rw); self.rw_still_still(rw);
+        self.rw_gems_still(rw); self.rw_cistern_still(rw); if rw.still { self.rw_still_still(rw); }
     }
     /// The cellar: blue-violet stone in courses, deepest behind the words, in the shade of the
     /// floor over it; here and there a lit block, a mossy one, a root's end.
@@ -172,13 +173,16 @@ impl Sc {
     // ------------------------------------------------------------ a frame of it: the water, the heat and the fires
     fn rw_boiler(&mut self, cx: &Cx) {
         let rw = cx.rw; let y1 = rw.boil.3; let m = cx.m;
+        if !rw.mech { return; }
         self.rw_cistern(cx);
         self.tp(cistern(rw).0 - 1, y1 - 4, &format!("swap {:.1}/{:.0}G", m.swap, m.swap_tot), if m.swapping > 0.0 { ALERT } else { SEC }, 0.0);
         let ks = kilns(rw, m.cores.iter().map(|c| c.0));
         for (ci, (kn, &(_, load))) in ks.iter().zip(&m.cores).enumerate() { let load = load.clamp(0.0, 1.0); self.on_step(SLOT_KILNS + ci, 12.0, (kn.x - 2, rw.boil.1, kn.x + kn.w + 2, kn.foot + 1), |s| s.rw_kiln(kn, load, ci, rw.boil.1)); }
         if !self.calm { for (ci, (kn, &(_, load))) in ks.iter().zip(&m.cores).enumerate() { self.rw_kiln_smoke(kn, load.clamp(0.0, 1.0), ci, rw.boil.1); } }
         let (fx0, end) = (kiln_line(rw).0 / 2 * 2, gem_at(rw).0);
-        let s = format!("cpu {:.0}% · load {:.1} · {} procs", m.cpu * 100.0, m.load, m.procs); let c = if m.cpu > 0.75 { ALERT } else { SEC }; self.tp(fx0, y1 - 4, &s, c, 0.0);
+        let (gpu, long) = (gpu_word(rw, m.gpu).1, format!("cpu {:.0}% · load {:.1} · {} procs", m.cpu * 100.0, m.load, m.procs));
+        // (a narrow line says less)
+        let cut = |n: usize| long.match_indices(" · ").nth(n).map_or(long.as_str(), |q| &long[..q.0]); let s = [&long, cut(1), cut(0)].into_iter().find(|s| fx0 + 2 * s.chars().count() as i32 + 2 <= gpu).unwrap_or(cut(0)); let c = if m.cpu > 0.75 { ALERT } else { SEC }; self.tp(fx0, y1 - 4, s, c, 0.0);
         // the cores by their kinds, and how many share a kiln where that has room
         let ((np, ne), (f, l)) = (m.n, m.kinds.letters()); let pe = if ne == 0 { format!("{np} cores") } else { format!("{np}{f} {ne}{l}") };
         let share = if m.cores.len() < np + ne { format!(" · {} a kiln", kiln_share(rw, m.n)) } else { String::new() };
@@ -261,7 +265,7 @@ impl Sc {
         let r = (x1 - x0) as f32 * 0.8; let h = v * (foot - gem_top(rw)) as f32; let a = 0.05 + 0.2 * v;
         self.on_step(SLOT_GEMS, 10.0, (x0 - 4, gem_top(rw) - 2, x1 + 4, foot + 1), |s| { s.rw_gem(rw, v.max(0.03), t);
         s.each((x0 - 4, gem_top(rw) - 2, x1 + 4, foot + 1), |p, x, y, _, _| { let d = ((x - mid) / r).hypot((foot as f32 - h * 0.5 - y) / (h * 0.6 + 4.0)); if d < 1.0 { *p = mix(*p, hx(0x8070f0), a * (1.0 - d)); } }); });
-        let s = format!("gpu {:.0}%", v * 100.0); let n = 2 * s.chars().count() as i32; self.tp((mid as i32 - n / 2).min(rw.gx - n) / 2 * 2, rw.boil.3 - 4, &s, hx(0xa89cf0), 0.0);
+        let (s, x) = gpu_word(rw, v); self.tp(x, rw.boil.3 - 4, &s, hx(0xa89cf0), 0.0);
     }
 
     // ------------------------------------------------------------ the swap cistern
@@ -304,6 +308,8 @@ impl Sc {
 fn cistern(rw: &Rw) -> (i32, i32, i32, i32) { let f = hearth(rw); let tall = f - rw.boil.1; (4, if small(rw) { 26 } else { 36 }, rw.boil.1 + if tall > 18 { 8 } else { 6 }, f - 1) }
 /// the GPU's niche: left, right
 fn gem_at(rw: &Rw) -> (i32, i32) { let w = if small(rw) { 11 } else { 14 }; (rw.gx - 4 - w, rw.gx - 4) }
+/// what its niche says under it, and where that starts
+fn gpu_word(rw: &Rw, v: f32) -> (String, i32) { let (x0, x1) = gem_at(rw); let s = format!("gpu {:.0}%", v.clamp(0.0, 1.0) * 100.0); let n = 2 * s.chars().count() as i32; let x = ((x0 + x1) / 2 - n / 2).min(rw.gx - n) / 2 * 2; (s, x) }
 fn gem_top(rw: &Rw) -> i32 { let f = hearth(rw); f - (f - rw.boil.1) * 4 / 5 }
 
 // ------------------------------------------------------------ the engine room's boiler, in the same clay
