@@ -11,6 +11,7 @@ The garden is the picture in the Machine and Runs views (and in Both), and the s
 | the Guardian Tree | disk in its crown, swap in its trunk, memory at its roots, today's AI tokens as blossoms |
 | the sun or moon | the local time |
 | a star on the sun's path | when a run should finish |
+| a giant on the horizon | a record day of tokens, or a run over 24 hours old |
 
 The code is `src/ui/garden.rs` and its neighbours. How things are allowed to move is in [motion.md](motion.md).
 
@@ -88,6 +89,17 @@ Several things can happen at once on a machine. The choreographer (`src/ui/chore
 - Other motion slows to 35% while a big event plays.
 
 The **Seedwyrm** is one of these events. It flies out of the crown to bring a seed to a bed whose run finished. It wears one of five looks per flight (`src/ui/wyrm_art.rs`).
+
+## Rare visitors
+
+Two old giants pass along the horizon, each for one true thing (`src/ui/extras/visitors.rs`). They never come by chance.
+
+| Visitor | Comes when |
+|---|---|
+| **Cloudback**, a whale of cloud with moss on its back | today became your biggest day of agent tokens. rootop has to remember at least 8 days with tokens |
+| **The Old Tortoise**, with a pine on its shell | a run's process has been going for over 24 hours. It needs the run's start time (`t0`) in its [progress file](progress.md) |
+
+A visit lasts 11 seconds. It comes when the fact begins, and again at each full hour while it is true. The footer says why, and the timeline keeps the first one. If it was already true when rootop started, the first visit is at the next full hour. A visitor waits up to ten minutes for a clear sky: not on fire, and no Seedwyrm in the air. In calm mode, and in a garden too low for them (half blocks need about 160x44, or `g`), only the footer tells you. A shower that reaches their part of the sky keeps them away too.
 
 ## The Lantern: what needs you
 

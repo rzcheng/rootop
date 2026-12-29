@@ -1057,7 +1057,9 @@ fn visitors_stay_cheap_and_show_at_night() {
                 }
                 assert!(worst <= most && (worst > 100) == (most > 0), "{who:?} {w}x{h}: {worst} px");
                 if let Some((m, o)) = s.g.extras.visitors.skin {
+                    let sky = s.g.sky_bot;
                     assert!(lum(m) - lum(o) >= 14.0, "{who:?} {w}x{h} flat {flat}: {m:?} on {o:?}");
+                    assert!((lum(m) - lum(sky)).abs() >= 14.0, "{who:?} {w}x{h} flat {flat}: {m:?} before {sky:?}");
                 }
             }
         }

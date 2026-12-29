@@ -301,7 +301,9 @@ fn stage(win: &Window, who: Guest, near: &dyn Fn(f32) -> f32, far: &dyn Fn(f32) 
         return None;
     }
     let travel = (lane - bw - margin).clamp(0.0, most);
-    let x0 = a + (lane - bw - travel) / 2.0;
+    // (a low HD garden has an islet at 0.40 w: the tortoise would wear its bush as a hat)
+    let first = hd && !whale && win.h < crate::ui::hd::world::SMALL_H;
+    let x0 = a + if first { margin / 2.0 } else { (lane - bw - travel) / 2.0 };
     let up = art.len() as i32 - sink;
     let fits = |wl: i32| wl - up > win.pill_h;
     let over = |f: &dyn Fn(f32) -> f32, x0: f32, x1: f32| {
@@ -448,7 +450,7 @@ impl Tones {
         let g = &sc.grade;
         let flat = |c: Rgb| if sc.flat { land::snap256(c) } else { c };
         // (dark lumps on a dark land at night: what faces up catches the moon)
-        let moon = |c: Rgb, face: f32| mix(c, MOON, 0.45 * g.night() * face);
+        let moon = |c: Rgb, face: f32| mix(c, MOON, if sc.flat { 0.8 } else { 0.55 } * g.night() * face);
         let bank = [0, 1, 2].map(|k| flat(moon(g.g(hex(BANK[k]), HAZE), 0.4 + 0.4 * k as f32)));
         let bank = if sc.flat { [bank[0], bank[1], flat(g.g([255.0; 3], 0.0))] } else { bank };
         Tones::new(who, bank, &|c, face| flat(if face < 0.0 { g.g(c, 0.0) } else { moon(g.g(c, HAZE), face * face) }))

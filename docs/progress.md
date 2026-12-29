@@ -32,6 +32,7 @@ One JSON file per run, in a `.rootop/` folder:
 | `phase` | shown beside the run; one containing `lbfgs` turns the sprout's leaves teal |
 | `status` | `running`, `done` or `failed`. Writing the last two makes the ending certain instead of inferred |
 | `loss` (or `train_loss`) | read for the run's health, below |
+| `t0` | when the run started, in unix seconds; the helper adds it. Without it rootop can't tell a run is over 24 hours old |
 | `now`, `pid` | the time of the update and the process; the helper adds them |
 | any other number | shown as an extra column |
 
