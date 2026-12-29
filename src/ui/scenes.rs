@@ -1274,6 +1274,7 @@ fn rain_stays_out_of_the_works_and_the_rewind() {
     assert!(frames > 30);
     let sc = Sc { at: 40.0, ..Sc::new(120, 40, Out::Kitty, 3) };
     let (mut live, mut past, mut again) = (0, 0, 0);
+    let mut said = String::new();
     play_with(
         &sc,
         8.0,
@@ -1290,10 +1291,13 @@ fn rain_stays_out_of_the_works_and_the_rewind() {
                 assert!(!raining(app), "rain in the past");
                 past += 1;
             }
+            (_, 0..40) if app.msg.is_some() => said = app.msg.clone().unwrap().0,
             (_, 100..200) => live += raining(app) as i32,
             (_, 245..) => again += raining(app) as i32,
             _ => {}
         },
     );
+    // (the footer names it, with the load the demo acts: 1.9 per core)
+    assert!(said.starts_with("rain: load ") && said.contains(" on "), "the footer said {said:?}");
     assert!(live == 100 && past >= 30 && again > 50, "live {live}, past {past}, live again {again}");
 }
