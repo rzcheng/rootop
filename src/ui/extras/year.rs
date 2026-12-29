@@ -34,6 +34,9 @@ pub const RUSSET_LT: Rgb = hex(0xb07b5c);
 pub const SNOW: Rgb = hex(0xf2f6ff);
 pub const SNOW_SH: Rgb = hex(0xccd8ee);
 const SNOW_DP: Rgb = hex(0xa9badb);
+/// HD's far trees in blossom and turned: four leaf tones, dark to light
+pub const BLOSSOM_TREE: [Rgb; 4] = [hex(0x8f8ca6), LILAC_DK, hex(0xc6c1d6), LILAC];
+pub const RUSSET_TREE: [Rgb; 4] = [hex(0x6e4034), hex(0x85503e), RUSSET, RUSSET_LT];
 /// bare twigs
 pub const BARK: Rgb = hex(0x5a463a);
 
@@ -251,11 +254,21 @@ const BLOCKS: [&[Art]; 3] = [&[&["W", "g"], &["W", "g"]], &[&["s", "g", "g"]], &
 const STD: [&[Art]; 3] =
     [&[&["gg.", "g.W", "g.."], &[".W.", "gwg"]], &[&["s.s", "sgs", ".g.", ".g.", ".g."], &[".s", "sS", "g.", "g.", "g."]], &[&["ab"], &["a.", ".b"], &["ca"]]];
 
-/// The nearest of the palette's snows (256 colours): matched freely it turns grey at night.
-fn pin_snow(c: Rgb) -> Rgb {
-    let d = |p: &Rgb| (p[0] - c[0]).powi(2) * 0.3 + (p[1] - c[1]).powi(2) * 0.59 + (p[2] - c[2]).powi(2) * 0.11;
-    let snows = [hex(0xffffff), hex(0xd7d7ff), hex(0xafafd7), hex(0x8787af), hex(0x5f5f87)];
-    snows.into_iter().min_by(|a, b| d(a).total_cmp(&d(b))).unwrap_or(c)
+/// 256 colours: the nearest of a few that belong to the season. Matched freely, snow turns grey
+/// at night, and so do leaves and flowers.
+fn pin(c: Rgb, season: Season) -> Rgb {
+    let d = |p: Rgb| (p[0] - c[0]).powi(2) * 0.3 + (p[1] - c[1]).powi(2) * 0.59 + (p[2] - c[2]).powi(2) * 0.11;
+    const SNOWS: &[u32] = &[0xffffff, 0xd7d7ff, 0xafafd7, 0x8787af, 0x5f5f87];
+    const BELLS: &[u32] = &[0xd7d7ff, 0xafafd7, 0x8787af, 0x87af5f, 0x5f875f, 0x005f00];
+    const HEADS: &[u32] = &[0xd7d7af, 0xafaf87, 0x87875f, 0x87af5f, 0x5f875f, 0x005f00];
+    const LEAVES: &[u32] = &[0xaf875f, 0xaf5f5f, 0x875f5f, 0x5f0000];
+    let of = match season {
+        Season::Winter => SNOWS,
+        Season::Spring => BELLS,
+        Season::Summer => HEADS,
+        Season::Autumn => LEAVES,
+    };
+    of.iter().map(|&p| hex(p)).min_by(|a, b| d(*a).total_cmp(&d(*b))).unwrap_or(c)
 }
 
 // ---------------------------------------------------------------- the flecks
@@ -299,7 +312,7 @@ fn fleck(i: usize, step: i64, area: &Air, season: Season) -> Option<Fleck> {
         Season::Winter => (6.0, 1.0),
     };
     let dur = if season == Season::Summer { 6.0 } else { (fall / vy).max(3.0) };
-    let period = (dur + 2.0 + 4.0 * hs(fi, 41.0)) as f64;
+    let period = (dur + 3.0 + 4.0 * hs(fi, 41.0)) as f64;
     let at = t + period * hs(fi, 42.0) as f64;
     let (tau, c) = (at.rem_euclid(period) as f32, at.div_euclid(period).rem_euclid(64.0) as f32);
     if tau > dur {
@@ -369,11 +382,7 @@ impl Year {
         let lawn = Lawn::new(d, g.k, g.low, g.crown_x0, g.trunk_x);
         let tone = |c: Rgb| {
             let c = mix(near(g.grade, c), hex(0x3a1010), g.hq);
-            match (g.flat, d.season) {
-                (false, _) => c,
-                (_, Season::Winter) => pin_snow(c),
-                _ => land::snap256(c),
-            }
+            if g.flat { pin(c, d.season) } else { c }
         };
         let blocks = g.pxc == 1;
         let sy = |x: i32| (g.surf)(x as f32).round() as i32;
@@ -386,10 +395,7 @@ impl Year {
                     if y >= top && y < h {
                         let p = &mut g.out[((y - top) * w + x) as usize];
                         let c = mix(p.unwrap_or(lip), tone(lip), 0.7);
-                        *p = Some(match (g.flat, d.season) {
-                            (false, _) => c,
-                            _ => tone(lip),
-                        });
+                        *p = Some(if g.flat { tone(lip) } else { c });
                     }
                 }
             }
@@ -435,13 +441,7 @@ impl Year {
             let a = if sc.flat { (f.a * k).round() } else { f.a * k };
             sprite(rows, f.x.round() as i32, f.y.round() as i32, false, &mut |x, y, c| {
                 let c = near(&sc.grade, c);
-                let c = if !sc.flat {
-                    c
-                } else if season == Season::Winter {
-                    pin_snow(c)
-                } else {
-                    land::snap256(c)
-                };
+                let c = if sc.flat { pin(c, season) } else { c };
                 cv.pa(x as f32, y as f32, c, a);
             });
         }
@@ -467,4 +467,139 @@ impl Year {
 }
 fn forced(d: Dress) -> Dress {
     Dress { season: Season::forced().unwrap_or(d.season), ..d }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    const ALL: [Season; 4] = [Season::Spring, Season::Summer, Season::Autumn, Season::Winter];
+
+    #[test]
+    fn the_year_turns_on_its_dates() {
+        for first in [2, 5, 8, 11] {
+            let mut last = -1.0;
+            for (k, days) in [(0, 31), (1, 31), (2, 31)] {
+                let m = (first + k) % 12;
+                for d in 1..=days {
+                    let p = progress(m, d);
+                    assert!(p > last && p < 1.0, "month {m} day {d}: {p} after {last}");
+                    last = p;
+                }
+            }
+            let m = |k: u32| (first + k) % 12;
+            assert_eq!([step_of(m(0), 1), step_of(m(0), 24), step_of(m(0), 25)], [0, 0, 1]);
+            assert_eq!([step_of(m(1), 16), step_of(m(1), 17)], [1, 2]);
+            assert_eq!([step_of(m(2), 8), step_of(m(2), 9), step_of(m(2), 31)], [2, 3, 3]);
+        }
+        assert_eq!(step_of(1, 29), 3, "29 February");
+        assert_eq!(held("winter1"), Dress { season: Season::Winter, step: 1 });
+        assert_eq!(held("spring"), Dress { season: Season::Spring, step: 3 });
+        assert_eq!(held("winter9").step, 3);
+        assert_eq!([held(""), held("mud")], [Dress { season: Season::Autumn, step: 3 }; 2]);
+    }
+
+    #[test]
+    fn each_step_keeps_what_the_last_one_laid() {
+        for (u, crown, trunk) in [(1, 240.0, 290.0), (2, 480.0, 580.0)] {
+            for season in ALL {
+                let lawn = |step| Lawn::new(Dress { season, step }, u, false, crown, trunk);
+                for step in 0..3 {
+                    let (a, b) = (lawn(step), lawn(step + 1));
+                    if season == Season::Winter {
+                        for (deep, wide) in [(DEEP_BLOCKS, 0.6), (DEEP_STD, 1.0), (hd::DEEP, 2.0)] {
+                            let s = step as usize;
+                            let clear = |x: i32| (40..90).contains(&x);
+                            let (va, vb) = (a.drifts(320 * u, deep[s], wide, &clear), b.drifts(320 * u, deep[s + 1], wide, &clear));
+                            assert!(va.iter().zip(&vb).all(|(p, q)| p <= q), "step {step}: snow melts");
+                            assert!(vb.windows(2).all(|w| (w[0] - w[1]).abs() <= 1), "a cliff in the snow");
+                            assert!(va.iter().any(|&v| v > 0) && vb[40..90].iter().all(|&v| v == 0));
+                        }
+                    } else {
+                        let (va, vb): (Vec<_>, Vec<_>) = (a.spots(320 * u).collect(), b.spots(320 * u).collect());
+                        assert!(va.iter().all(|p| vb.contains(p)) && va.len() < vb.len(), "{season:?} {step}: {} then {}", va.len(), vb.len());
+                    }
+                }
+            }
+            for i in 0..200 {
+                assert!((0..3).all(|s| !turned(i, s) || turned(i, s + 1)) && turned(i, 3));
+            }
+        }
+    }
+
+    /// Few, slow, in the open air left of the crown, and never more changes than the shared clock
+    /// has steps: sending the picture again is what a fleck costs.
+    #[test]
+    fn flecks_are_few_slow_and_stay_left_of_the_crown() {
+        for w in [80, 100, 120, 140, 160, 180, 200, 240, 280, 320, 360, 400] {
+            for blocks in [true, false] {
+                let px = w as f32 * if blocks { 1.0 } else { 2.0 };
+                for season in ALL {
+                    let Some(area) = Air::new(season, px * 0.75, if blocks { 4.0 } else { 8.0 }, 40.0, 80.0) else { continue };
+                    let n = area.count(blocks);
+                    assert!(if blocks { (3..=10).contains(&n) } else { (2..=4).contains(&n) }, "{n} flecks");
+                    let mut seen = 0;
+                    for i in 0..n {
+                        let mut last: Option<Fleck> = None;
+                        for step in 0..300 * 8 {
+                            let f = fleck(i, step, &area, season);
+                            if let Some(f) = f {
+                                seen += 1;
+                                assert!(f.x >= 0.0 && f.x + 1.5 <= area.x1, "{season:?} {w}: x {} of {}", f.x, area.x1);
+                                assert!(f.y >= area.y0 - 0.5 && f.y <= area.y1 + 0.5, "{season:?} {w}: y {}", f.y);
+                                if let Some(l) = last {
+                                    let d = (f.x - l.x).abs().max((f.y - l.y).abs());
+                                    assert!(d <= 1.0 + 1e-3, "{season:?} {w}: a {d} px step");
+                                } else {
+                                    assert!(f.a <= 0.25 || step == 0, "{season:?}: appears at {}", f.a);
+                                }
+                            } else if let Some(l) = last {
+                                assert!(l.a <= 0.25, "{season:?}: gone at {}", l.a);
+                            }
+                            last = f;
+                        }
+                    }
+                    assert!(seen > 0, "{season:?} at {w}: none in five minutes");
+                }
+            }
+        }
+        // the same steps at every frame rate, and at most eight changes a second
+        for fps in [16.0, 24.0, 60.0] {
+            let mut ex = crate::ui::extras::Extras::default();
+            let mut steps = vec![];
+            for k in 0..(10.0 * fps) as i32 {
+                ex.frame(k as f64 / fps, 1.0, false);
+                steps.push(ex.gate.step());
+            }
+            steps.dedup();
+            assert_eq!(steps, (0..80).collect::<Vec<i64>>(), "{fps} fps");
+        }
+    }
+
+    #[test]
+    fn no_dress_wears_a_data_colour() {
+        let own = b"WwdgsSabcN".iter().filter_map(|&c| paint(c));
+        for c in own.chain([SNOW_SH, SNOW_DP, BARK]).chain(BLOSSOM_TREE).chain(RUSSET_TREE) {
+            let (name, d) = crate::ui::extras::tests::nearest_data(c);
+            assert!(d >= 30.0, "{c:?} is {d:.0} from {name}");
+        }
+    }
+
+    #[test]
+    fn autumn_stays_off_the_crown() {
+        let (crown, trunk) = (240.0, 290.0);
+        for season in ALL {
+            for low in [false, true] {
+                let l = Lawn::new(Dress { season, step: 3 }, 1, low, crown, trunk);
+                let right = (0..320).rev().find(|&x| l.on(x)).unwrap();
+                if low || season == Season::Autumn {
+                    assert!((right as f32) < crown - 16.0, "{season:?} low {low}: up to {right}");
+                } else {
+                    assert_eq!(right, 319);
+                }
+                assert!(l.cover(crown as i32 - 17) <= 0.1 || season != Season::Autumn, "it thins out");
+            }
+            let a = Air::new(season, crown, 8.0, 40.0, 80.0).unwrap();
+            assert!(a.x1 <= crown - if season == Season::Autumn { 16.0 } else { 8.0 });
+        }
+    }
 }

@@ -10,6 +10,7 @@ The code is `src/ui/motion.rs`. The garden's scenario tests are `src/ui/motion_t
 - A correction never moves an actor faster than 15 px a second (`TOP`), about one pixel a frame at 16 fps.
 - Nothing flickers at random. What looks random comes from the id of the thing drawn, so it is the same in every frame.
 - Change is eased: colours, sizes and numbers glide to their new value.
+- A new season crossfades: 0.4 seconds, in HD 1.5.
 
 ## Enter, live, exit
 
@@ -35,6 +36,7 @@ Each actor enters and leaves somewhere sensible:
 | the tree's beads, bands and flyers | fade in | fade out before their window ends |
 | sun, moon, stars, fireflies, clouds | crossfade over the sky's 20 minutes | the same |
 | weeds | grow out of the soil | sink into it |
+| season flecks (petals, seeds, leaves, flakes) | fade in, in open air | fade out before they land |
 | a Works agent | climbs down the hatch | climbs out |
 
 Two rules on the data's side stop pops at the source:

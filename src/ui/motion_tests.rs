@@ -128,7 +128,7 @@ impl Scene {
             right_x: self.cv.w - 36,
             compact: false,
             fade: 1.0,
-            season: Default::default(),
+            season: self.g.extras.year.season(Default::default()),
         };
         self.g.draw(&mut self.cv, &si);
         dump(&self.cv, &format!("{}{}-{:.4}", std::thread::current().name().unwrap_or("x").rsplit("::").next().unwrap_or("x"), self.tag, t));
@@ -922,4 +922,100 @@ fn resting_bees_are_alive() {
     assert_eq!(d16, d30, "a resting bee's look follows the clock, not the frame rate");
     let calm: std::collections::HashSet<u64> = crops(16.0, true, 14.0).into_iter().collect();
     assert_eq!(calm.len(), 1, "in calm a resting bee holds still");
+}
+
+// ---------------------------------------------------------------- the turning year
+use crate::ui::extras::year::Dress;
+const SEASONS: [Season; 4] = [Season::Spring, Season::Summer, Season::Autumn, Season::Winter];
+
+fn year_scene(w: i32, h: i32, cell: (i32, i32), hour: f64, dress: Option<Dress>) -> Scene {
+    let mut s = Scene::sized(w, h, hour);
+    (s.cv.pxc, s.cv.pyr) = cell;
+    s.g.extras.on.year = dress.is_some();
+    if let Some(d) = dress {
+        s.g.extras.year.wear(d);
+    }
+    s
+}
+
+/// Petals, seeds, leaves and flakes fade in and out and never jump: against a twin with the same
+/// ground whose air is empty.
+#[test]
+fn the_season_never_pops() {
+    let copy = |c: &Canvas| Canvas { px: c.px.clone(), ..Canvas::new(c.w, c.h) };
+    let beds = [bed("demo-lab", 4, 50, vec![sprout("a", 8)], 0, 0)];
+    for (w, h, cell) in [(170, 52, (1, 2)), (320, 96, (2, 4))] {
+        for hour in [13.0, 23.0] {
+            for season in SEASONS {
+                let d = Some(Dress { season, step: 3 });
+                let (mut s, mut base) = (year_scene(w, h, cell, hour, d), year_scene(w, h, cell, hour, d));
+                base.g.extras.on.year = false; // (dressed, but nothing flies)
+                let mut last: Option<(Canvas, Canvas)> = None;
+                let mut drew = 0;
+                for k in 0..12 * 16 {
+                    let t = 10.0 + k as f64 / 16.0;
+                    s.frame(&beds, t, 1.0);
+                    base.frame(&beds, t, 1.0);
+                    drew += s.cv.px.iter().zip(&base.cv.px).filter(|(a, b)| d_any(**a, **b)).count();
+                    if let Some((a, ta)) = &last {
+                        assert_smooth(&format!("{season:?} {w}x{h} {hour}h"), t, &actor_pops(a, &s.cv, ta, &base.cv));
+                    }
+                    last = Some((copy(&s.cv), copy(&base.cv)));
+                }
+                assert!(drew > 0, "{season:?} {w}x{h} {hour}h: nothing flew");
+            }
+        }
+    }
+}
+fn d_any(a: Rgb, b: Rgb) -> bool {
+    d(a, b) > 2.0
+}
+
+/// The tree caches finished colours, its shadow over the grass among them: after a turn and a
+/// repaint nothing of the old season is left in the picture.
+#[test]
+fn a_turned_tree_keeps_no_old_grass() {
+    let beds = [bed("demo-lab", 4, 50, vec![], 0, 0)];
+    for season in [Season::Autumn, Season::Winter] {
+        let d = Dress { season, step: 3 };
+        let mut s = year_scene(320, 96, (2, 4), 13.0, Some(Dress { season: Season::Summer, step: 3 }));
+        for k in 0..32 {
+            s.frame(&beds, 10.0 + k as f64 / 16.0, 1.0);
+        }
+        s.g.extras.year.wear(d);
+        s.frame(&beds, 12.0, 1.0);
+        let mut fresh = year_scene(320, 96, (2, 4), 13.0, Some(d));
+        fresh.frame(&beds, 12.0, 1.0);
+        for sc in [&mut s, &mut fresh] {
+            sc.g.tree_data.mem += 0.2;
+            // (long enough apart that every ease has snapped)
+            sc.frame(&beds, 20.0, 1.0);
+            sc.frame(&beds, 30.0, 1.0);
+        }
+        let n = s.cv.px.iter().zip(&fresh.cv.px).filter(|(a, b)| a != b).count();
+        assert_eq!(n, 0, "{season:?}: {n} px of the old season");
+    }
+}
+
+#[test]
+fn the_ground_is_laid_again_only_when_the_year_or_a_bed_moves() {
+    let mut s = year_scene(320, 96, (2, 4), 13.0, Some(Dress { season: Season::Autumn, step: 1 }));
+    let mark = Some([1.0, 2.0, 3.0]);
+    let mut t = 10.0;
+    // (a mark left in the cache is gone once it is built again)
+    let mut built = |s: &mut Scene, x1: i32| {
+        if let Some(p) = s.g.bg.ground.first_mut() {
+            *p = mark;
+        }
+        t += 0.05;
+        s.frame(&[bed("demo-lab", 4, x1, vec![], 0, 0)], t, 1.0);
+        s.g.bg.ground[0] != mark
+    };
+    assert!(built(&mut s, 50));
+    assert!(!built(&mut s, 50), "nothing changed");
+    s.g.extras.year.wear(Dress { season: Season::Autumn, step: 2 });
+    assert!(built(&mut s, 50), "a new step");
+    assert!(!built(&mut s, 50));
+    assert!(built(&mut s, 60), "the bed grew over the litter");
+    assert!(!built(&mut s, 60));
 }

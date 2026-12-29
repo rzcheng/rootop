@@ -11,6 +11,7 @@ The garden is the picture in the Machine and Runs views (and in Both), and the s
 | the Guardian Tree | disk in its crown, swap in its trunk, memory at its roots, today's AI tokens as blossoms |
 | the sun or moon | the local time |
 | a star on the sun's path | when a run should finish |
+| what lies on the grass | the season, and how far through it you are |
 
 The code is `src/ui/garden.rs` and its neighbours. How things are allowed to move is in [motion.md](motion.md).
 
@@ -108,7 +109,13 @@ With `notify_terminal = true` it also sends a desktop notification through the t
 
 ## The land
 
-The garden fills whatever height it has (`src/ui/land.rs`): soil, hills and sky share it by rule, and a footpath, a lake or meadow flowers appear only where there is room. The season tints the land but never the tree's crown, because the crown's colours are data.
+The garden fills whatever height it has (`src/ui/land.rs`): soil, hills and sky share it by rule, and a footpath, a lake or meadow flowers appear only where there is room.
+
+**The season is the calendar's** (`src/ui/extras/year.rs`). White bells and clover lie on the grass in spring, seed heads in summer, russet leaves in autumn and snow in winter. There is a little at the start of a season and most at its end, in four steps. The far trees blossom, turn and go bare with it, and a few petals, seeds, leaves or flakes drift by. The Cloud Pine keeps its own colours, because they are data; leaves under its crown mean the disk is nearly full.
+
+Whose season it is comes from your time zone's summer time. Where there is none, rootop assumes the north; set `hemisphere = "south"` under `[garden]` in the config.
+
+In half blocks a window under about 160x44 has little grass: there the season shows in the far trees, the edge of the grass and the flecks.
 
 ## Three ways to draw it
 

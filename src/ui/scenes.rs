@@ -1254,3 +1254,35 @@ fn the_demo_round_shows_every_extra() {
         }
     }
 }
+
+/// The year in a small half-block window, where there is little grass: it still shows, and its
+/// turns are crossfades.
+#[test]
+fn the_year_shows_and_turns_softly_in_a_small_window() {
+    use extras::On;
+    let sc = Sc { at: 43.5, ..Sc::new(120, 40, Out::Blocks, 3) };
+    let at: Vec<f64> = extras::year::SHOWS.iter().map(|s| s.0).collect();
+    let (a, b) = (demo_round(&sc, On { year: true, ..On::default() }, &at), demo_round(&sc, On::default(), &at));
+    for (k, t) in at.iter().enumerate() {
+        let n = a[k].iter().zip(&b[k]).filter(|(p, q)| dist(**p, **q) > 8.0).count();
+        assert!(n >= 20, "at {t} s: only {n} px of it");
+    }
+    let mut last: Option<Canvas> = None;
+    let (mut turns, mut season) = (0, None);
+    play(&sc, 16.0, &mut |app, _, k| {
+        let t = k as f64 / 16.0;
+        let now = app.garden.extras.year.dress().map(|d| d.season);
+        turns += (season.is_some() && now != season) as i32;
+        season = now;
+        if [19.0, 28.0, 42.0].iter().any(|s| (s - 0.2..s + 1.2).contains(&t)) {
+            if let Some(l) = &last {
+                let worst = super::garden::motion_tests::pops(l, &app.cv).into_iter().max_by_key(|p| p.0);
+                assert!(worst.is_none_or(|p| p.0 < 20), "a pop at {t:.2} s: {worst:?}");
+            }
+            last = Some(copy(&app.cv));
+        } else {
+            last = None;
+        }
+    });
+    assert_eq!(turns, 3, "summer, autumn, winter");
+}

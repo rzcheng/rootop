@@ -688,7 +688,7 @@ fn islet<P: Paint>(cv: &mut P, l: &Light, x: f32, y: f32, s: f32, dep: f32, fall
         let drip = 4.0 * s * (xx as f32 * 0.9 / s + x).sin().max(0.0).powi(3);
         let bot = y + (14.0 * s * (1.0 - u * u).powf(1.4) + drip) * (1.0 - 0.15 * u.abs());
         for yy in top as i32..=bot as i32 {
-            let snow = dress.map_or(0.0, |(d, _)| if d.season == Season::Winter { (d.step + 1) as f32 } else { 0.0 }).min((2.0 * s).ceil());
+            let snow = dress.map_or(0.0, |(d, _)| if m.snow > 0.5 { (d.step + 1) as f32 } else { 0.0 }).min((2.0 * s).ceil());
             let c = if snow > 0.0 && (yy as f32 - top) < snow + 1.0 {
                 // (a shaded row under the white: white alone is lost against the clouds)
                 mix(l.sh(if (yy as f32 - top) < snow { year::SNOW } else { year::SNOW_SH }, 0.95), m.haze, dep * 0.6)
@@ -718,8 +718,8 @@ fn islet<P: Paint>(cv: &mut P, l: &Light, x: f32, y: f32, s: f32, dep: f32, fall
     let greens = [hx(0x5a9e44), hx(0x6cb04c), hx(0x80c056), hx(0x98d066)];
     // (lifted at night, or the moon leaves them as dark as the green ones)
     let lift = |c: Rgb| c.map(|v| v * (1.0 + 0.8 * m.night));
-    let blossom = [hx(0x8f8ca6), year::LILAC_DK, hx(0xc6c1d6), year::LILAC].map(lift);
-    let russet = [hx(0x6e4034), hx(0x85503e), year::RUSSET, year::RUSSET_LT].map(lift);
+    let blossom = year::BLOSSOM_TREE.map(lift);
+    let russet = year::RUSSET_TREE.map(lift);
     let n = if s > 0.9 { 2 } else { 1 };
     for j in 0..n {
         let tx = x + (j as f32 - 0.4) * w * 0.55;
@@ -761,13 +761,18 @@ fn bare_tree<P: Paint>(cv: &mut P, l: &Light, x: f32, y: f32, r: f32, dep: f32) 
     for q in 0..=tall as i32 {
         cv.p(x, y - q as f32, k);
     }
-    cv.p(x, y - tall - 1.0, snow);
+    let snows = l.m.snow > 0.5; // (not on fire)
+    if snows {
+        cv.p(x, y - tall - 1.0, snow);
+    }
     for (side, at, len) in [(-1.0, 0.35, 0.6), (1.0, 0.45, 0.6), (-1.0, 0.7, 0.32), (1.0, 0.78, 0.28)] {
         let (y0, n) = (y - (tall * at).round(), (r * len).round().max(1.0));
         for q in 1..=n as i32 {
             cv.p(x + side * q as f32, y0 - q as f32, k);
         }
-        cv.p(x + side * n, y0 - n - 1.0, snow);
+        if snows {
+            cv.p(x + side * n, y0 - n - 1.0, snow);
+        }
     }
 }
 
@@ -1530,7 +1535,7 @@ impl Builder {
                     if x + 30.0 * s > g.cx0 - 6.0 {
                         continue;
                     }
-                    if let Some(f) = islet(cv, &l, x, hz * fy + (g.gy as f32 - hz) * 0.2, s, dep, j == 0 || j == 2, self.inp.dress.map(|d| (d, 2 * j))) {
+                    if let Some(f) = islet(cv, &l, x, hz * fy + (g.gy as f32 - hz) * 0.2, s, dep, j == 0 || j == 2, self.inp.dress.map(|d| (d, 26 + 2 * j))) {
                         self.threads.push(f);
                     }
                 }

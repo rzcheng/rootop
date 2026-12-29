@@ -226,7 +226,7 @@ impl Sc {
             right_x,
             compact: lw < 150,
             fade: 1.0,
-            season: Season::Summer,
+            season: self.g.extras.year.season(Season::Summer),
         };
         (self.hd.calm, self.g.calm) = (self.calm, self.calm);
         self.hd.draw(&mut self.cv, &si, &mut self.g);
@@ -1843,4 +1843,39 @@ fn hd_a_napper_that_finishes_takes_its_cap_off() {
         }
         assert_eq!(*cs.last().unwrap(), 0.0, "and is off by then: {cs:?}");
     }
+}
+
+/// A season turns: one new layer that fades in, the old season's flecks out before the new ones
+/// come, and the fire takes what is left. Calm mode has no flecks at all.
+#[test]
+fn hd_year() {
+    use crate::ui::extras::year::Dress;
+    let turn = |t: f64, g: &mut Garden| {
+        g.extras.on.year = true;
+        g.extras.year.wear(Dress { season: if t < 103.0 { Season::Summer } else { Season::Autumn }, step: 3 });
+        Step { heat: if t < 107.0 { 1.0 } else { 3.0 }, ..Step::of(beds(&[("demo-lab", vec![("a1", Run, 0.5), ("a2", Stall, 0.4)])])) }
+    };
+    at_rates("year", 200, 24, 15.0, 11.0, &turn);
+    at_rates("year_small", 120, 15, 23.0, 6.0, &turn);
+
+    let mut sc = Sc::new("year_builds", 160, 24, 15.0, 16.0);
+    sc.play(100.0, 2.0, &turn);
+    let builds = || super::scene::PROF.with(|p| p.borrow_mut().drain(..).map(|e| e.0).filter(|k| k.starts_with("rebuild")).collect::<Vec<_>>());
+    builds();
+    sc.play(102.0, 2.5, &turn);
+    assert_eq!(builds(), ["rebuild: year"], "one new layer for the turn");
+
+    // calm: the same picture as with the air left out, wherever the shared clock stands
+    let flecks = |calm: bool| {
+        let run = |on: bool| {
+            let mut sc = Sc::new("year_calm", 160, 24, 15.0, 16.0);
+            sc.play(98.0, 3.0, &|t, g| Step { calm: calm && t >= 99.0, ..turn(t, g) });
+            sc.g.extras.on.year = on;
+            sc.frame(&turn(101.0, &mut Garden::new()).beds, 101.0);
+            sc.cv.px
+        };
+        run(true).iter().zip(&run(false)).filter(|(a, b)| a != b).count()
+    };
+    assert!(flecks(false) > 0, "seeds in the air");
+    assert_eq!(flecks(true), 0, "none in calm");
 }

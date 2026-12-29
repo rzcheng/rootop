@@ -3,7 +3,8 @@ use super::*;
 use crate::ui::hd::px::{Light, Paint, cl};
 use crate::ui::hd::world::Geo;
 
-const DEEP: [i32; 4] = [2, 3, 5, 6];
+/// The deepest drift (px).
+pub(super) const DEEP: [i32; 4] = [2, 3, 5, 6];
 /// (the seed head's last row is its stalk: it is repeated to the stalk's length. White on the
 /// white clouds is lost, so every pale head has a dark side)
 const HD: [&[Art]; 3] = [
