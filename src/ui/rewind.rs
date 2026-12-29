@@ -511,6 +511,11 @@ pub(super) fn hold_frame(app: &mut App) {
     app.rw.full = true;
 }
 
+/// Take the "while you were away" caption down (it belongs to the garden, not to a scene over it).
+pub(super) fn drop_caption(app: &mut App) {
+    app.rw.caption = None;
+}
+
 /// Keep the frame on screen to crossfade from.
 fn snapshot(app: &mut App) {
     let rw = &mut app.rw;

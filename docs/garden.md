@@ -106,6 +106,16 @@ With `notify_terminal = true` it also sends a desktop notification through the t
 - After 10 minutes away (`replay_after_mins`), the footer offers the replay. It doesn't start by itself unless `replay_auto = true`, because you may have come back to look at something else.
 - **`rootop --postcard`** writes an animated GIF of the garden. Its caption has counts only, no names, unless you add `--names`. Code: `src/postcard/`, `src/ui/postcard.rs`.
 
+## The week in the garden
+
+`v` shows the last seven days in place of the garden, and `v` or `Esc` brings the garden back. It works from every view.
+
+Each plot is a day, with today on the right. The flower's stem is that day's AI tokens, measured from the soil, and the pale stem behind it is the same weekday a week before (a narrow window leaves the pale ones out). The biggest day wears a ribbon. Today is still a bud. Bare soil is a day without tokens, and an empty stake is a day before the first one rootop knows.
+
+The line on top has the week's total, how it compares with the week before, the project that used most and the busiest three hours. The comparison stops last week at the same time of day, so a morning doesn't look like a drop. It needs 14 known days and is left out until then.
+
+It counts tokens, not work: rootop doesn't keep runs or turns per day. While the finished picture stands still, rootop draws only when new data comes, so the numbers around it change in steps. In `--demo` the scene opens by itself near the end of each round. Code: `src/ui/extras/week.rs`.
+
 ## The land
 
 The garden fills whatever height it has (`src/ui/land.rs`): soil, hills and sky share it by rule, and a footpath, a lake or meadow flowers appear only where there is room. The season tints the land but never the tree's crown, because the crown's colours are data.

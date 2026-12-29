@@ -35,6 +35,7 @@ Each actor enters and leaves somewhere sensible:
 | the tree's beads, bands and flyers | fade in | fade out before their window ends |
 | sun, moon, stars, fireflies, clouds | crossfade over the sky's 20 minutes | the same |
 | weeds | grow out of the soil | sink into it |
+| the week's flowers | grow out of the soil | the garden fades back in |
 | a Works agent | climbs down the hatch | climbs out |
 
 Two rules on the data's side stop pops at the source:

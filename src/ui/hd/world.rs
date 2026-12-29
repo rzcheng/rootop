@@ -570,6 +570,15 @@ fn cloud_sea_bank<P: Paint>(cv: &mut P, l: &Light, y_top: f32, bank: usize) {
     shade_field(cv, l, &fd, &st);
 }
 
+/// The backdrop of the week scene (`extras::week`): this look's sky and two banks of its clouds,
+/// each in a light of its own, the clouds from row `top`.
+pub(crate) fn week_backdrop<P: Paint>(cv: &mut P, sky: &Light, clouds: &Light, horizon: i32, top: f32) {
+    sky_rows(cv, sky, horizon, 0, cv.h());
+    stars(cv, sky, horizon);
+    cloud_sea_bank(cv, clouds, top, 0);
+    cloud_sea_bank(cv, clouds, top, 2);
+}
+
 // ---------------------------------------------------------------- foliage (leaf strokes)
 fn leaf_dab<P: Paint>(cv: &mut P, x: i32, y: i32, c: Rgb, kind: usize) {
     const PTS: [[(i32, i32); 4]; 5] = [
