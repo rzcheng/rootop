@@ -117,6 +117,8 @@ fn run_case_hd(cols: u16, rows: u16, graphics: bool, hd: bool, view: usize, hour
         };
     }
     app.hd.sync = true; // (layers are built at once: every frame is deterministic)
+    // (the week scene stands still: it would hide what the garden's frames cost and draw)
+    app.garden.extras.on.week = false;
     app.term = (cols, rows);
     let mut term = Terminal::new(ratatui::backend::TestBackend::new(cols, rows)).unwrap();
     let base = when_at(hour);
@@ -270,6 +272,8 @@ fn rewind_enter_and_exit_crossfade() {
     let mut app = App::new(Config::default(), Some(3));
     app.view = 2;
     app.term = (cols, rows);
+    // (its limit is the ambient change before it: no shower, no season's turn in there)
+    app.garden.extras.on = Default::default();
     let mut term = Terminal::new(ratatui::backend::TestBackend::new(cols, rows)).unwrap();
     let base = when_at(13.0);
     let mut next_tick = 0.0;
@@ -377,6 +381,7 @@ fn profile() {
         DEMO.store(true, std::sync::atomic::Ordering::Relaxed);
         let mut app = App::new(Config::default(), Some(3));
         app.view = 2;
+        app.garden.extras.on.week = false; // (a still scene would flatter the average)
         if graphics {
             app.caps = if cols >= 240 {
                 kitty::Caps { graphics: true, cell_w: 14, cell_h: 34, hd }

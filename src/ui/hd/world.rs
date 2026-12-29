@@ -66,6 +66,8 @@ pub struct Inputs {
     pub big_fruit: u8,
     /// it leaves its far islets out (`works::sky`: the Works have islands of their own)
     pub no_islets: bool,
+    /// what the season lays on the land (`None`: the plain garden)
+    pub dress: Option<crate::ui::extras::year::Dress>,
 }
 
 /// The mood isn't `PartialEq` (floats); its quantized bits stand in for it.
@@ -1519,6 +1521,9 @@ impl Builder {
                 for b in &g.beds {
                     let gyb = g.gy - b.lift;
                     bed(cv, &l, b.x0, b.x1, gyb);
+                }
+                if let Some(d) = self.inp.dress {
+                    crate::ui::extras::year::litter_hd(cv, &l, g, d, self.inp.ld, self.inp.low);
                 }
             }
             12 => {

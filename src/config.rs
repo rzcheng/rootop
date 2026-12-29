@@ -100,6 +100,8 @@ pub struct Config {
     pub agent: Vec<AgentSpec>,
     /// AI token usage read from coding agents' local logs (`[tokens]`)
     pub tokens: TokensCfg,
+    /// what may appear in the garden besides the work itself (`[garden]`)
+    pub garden: GardenCfg,
     /// The Lantern: when something needs you and the terminal is unfocused, a desktop
     /// notification through the terminal itself (OSC 9; Ghostty, iTerm2, kitty), merged, at
     /// most one a minute. No subprocess.
@@ -128,6 +130,30 @@ pub struct TokensCfg {
 impl Default for TokensCfg {
     fn default() -> Self {
         TokensCfg { enabled: true, cost: false, value: true, prices: Default::default() }
+    }
+}
+
+/// `[garden] seasons = true, rain = true, visitors = true, border = true, week = true,
+/// hemisphere = "auto"`: each of the garden's extras can be left out.
+#[derive(Deserialize, Debug, Clone)]
+#[serde(default)]
+pub struct GardenCfg {
+    /// the season's litter, trees and flecks on the land
+    pub seasons: bool,
+    /// a shower while more work waits than there are cores
+    pub rain: bool,
+    /// the giants on the horizon (a record day of tokens, a run over 24 hours)
+    pub visitors: bool,
+    /// the perennials beside the tree (days with agents)
+    pub border: bool,
+    /// the week scene (`v`)
+    pub week: bool,
+    /// "auto" (from the time zone's summer time) | "north" | "south": whose seasons
+    pub hemisphere: String,
+}
+impl Default for GardenCfg {
+    fn default() -> Self {
+        GardenCfg { seasons: true, rain: true, visitors: true, border: true, week: true, hemisphere: "auto".into() }
     }
 }
 
@@ -223,6 +249,7 @@ impl Default for Config {
             garden_density: "hd".into(),
             agent: vec![],
             tokens: TokensCfg::default(),
+            garden: GardenCfg::default(),
             replay_after_mins: 10.0, // v2 rewind
             replay_auto: false,
         }
@@ -284,6 +311,8 @@ impl Config {
         self.fps = or(self.fps, d.fps).clamp(4.0, 60.0);
         self.fps_unfocused = or(self.fps_unfocused, self.fps).clamp(2.0, self.fps);
         self.replay_after_mins = or(self.replay_after_mins, d.replay_after_mins).max(0.0);
+        let hemi = self.garden.hemisphere.trim().to_ascii_lowercase();
+        self.garden.hemisphere = if ["north", "south"].contains(&hemi.as_str()) { hemi } else { "auto".into() };
         for r in &mut self.roots {
             let t = r.trim_end_matches('/');
             *r = if t.is_empty() && !r.is_empty() { "/".into() } else { t.to_string() };

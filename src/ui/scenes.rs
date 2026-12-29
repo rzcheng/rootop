@@ -116,6 +116,8 @@ pub(super) fn setup(sc: &Sc) -> (App, Terminal<TestBackend>) {
     if sc.hz > 0.0 {
         app.tick_secs = 1.0 / sc.hz;
     }
+    // (the extras then read the scenario's token page, never the demo's)
+    app.tok_pinned = matches!(sc.data, Data::TokNone | Data::TokHeavy);
     app.term = (sc.cols, sc.rows);
     let term = Terminal::new(TestBackend::new(sc.cols, sc.rows)).unwrap();
     (app, term)
@@ -207,8 +209,9 @@ fn tokens(sc: &Sc, app: &mut App) {
                 }
             }
         }
-        _ => {}
+        _ => return,
     }
+    app.tok_settled = Some(app.tok.page.clone());
 }
 
 /// What a frame put on screen: the text buffer and the pictures under it.
@@ -1177,6 +1180,76 @@ fn wyrm_scale_sheet() {
                     let _ = crate::render::write_png(&format!("{dir}/{}_look{look}.png", sc.name()), ww, hh, &rgb);
                     let _ = std::fs::write(format!("{dir}/{}_look{look}.box", sc.name()), format!("{} {} {} {} {scale}\n", x0, y0, bw, bh));
                 }
+            }
+        }
+    }
+}
+
+// ---------------------------------------------------------------- the extras in the demo's round
+
+/// One demo round with the data ticking twice a second, drawn only just before each of `at` (s):
+/// the garden's final pixels there.
+fn demo_round(sc: &Sc, on: extras::On, at: &[f64]) -> Vec<Vec<super::color::Rgb>> {
+    let (mut app, mut term) = setup(sc);
+    app.garden.extras.on = on;
+    let base = when_at(sc.hour);
+    let fps = 8.0;
+    let mut got = vec![];
+    for k in 0..=(at.iter().fold(0.0f64, |a, b| a.max(*b)) * fps) as usize {
+        app.t = k as f64 / fps;
+        if k % 4 == 0 {
+            let when = base + app.t;
+            sim_tick_with(&mut app, sc.cols, when, &mut |a| act(sc, a));
+        }
+        app.ease(1.0 / fps as f32);
+        // (long enough for a 0.4 s hold, HD's 1.5 s layer fade and the sprouts' own motion)
+        if !at.iter().any(|a| (a - 2.0..=*a).contains(&app.t)) {
+            continue;
+        }
+        term.draw(|f| views::draw(f, &mut app)).unwrap();
+        if at.contains(&app.t) {
+            got.push(app.cv.px.clone());
+        }
+    }
+    got
+}
+
+/// `--demo` really shows each extra, on the screen and at its time, not only in some flag: the
+/// final pixels are compared with a twin that has that one switched off (`SHOWS` in each file).
+#[test]
+fn the_demo_round_shows_every_extra() {
+    use extras::{On, Who};
+    let all = On { year: true, rain: true, visitors: true, border: true, week: true };
+    let checks: Vec<(Who, &[(f64, bool)])> = vec![
+        (Who::Year, extras::year::SHOWS),
+        (Who::Rain, extras::rain::SHOWS),
+        (Who::Visitors, extras::visitors::SHOWS),
+        (Who::Border, extras::border::SHOWS),
+        (Who::Week, extras::week::SHOWS),
+    ];
+    for out in [Out::Blocks, Out::Ansi256, Out::Kitty, Out::Hd] {
+        // (half blocks at 120x40 have no room for a visitor: it needs 160x44 there)
+        let (cols, rows) = if matches!(out, Out::Blocks | Out::Ansi256) { (160, 44) } else { (120, 40) };
+        let sc = Sc::new(cols, rows, out, 3);
+        for (who, shows) in &checks {
+            if shows.is_empty() {
+                continue;
+            }
+            let mut at: Vec<f64> = shows.iter().map(|s| s.0).collect();
+            at.sort_by(f64::total_cmp);
+            let mut off = all;
+            match who {
+                Who::Year => off.year = false,
+                Who::Rain => off.rain = false,
+                Who::Visitors => off.visitors = false,
+                Who::Border => off.border = false,
+                Who::Week => off.week = false,
+            }
+            let (a, b) = (demo_round(&sc, all, &at), demo_round(&sc, off, &at));
+            for (k, t) in at.iter().enumerate() {
+                let n = a[k].iter().zip(&b[k]).filter(|(p, q)| (0..3).any(|i| (p[i] - q[i]).abs() > 8.0)).count();
+                let want = shows.iter().any(|s| s.0 == *t && s.1);
+                assert_eq!(n >= 8, want, "{who:?} at {t} s in {out:?}: {n} px differ from the twin without it");
             }
         }
     }

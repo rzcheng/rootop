@@ -811,6 +811,9 @@ pub struct Tree {
     /// the crown's art block in px (2 when drawn as an image, as the concept's 2-px needles; 1
     /// in half blocks, which are coarse already)
     pub art: i32,
+    /// the season's dress of the ground under it (`extras::year::Year::tag`): the cached layer
+    /// keeps finished colours, the grass lip under its shadow among them
+    pub dress: u32,
     /// a whole tree fitted to its canvas (`Tree::fit`), not the garden's sizing
     fit: Option<Fit>,
     key: Vec<i32>,
@@ -1042,6 +1045,7 @@ impl Tree {
                 d.big_fruit as i32,
                 q(d.tok_m, 10.0),
                 i.snow as i32,
+                self.dress as i32,
             ];
             key.extend(d.cats.iter().map(|c| q(*c, 100.0)));
             key.extend(d.tok_split.iter().map(|c| q(c.1, 20.0)));

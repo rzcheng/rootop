@@ -335,6 +335,9 @@ pub struct Look<'a> {
     pub sky: &'a dyn Fn(i32) -> Rgb,
     /// clouds and the path, lake and flowers are left out (the hellscape covers the land)
     pub quiet: bool,
+    /// what the far trees wear (`None`: the season only tints them)
+    #[allow(dead_code)] // read by the year's groves
+    pub dress: Option<super::extras::year::Dress>,
 }
 
 /// The far planes (cover 1: far range and forested ridge), the near planes (cover 2: hills,
@@ -693,7 +696,7 @@ mod tests {
         let grade = Grade { w, warm: 0.0, calm: 0.0, desert: 0.0, bot: hex(if night { 0x2a2f6a } else { 0xbfe0f4 }) };
         let land = layout_at(256, 157, 133, false, 1);
         let sky = |_: i32| hex(0x101840);
-        let lk = Look { grade, season, sun_x: 90.0, flat: false, gate: 190.0, tree_x: 230.0, crown_w: 60.0, sky: &sky, quiet: true };
+        let lk = Look { grade, season, sun_x: 90.0, flat: false, gate: 190.0, tree_x: 230.0, crown_w: 60.0, sky: &sky, quiet: true, dress: None };
         let p = build(&land, &lk);
         (land, p)
     }

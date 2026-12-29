@@ -9,6 +9,7 @@ pub mod canvas;
 pub mod choreo;
 mod closeup; // v2 closeup
 pub mod color;
+pub mod extras; // seasons, rain, rare visitors, the heirloom border, the week scene
 pub mod garden;
 #[cfg(test)]
 mod golden;
@@ -255,6 +256,14 @@ pub struct App {
     pub rw: rewind::Rewind,
     /// 6 · tokens: the page's window, selection and open session
     pub tokv: tokens_view::View,
+    /// the token reader runs (or the demo stands in for it)
+    pub tokens_on: bool,
+    /// the last page of a finished read. While an agent writes, every publish is a partial one
+    /// first (`scanning`), so anything that ranks or counts days reads this page, not `tok.page`
+    pub tok_settled: Option<std::sync::Arc<crate::tokens::page::Page>>,
+    /// tests: the scenario sets `tok_settled` itself
+    #[cfg(test)]
+    pub tok_pinned: bool,
     /// thread CPU seconds spent in data ticks and in frames, and how many, since the last
     /// `ROOTOP_STATS` line (in-process cost: what the machine's load doesn't change)
     cost: (f64, u32, f64, u32, f64),
@@ -308,9 +317,14 @@ impl App {
         let caps: kitty::Caps = { *CAPS.lock().unwrap() }; // one short lock (guards drop at statement end)
         let show_cost = cfg.tokens.cost;
         let cfg_tok_value = cfg.tokens.value;
-        let tokens = if DEMO.load(std::sync::atomic::Ordering::Relaxed) {
+        let demo = DEMO.load(std::sync::atomic::Ordering::Relaxed);
+        let tokens_on = demo || !(quiet || !cfg.tokens.enabled || std::env::var("ROOTOP_TOKENS").map(|v| v == "0" || v == "off").unwrap_or(false));
+        let mut garden = Garden::new();
+        garden.extras.on = extras::On::from_cfg(&cfg.garden);
+        garden.extras.held = std::env::var("ROOTOP_DEMO_SHOW").ok().filter(|_| demo).and_then(|v| extras::Held::parse(&v));
+        let tokens = if demo {
             crate::tokens::Tokens::demo()
-        } else if quiet || !cfg.tokens.enabled || std::env::var("ROOTOP_TOKENS").map(|v| v == "0" || v == "off").unwrap_or(false) {
+        } else if !tokens_on {
             crate::tokens::Tokens { sh: Default::default() }
         } else {
             crate::tokens::Tokens::start(cfg.roots.iter().map(|r| crate::config::expand(r).to_string_lossy().trim_end_matches('/').to_string()).collect())
@@ -343,7 +357,7 @@ impl App {
             disk_low_s: 0.0,
             tree_feed: tree::Feed::default(),
             demo_tok: None,
-            garden: Garden::new(),
+            garden,
             cv: Canvas::new(1, 1),
             beds: vec![],
             right_x: 0,
@@ -408,6 +422,10 @@ impl App {
             vals: Default::default(),
             hd: hd::Hd::new(),
             tok_value: cfg_tok_value,
+            tokens_on,
+            tok_settled: None,
+            #[cfg(test)]
+            tok_pinned: false,
             kitty_tok: [kitty::Kitty::new(caps, 7312), kitty::Kitty::new(caps, 7313)],
             tok_glide_until: 0.0,
             works: works::View::open(!DEMO.load(std::sync::atomic::Ordering::Relaxed)),
@@ -448,6 +466,11 @@ impl App {
 
     pub fn garden_visible(&self) -> bool {
         self.view == 1 || self.view == 2 || self.view == BOTH || (self.view == WORKS && self.works.garden_on)
+    }
+
+    /// The garden needs frames between data ticks (the week scene, once grown, does not).
+    pub fn garden_moves(&self) -> bool {
+        self.garden_visible() && !(self.view != WORKS && self.garden.extras.week.settled())
     }
 
     /// The Tokens page is on screen: its own view, or the lower half of "both".
@@ -491,6 +514,7 @@ impl App {
             self.burst_until = self.garden.burst_req.min(self.t + 4.5);
         }
         rewind::frame(self); // v2 rewind
+        self.garden.extras.gate = extras::gate(self);
         let k = |tau: f32| 1.0 - (-dt / tau).exp();
         let target = if self.rw.on {
             self.rw.cpu // v2 rewind
@@ -898,6 +922,7 @@ impl App {
 
     fn key(&mut self, code: KeyCode, mods: KeyModifiers) -> bool {
         self.works.touch(crate::tokens::util::now());
+        extras::week::touched(self);
         if self.filtering {
             match code {
                 KeyCode::Esc => {
@@ -916,6 +941,10 @@ impl App {
         // 8 · the Rootworks, a name being typed: every letter is part of it
         if self.view == WORKS && self.works.play.typing() && !mods.contains(KeyModifiers::CONTROL) {
             let _ = works::key(&mut self.works, code);
+            return false;
+        }
+        // the week scene: v opens and closes it (before rewind, which it gives way to)
+        if extras::week::key(self, code, mods) {
             return false;
         }
         // v2 rewind: [ ] \ R (and Esc while rewound)
@@ -1195,6 +1224,7 @@ impl App {
                 self.garden.ev_tree(k, self.t, None);
             }
         }
+        extras::tick(self); // last: it reads the season, the runs and the tokens of this tick
     }
 
     /// Copy the token summary for drawing (data tick only, so token visuals never add frames).
@@ -1215,6 +1245,13 @@ impl App {
             if fresh || self.tok.ready != g.ready {
                 self.tok = g.clone();
             }
+        }
+        #[cfg(test)]
+        let pinned = self.tok_pinned;
+        #[cfg(not(test))]
+        let pinned = false;
+        if self.tok.ready && !self.tok.scanning && !pinned && !self.tok_settled.as_ref().is_some_and(|p| std::sync::Arc::ptr_eq(p, &self.tok.page)) {
+            self.tok_settled = Some(self.tok.page.clone());
         }
         self.bee_calls.update(&self.tok.sessions, self.m.snap.when, self.t);
         self.garden.trails.update(&self.tok.sessions, self.m.snap.when, self.t); // v2 trails
@@ -1253,10 +1290,12 @@ impl App {
             g.recent.retain(|r| !r.path.contains("demo-dataset-"));
             g.recent.insert(0, crate::disk::Recent { path: p, size: 3_600_000_000, mtime: now, seen: now });
         }
+        extras::act_demo(self);
     }
 
     fn switch(&mut self, v: usize) {
         if v != self.view {
+            extras::week::leaving(self, v);
             self.prev_view = self.view;
             self.view = v;
             self.view_t0 = self.t;
@@ -1624,7 +1663,7 @@ fn main_loop<W: Write>(term: &mut Terminal<Screen<W>>, cfg: Config, view: Option
         // the first frame waits for the first reading (a few ms), but not for ever
         let ready = app.m.ticks > 0 || now.duration_since(began) >= FIRST_WAIT;
         // ---- frame scheduling
-        let animating = !app.calm && app.garden_visible();
+        let animating = !app.calm && app.garden_moves();
         // the Disk view's tree panel, while it moves (on fire): frames between data ticks
         // redraw only that panel (`crate::disk::panel_frame`)
         let panel_anim = !app.calm && crate::disk::panel_moves(&app);

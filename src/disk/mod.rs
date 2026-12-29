@@ -1254,6 +1254,10 @@ fn tree_scene(buf: &mut Buffer, ti: Rect, app: &mut App) {
         app.disk.tower.density = app.caps.density();
     }
     app.disk.tower.resize(cw, ch);
+    // (the panel wears what the garden wears; opened before any garden was drawn, today's)
+    if app.garden.extras.year.dress().is_none() {
+        app.garden.extras.year.turn();
+    }
     let mut cv = std::mem::replace(&mut app.disk.tower, crate::ui::canvas::Canvas::new(1, 1));
     cv.overlays.clear();
     if hd {
@@ -1271,7 +1275,7 @@ fn tree_scene(buf: &mut Buffer, ti: Rect, app: &mut App) {
             right_x: cw / 4,
             compact: false,
             fade: 1.0,
-            season: app.season,
+            season: app.garden.extras.year.season(app.season),
         };
         app.disk.hd.calm = app.calm;
         app.disk.hd.draw_tree_panel(&mut cv, &si, &mut app.garden);

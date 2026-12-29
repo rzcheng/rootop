@@ -33,6 +33,8 @@ fn diff_why(a: &Inputs, b: &Inputs) -> &'static str {
         "rebuild: size"
     } else if a.skel != b.skel {
         "rebuild: tree"
+    } else if a.dress != b.dress {
+        "rebuild: year"
     } else if a.rig != b.rig || a.ld != b.ld {
         "rebuild: light"
     } else if a.beds != b.beds {
@@ -254,7 +256,7 @@ impl Hd {
     /// Draw one frame of the Sky Garden into `cv` (already sized to 4×8 px a cell).
     pub fn draw(&mut self, cv: &mut Canvas, si: &SceneIn, g: &mut Garden) {
         let (lw, lh) = (cv.w / K as i32, cv.h / K as i32);
-        let fr = g.hd_frame(lw, lh, si, &flight_dur);
+        let fr = g.hd_frame(lw, lh, si, self.calm, &flight_dur);
         self.draw_frame(cv, si, g, fr, true);
     }
 
@@ -304,6 +306,7 @@ impl Hd {
             pressure: td.pressure,
             big_fruit: td.big_fruit,
             no_islets: crate::ui::works::sky::no_islets(),
+            dress: g.extras.year.dress(),
         };
         #[cfg(test)]
         let mut pt = Instant::now();
@@ -365,6 +368,9 @@ impl Hd {
         }
         if let Some(layer) = self.layer.as_ref().filter(fits).filter(|_| garden) {
             let l = Light::new(live, w as f32, layer.geo.horizon as f32);
+            g.extras.hd_behind(cv, &crate::ui::extras::HdScene { si, layer, l: &l });
+            #[cfg(test)]
+            prof("extras", &mut pt);
             self.play.draw(cv, layer, &l, si, &fr, g, self.calm);
             #[cfg(test)]
             prof("play", &mut pt);

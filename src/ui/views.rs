@@ -250,7 +250,7 @@ fn shift_right(buf: &mut Buffer, r: Rect, off: u16, pal: &Palette) {
 /// smoothly (frames too seldom: no animation and a tick slower than 4 Hz; or 256 colours, where
 /// a fade is two steps): never a blink.
 fn breath(app: &App, per: f64) -> f32 {
-    let smooth = app.pal.truecolor && ((app.garden_visible() && !app.calm) || app.tick_secs <= 0.25);
+    let smooth = app.pal.truecolor && ((app.garden_moves() && !app.calm) || app.tick_secs <= 0.25);
     if smooth { (0.5 + 0.5 * (app.t * std::f64::consts::TAU / per).sin()) as f32 } else { 1.0 }
 }
 
@@ -432,10 +432,29 @@ pub(crate) fn garden_strip(buf: &mut Buffer, area: Rect, app: &mut App, rows: u1
     // (on fire, a sprout whose run finishes or ends drops its flames and its scared face)
     let burning = if hot { app.garden.burning_sig(&app.beds, app.t) } else { 0 };
     let burn_change = hot && app.garden_hot && burning != app.garden_burning;
-    if (hot != app.garden_hot || eased_off || low != app.garden_low || burn_change) && !hd && !app.rw.on && wh0 == (app.cv.w, app.cv.h) && app.started_popin {
+    // (and the season's dress, when the calendar turns it; not in the past, which keeps its own)
+    let turn = app.garden.extras.year.turning() && !app.rw.on;
+    let week = app.garden.extras.week.on() && app.view != super::WORKS;
+    if (hot != app.garden_hot || eased_off || low != app.garden_low || burn_change || turn)
+        && !week
+        && !hd
+        && !app.rw.on
+        && wh0 == (app.cv.w, app.cv.h)
+        && app.started_popin
+    {
         super::rewind::hold_frame(app);
     }
     (app.garden_hot, app.garden_pressure, app.garden_low, app.garden_burning) = (hot, pressure, low, burning);
+    if turn {
+        app.garden.extras.year.turn();
+    }
+    // the week scene stands in for the garden while it is open (extras::week)
+    let r = Rect { x: area.x, y: area.y, width: area.width, height: rows };
+    if week && super::extras::week::strip(app, hd) {
+        super::rewind::after_draw(app);
+        return blit_strip(buf, r, app);
+    }
+    app.garden.extras.week.unsettle();
     let mut weeds = [0f32; 3];
     for (k, o) in app.m.snap.others.iter().take(3).enumerate() {
         weeds[k] = o.cpu;
@@ -467,7 +486,7 @@ pub(crate) fn garden_strip(buf: &mut Buffer, area: Rect, app: &mut App, rows: u1
         right_x: app.right_x,
         compact: app.compact,
         fade,
-        season: app.season,
+        season: app.garden.extras.year.season(app.season),
     };
     // v2 closeup: the close-up (or its crossfade) replaces the garden while it's open
     if hd {
@@ -551,9 +570,15 @@ pub(crate) fn garden_strip(buf: &mut Buffer, area: Rect, app: &mut App, rows: u1
     if app.closeup.on() || app.view == super::WORKS {
         app.cv.overlays.truncate(ov0); // v2 closeup (and the Rootworks): no HUD pills
     }
-    let r = Rect { x: area.x, y: area.y, width: area.width, height: rows };
     #[cfg(test)]
     prof.mark("strip: pills");
+    blit_strip(buf, r, app);
+    #[cfg(test)]
+    prof.mark("strip: blit");
+}
+
+/// The garden's canvas onto the screen: as an image with its text over it, or in half blocks.
+fn blit_strip(buf: &mut Buffer, r: Rect, app: &mut App) {
     if app.graphics() {
         app.cv.bake_pills();
         app.cv.blit_text(buf, r, &app.pal);
@@ -561,8 +586,6 @@ pub(crate) fn garden_strip(buf: &mut Buffer, area: Rect, app: &mut App, rows: u1
     } else {
         app.cv.blit(buf, r, 0, &app.pal);
     }
-    #[cfg(test)]
-    prof.mark("strip: blit");
 }
 
 /// Thin soil-toned rule separating the garden (scene + bed labels) from the panel below.
@@ -576,6 +599,9 @@ fn garden_rule(buf: &mut Buffer, area: Rect, y: u16, app: &App) {
 
 fn garden_labels(buf: &mut Buffer, area: Rect, y: u16, app: &App) {
     let mut p = Pen { buf, area, pal: &app.pal, fade: 1.0 };
+    if app.garden.extras.week.on() && app.view != super::WORKS {
+        return super::extras::week::hint_row(&mut p, y, app);
+    }
     if app.closeup.on() {
         return super::closeup::hint_row(&mut p, y, app); // v2 closeup
     }

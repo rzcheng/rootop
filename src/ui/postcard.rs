@@ -108,6 +108,9 @@ fn draw_scene(app: &mut App, cols: i32, rows: i32) {
     for (k, o) in app.m.snap.others.iter().take(3).enumerate() {
         weeds[k] = o.cpu;
     }
+    if app.garden.extras.year.turning() {
+        app.garden.extras.year.turn();
+    }
     let si = garden::SceneIn {
         t: app.t,
         hour: skyclock::hour_at(app.m.snap.when.max(1.0)),
@@ -122,7 +125,7 @@ fn draw_scene(app: &mut App, cols: i32, rows: i32) {
         right_x: app.right_x,
         compact: app.compact,
         fade: ((app.t / 0.6) as f32).clamp(0.0, 1.0),
-        season: app.season,
+        season: app.garden.extras.year.season(app.season),
     };
     app.garden.draw(&mut app.cv, &si);
     for x in 0..w {
@@ -151,6 +154,8 @@ pub fn capture(cfg: Config, demo: bool, cols: u16, rows: u16, warm: f64, n: usiz
     app.garden.wyrm_secs = Some(6.0);
     // (the soil dive runs ~25 s: it would break the loop)
     app.garden.no_dive = true;
+    // (and no extra begins or moves)
+    app.garden.extras.still = true;
     if !demo && let Ok(mut g) = app.disk.sh.lock() {
         g.recent.clear(); // the quiet disk stand-in has made-up files: none on a real card
     }

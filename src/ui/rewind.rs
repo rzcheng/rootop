@@ -603,6 +603,13 @@ pub fn frame(app: &mut App) {
 
 // ------------------------------------------------------------------ drawing
 
+impl Rewind {
+    /// The moment on show while rewound (unix time).
+    pub fn at(&self) -> f64 {
+        self.committed
+    }
+}
+
 /// The header clock while rewound: `◀ 14:02 · −2h14m`.
 pub fn clock(app: &App) -> Option<String> {
     if !app.rw.on {

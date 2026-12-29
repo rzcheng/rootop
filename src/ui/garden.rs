@@ -204,6 +204,8 @@ pub struct Garden {
     /// Rewind is showing the past (no acts), and acts are off altogether (the postcard's loop)
     pub rewound: bool,
     pub no_dive: bool,
+    /// seasons, rain, rare visitors, the heirloom border and the week scene (`extras`)
+    pub extras: super::extras::Extras,
 }
 
 /// motion: sprouts that left (sinking back into the soil), sprouts that arrived without an
@@ -554,6 +556,23 @@ pub struct Ctx {
     change_t: f64,
 }
 
+/// What the extras' painters see of the garden (a macro: it borrows the garden's fields one by
+/// one, so `extras` itself stays free to change).
+macro_rules! extras_scene {
+    ($g:ident, $si:expr, $c:expr) => {
+        super::extras::Scene {
+            si: $si,
+            tree: &$g.tree,
+            land: &$g.land,
+            grade: $g.grade($si.hour, $c),
+            gy: $g.gy,
+            hh: $c.hh,
+            flat: $g.flat,
+            sun: ($g.sunx, $g.suny),
+        }
+    };
+}
+
 impl Garden {
     pub fn new() -> Self {
         Garden {
@@ -604,6 +623,7 @@ impl Garden {
             bare: false,
             rewound: false,
             no_dive: false,
+            extras: Default::default(),
         }
     }
 
@@ -728,6 +748,7 @@ impl Garden {
         self.sprout_motion = Default::default();
         self.eclipse = Default::default();
         self.dive.snap();
+        self.extras.snap();
     }
     pub fn forget(&mut self, keep: &[&str]) {
         self.anims.retain(|k, _| keep.contains(&k.as_str()));
@@ -751,6 +772,7 @@ impl Garden {
         self.tree.clear = Some(si.right_x - 2);
         self.tree.density = k;
         self.tree.art = cv.pxc;
+        self.tree.dress = self.extras.year.tag();
         cv.overlays.clear();
         cv.ox = 0;
         cv.oy = 0;
@@ -781,6 +803,7 @@ impl Garden {
         }
         let (playing, duck) = self.choreo.active(si.t);
         self.trails.advance(si.t, 1.0 - 0.65 * duck); // v2 trails: working bees duck too
+        self.extras.frame(si.t, 1.0 - 0.65 * duck, self.calm);
         let mut acts = Acts::default();
         // the beds this flight seeds (runs finishing together merge into one flight)
         let mut seeds_a = [0.0f32; 8];
@@ -808,6 +831,9 @@ impl Garden {
         if si.heat > 2.01 {
             self.draw_hell(cv, &ctx, si.beds, dock_x as i32 - 6, lx + 8.0);
         }
+        // (before the sky clock's marks, which are data, and before the dock's probe)
+        let sc = extras_scene!(self, si, &ctx);
+        self.extras.air(cv, &sc);
         if !self.sky_clock.is_empty() {
             let pr = self.hud_right(2 * cv.pyr).unwrap_or(w);
             let geo = super::skyclock::Geo {
@@ -887,6 +913,10 @@ impl Garden {
         self.tree.draw(cv, &ti);
         #[cfg(test)]
         prof.mark("tree");
+        let sc = extras_scene!(self, si, &ctx);
+        self.extras.plants(cv, &sc);
+        #[cfg(test)]
+        prof.mark("extras");
         self.draw_silk(cv, si); // v2 trails: behind the sprouts
         // motion: who arrived and who left since the last frame (ghosts sink into the soil),
         // then where each stands (glides, or burrows when re-laid out far away)
@@ -990,7 +1020,7 @@ impl Garden {
     /// the ground line, the tree's skeleton, and the Seedwyrm's flight this frame (progress,
     /// length, look, visibility, the beds it seeds).
     /// `wyrm_dur(tree)`: how long the HD flight takes from this tree's crown (s).
-    pub fn hd_frame(&mut self, w: i32, h: i32, si: &SceneIn, wyrm_dur: &dyn Fn(&super::tree::Skeleton) -> f32) -> HdFrame {
+    pub fn hd_frame(&mut self, w: i32, h: i32, si: &SceneIn, calm: bool, wyrm_dur: &dyn Fn(&super::tree::Skeleton) -> f32) -> HdFrame {
         let portrait = land::is_portrait(w, h, 2, 4);
         if (self.land.w, self.land.h, self.land.portrait, self.land.k as i32) != (w, h, portrait, 1) {
             self.land = land::layout(w, h, portrait, 1);
@@ -1008,6 +1038,7 @@ impl Garden {
         }
         let (_, duck) = self.choreo.active(si.t);
         self.trails.advance(si.t, 1.0 - 0.65 * duck);
+        self.extras.frame(si.t, 1.0 - 0.65 * duck, calm);
         let flight = self.choreo.flight(si.t).map(|(u, dur, look, vis, args)| (u, dur, look, vis, args.to_vec()));
         HdFrame { gy, skel, flight }
     }
@@ -1137,7 +1168,7 @@ impl Garden {
         // the land's static planes, rebuilt at most when the light, heat, soil state, season,
         // size or the tree's place changes
         let key = format!(
-            "{}|{}|{}|{}|{}|{}|{}|{}|{:?}|{}|{}|{}",
+            "{}|{}|{}|{}|{}|{}|{}|{}|{:?}|{}|{}|{}|{}",
             ph,
             (c.heat * 10.0).round() as i32,
             (c.mem * 2.0).round() as i32,
@@ -1149,7 +1180,8 @@ impl Garden {
             self.season,
             self.flat,
             si.right_x,
-            self.tree.trunk_x().round() as i32
+            self.tree.trunk_x().round() as i32,
+            self.extras.year.tag()
         );
         if key != self.m_key {
             self.m_key = key;
@@ -1237,6 +1269,8 @@ impl Garden {
                 cloud(cv, x, y, mix(cc, sb, if small { 0.35 } else { 0.2 }), ca * if small { 0.7 } else { 1.0 }, small, sb);
             }
         }
+        let sc = extras_scene!(self, si, c);
+        self.extras.sky_back(cv, &sc);
         cv.mask_lvl = 0;
         std::mem::swap(&mut cv.mask, &mut self.bg.sky_cover);
         if nw < 1.0 && c.mem < 1.5 {
@@ -1276,6 +1310,8 @@ impl Garden {
                 }
             }
         }
+        let sc = extras_scene!(self, si, c);
+        self.extras.sky_front(cv, &sc);
     }
 
     /// The land's static planes for this light, heat, season and size (see `land`).
@@ -1295,6 +1331,7 @@ impl Garden {
             crown_w,
             sky: &sky,
             quiet: c.hh > 0.5,
+            dress: self.extras.year.dress().filter(|_| c.hh <= 0.5),
         };
         let pl = land::build(&self.land, &lk);
         self.m0 = pl.streaks.px;
@@ -1499,6 +1536,9 @@ impl Garden {
         }
         key.push(wet.len() as u32);
         key.extend(wet.iter().map(|v| v.to_bits()));
+        let low = si.disk_low > 0.5;
+        key.push(self.extras.year.tag());
+        self.extras.year.ground_key(&mut key, cv.pxc, low, self.tree.crown_x0(), si.beds);
         // soil bands: deeper soil (tall gardens) gains gravel and bedrock
         let soil = self.land.soil as f32;
         let bands: &[(f32, Rgb)] = if soil >= 20.0 * k {
@@ -1611,6 +1651,22 @@ impl Garden {
                     }
                 }
             }
+            self.extras.year.litter(&mut super::extras::year::Ground {
+                out: &mut out,
+                w,
+                top,
+                h,
+                pxc: cv.pxc,
+                k: ki,
+                hq,
+                flat,
+                low,
+                crown_x0: tree.crown_x0(),
+                trunk_x: tree.trunk_x(),
+                beds: si.beds,
+                surf: &surf,
+                grade: &grade,
+            });
             self.bg.ground = out;
             self.bg.ground_key = key;
         }
@@ -2784,6 +2840,7 @@ impl Garden {
             self.season.id(),
             self.flat as u32,
             cv.density as u32,
+            self.extras.year.tag(),
         ];
         if self.closeup.bg.key != key || self.closeup.bg.px.len() != n {
             let mut px = vec![[0.0f32; 3]; n];
@@ -2815,7 +2872,18 @@ impl Garden {
             let tx = self.closeup.trunk_x();
             let crown_w = self.closeup.crown_box().map(|b| b.1 - b.0).unwrap_or(40.0);
             let sky = |y: i32| row(y, false);
-            let lk = land::Look { grade, season: self.season, sun_x: w as f32 * 0.3, flat: self.flat, gate: 0.0, tree_x: tx, crown_w, sky: &sky, quiet: true };
+            let lk = land::Look {
+                grade,
+                season: self.season,
+                sun_x: w as f32 * 0.3,
+                flat: self.flat,
+                gate: 0.0,
+                tree_x: tx,
+                crown_w,
+                sky: &sky,
+                quiet: true,
+                dress: self.extras.year.dress(),
+            };
             let pl = land::build(&lp, &lk);
             for l in [&pl.far.px, &pl.near.px] {
                 for (i, p) in l.iter().enumerate() {
