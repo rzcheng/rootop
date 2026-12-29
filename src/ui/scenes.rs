@@ -1181,3 +1181,44 @@ fn wyrm_scale_sheet() {
         }
     }
 }
+
+/// Resized to anything while it runs, in either graphics mode: no panic, every picture is inside
+/// the window, and one too small for a view keeps none of the last size's.
+#[test]
+fn no_picture_outlives_its_window() {
+    let places = |app: &App| -> Vec<ratatui::layout::Rect> {
+        let art = &app.tokv.art;
+        let tok = [art.jar_at, art.shelf_at].map(|r| r.filter(|_| app.shows_tokens()));
+        [app.garden_rect, app.works.art_at.filter(|_| app.view == super::WORKS)].into_iter().chain(tok).flatten().collect()
+    };
+    for out in [Out::Kitty, Out::Hd] {
+        for view in [super::WORKS, super::TOKENS, super::BOTH] {
+            let (mut app, _) = setup(&Sc::new(170, 52, out, view + 1));
+            let mut r = 7u32 + view as u32;
+            let mut rnd = |n: u32| {
+                r = r.wrapping_mul(1_103_515_245).wrapping_add(12_345);
+                ((r >> 16) % n) as u16
+            };
+            let mut sizes = vec![(170, 52), (30, 6), (170, 52), (39, 40), (120, 7), (170, 52), (1, 1)];
+            sizes.extend((0..100).map(|_| (1 + rnd(200), 1 + rnd(60))));
+            for (k, (w, h)) in sizes.into_iter().enumerate() {
+                app.t = k as f64 * 0.25;
+                let when = super::golden::when_at(13.0) + app.t;
+                super::golden::sim_tick(&mut app, w, when);
+                app.ease(0.1);
+                app.garden_rect = None;
+                if view == super::WORKS {
+                    // (someone picked, their own page, the list, the keys: whatever was open stays so)
+                    super::works::script(&mut app.works, ["", "n", "nz", "xxo", ":?"][k % 5]);
+                }
+                let mut term = Terminal::new(TestBackend::new(w, h)).unwrap();
+                term.draw(|f| super::views::draw(f, &mut app)).unwrap();
+                let at = places(&app);
+                let what = format!("{out:?} view {view} at {w}x{h}");
+                assert!(at.iter().all(|r| r.right() <= w && r.bottom() <= h), "{what}: {at:?}");
+                assert!(w >= 40 && h >= 8 || at.is_empty(), "{what}: {at:?} is left over");
+                assert!((w, h) != (170, 52) || !at.is_empty(), "{what}: no picture");
+            }
+        }
+    }
+}

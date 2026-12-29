@@ -1,7 +1,8 @@
 //! 8 · The Rootworks: for someone running 10–30 coding agents at once, "who needs me, about
 //! what, and where", at a glance (docs/works.md).
 //!
-//! In a graphics terminal of 120x38 or more (the scene, `lab::rw`):
+//! In a graphics terminal (the scene, `lab::rw`; from 120x38 all of this, in a smaller window down to
+//! 80x14, 51x24 or 40x33 the rooms and little else):
 //! - **the top line:** how many need you and the longest wait, how the rest are, the projects by
 //!   colour, and today: turns finished, ≈$ and ≈$ per hour;
 //! - **the rooms:** as many as fit, always in the same places: every agent is in the room of what
@@ -21,7 +22,7 @@
 //!
 //! Elsewhere, the board ([`draw`]): the ticket rail (everyone waiting, oldest first) over the
 //! cabinet (a drawer per agent, by project: its lamp, its vial of context, its name, what it is
-//! doing). Below 120x38 that becomes text ([`text`]). Motion is on the clock; calm mode draws
+//! doing). Below 120x38, or where no rooms fit, that becomes text ([`text`]). Motion is on the clock; calm mode draws
 //! everything still.
 
 mod away;
@@ -78,6 +79,10 @@ pub struct View {
     pub moves: bool,
     /// the Sky Garden shows over the rooms (last frame)
     pub garden_on: bool,
+    /// a small window's scene (last frame): the rooms, and little else
+    snug: bool,
+    /// where its card of the picked one hangs: whose, in what size of window
+    slip: Option<(String, (u16, u16), Rect)>,
     /// the whole list is open over the rooms
     pub all: bool,
     /// where each worker stands (last frame), for the arrows
@@ -133,6 +138,8 @@ impl Default for View {
             art_at: None,
             moves: false,
             garden_on: false,
+            snug: false,
+            slip: None,
             all: false,
             spots: vec![],
             list: (0.0, 0.0, f64::NEG_INFINITY),
@@ -476,6 +483,8 @@ pub fn draw(p: &mut Pen, inp: &Inputs, v: &mut View) {
     let mode = layout::mode(w, h);
     let scene = if inp.graphics { scene_size(w, h, inp.ground) } else { None };
     v.scene = scene.is_some();
+    let snug = scene.is_some_and(|z| z.is_snug());
+    v.snug = snug;
     v.cover.clear();
     let hits = if let Some(z) = scene {
         // one top line across; under it the Rootworks: the Sky Garden, the rooms over the kilns
@@ -524,7 +533,7 @@ pub fn draw(p: &mut Pen, inp: &Inputs, v: &mut View) {
         }
         // the projects in the sky
         let mut sky_hits = vec![];
-        if v.sky.kind != sky::Kind::Garden && z.garden_rows() >= SKY_MIN {
+        if v.sky.kind != sky::Kind::Garden && z.garden_rows() >= SKY_MIN && !snug {
             let mut sub = Pen { buf: &mut *p.buf, area: pic, pal: p.pal, fade: p.fade };
             let rows = z.garden_rows();
             let l = sky::light(inp.hour, inp.mach.heat, v.art.w, rows * 4 * k);
@@ -568,10 +577,28 @@ pub fn draw(p: &mut Pen, inp: &Inputs, v: &mut View) {
         // the picked one: brackets round its sprite, and its card in the sky (or by it, where
         // there is no sky to speak of); the scene's words under the card go
         let sky = z.garden_rows() as u16;
-        let card = sel.filter(|_| !v.all && words > 0.0).map(|i| {
+        let unseen = b.agents.iter().filter(|a| v.live.sprite(&a.id, inp.t).is_none()).count();
+        let listing = rooms::listing(w, sky, snug, b.agents.len(), unseen, inp.quiet);
+        let open = sel.filter(|_| !v.all && words > 0.0);
+        if snug && let Some(i) = open {
+            // (it keeps its place, unless its own sprite walked under it)
+            let id = &b.agents[i].id;
+            let body = v.live.body(id, inp.t).map(|(x, y, hw, tall)| [x - hw, y - tall, x + hw, y].map(|q| q.round() as i32));
+            let clear = |r: &Rect| body.is_none_or(|a| !plaques::meet(a, plaques::px_of(r)));
+            let tall = draw::slip_rows(&b.agents[i], now, rooms::slip_wide(w)).min(ih);
+            if !v.slip.as_ref().is_some_and(|(q, z, r)| q == id && *z == (w, ih) && r.height == tall && clear(r)) {
+                let mut dear = play::dear(&v.live, &b, inp.t, &[listing], None);
+                dear.extend(body.map(|a| (a, 20.0 * plaques::FACE)));
+                v.slip = Some((id.clone(), (w, ih), rooms::slip_at((w, ih), tall, &dear)));
+            }
+        } else {
+            v.slip = None;
+        }
+        let card = open.map(|i| {
             let (cw, ch) = (60i32, 8i32);
             let sprite = v.live.sprite(&b.agents[i].id, inp.t).map(|(sx, sy, top)| (sx as i32, sy as i32, top));
-            let r = rooms::card_at(w, sky).unwrap_or_else(|| {
+            let slip = v.slip.as_ref().map(|s| s.2);
+            let r = rooms::card_at(w, sky).or(slip).unwrap_or_else(|| {
                 let (x, y) = match sprite {
                     Some((sx, sy, top)) => {
                         let above = top / 4 - ch - 1;
@@ -585,8 +612,7 @@ pub fn draw(p: &mut Pen, inp: &Inputs, v: &mut View) {
         });
         let typing = v.play.typing();
         // (what hangs over the scene, and where: no word is cut in half by it)
-        let over: Vec<Rect> =
-            [Some(rooms::list_rect(w, sky, b.agents.len())), card.map(|c| c.1), typing.then(|| plaques::find_at(w, ih, sky))].into_iter().flatten().collect();
+        let over: Vec<Rect> = [Some(listing), card.map(|c| c.1), typing.then(|| plaques::find_at(w, ih, sky))].into_iter().flatten().collect();
         play::hang(v, &b, inp, (w, ih), &over);
         let hung = v.play.hung();
         let under_board = |x: i32, y: i32, n: i32| {
@@ -621,7 +647,30 @@ pub fn draw(p: &mut Pen, inp: &Inputs, v: &mut View) {
             tall = rows;
         }
         let mut sub = Pen { buf: &mut *p.buf, area: pic, pal: p.pal, fade: p.fade };
-        let f = rooms::Frame { b: &b, now, t: inp.t, calm: inp.calm, sel, lamps: &lamp_cols, sky, open: v.all, tall, focus, play: &v.play, quiet: inp.quiet };
+        // (the names make way for what hangs over the rooms, in a small window)
+        let names_off = match card {
+            _ if !snug => vec![],
+            _ if typing => vec![plaques::find_at(w, ih, sky)],
+            Some((_, r, _)) => vec![listing, r],
+            None => vec![listing],
+        };
+        let f = rooms::Frame {
+            b: &b,
+            now,
+            t: inp.t,
+            calm: inp.calm,
+            sel,
+            lamps: &lamp_cols,
+            sky,
+            snug,
+            unseen,
+            over: &names_off,
+            open: v.all,
+            tall,
+            focus,
+            play: &v.play,
+            quiet: inp.quiet,
+        };
         let mut px = draw::Px { cv: &mut v.art, k };
         // (the names first: the list is over them, and the open one instead of them)
         let mut hits = if v.all || words <= 0.0 {
@@ -637,6 +686,7 @@ pub fn draw(p: &mut Pen, inp: &Inputs, v: &mut View) {
         if let Some(n) = v.away.note().filter(|_| !v.all && words > 0.0 && !typing).cloned() {
             let at = rooms::card_at(w, sky).map(|r| Rect { height: rooms::note_rows(&n, &b), ..r });
             let at = at.map(|r| card.map_or(r, |(_, c, _)| Rect { y: c.y + c.height + 1, ..r })).filter(|r| r.y + r.height <= sky);
+            let at = at.or_else(|| (snug && card.is_none()).then(|| rooms::note_slip(w, listing)));
             if let Some(r) = at {
                 let u = v.away.show(inp.t, inp.calm);
                 rooms::note(&mut sub, &mut px, &f, &n, r, inp.show_cost, u);
@@ -656,7 +706,12 @@ pub fn draw(p: &mut Pen, inp: &Inputs, v: &mut View) {
                 }
             }
             if !typing {
-                rooms::card(&mut sub, &mut px, &draw::Card { b: &b, a: &b.agents[i], now, show_cost: inp.show_cost, copied }, r);
+                let c = draw::Card { b: &b, a: &b.agents[i], now, show_cost: inp.show_cost, copied };
+                if r.height < 8 {
+                    rooms::slip(&mut sub, &mut px, &c, r)
+                } else {
+                    rooms::card(&mut sub, &mut px, &c, r)
+                }
                 v.cover.push(r);
             }
         }
@@ -682,6 +737,7 @@ pub fn draw(p: &mut Pen, inp: &Inputs, v: &mut View) {
             machine: &inp.machine,
             focus,
             copied,
+            graphics: inp.graphics,
             quiet: inp.quiet,
         };
         let hits = text::draw(p, &tf);
@@ -776,11 +832,11 @@ pub fn draw_view(buf: &mut Buffer, area: Rect, app: &mut App, fade: f32) {
     // with the rooms, the Sky Garden is drawn first, as wide as the scene, and pasted into it
     let ground = (app.hd(), if app.hd() { 2 } else { app.caps.density().max(1) });
     let z = if app.graphics() && inside.is_none() { scene_size(area.width, area.height, Some(ground)) } else { None };
-    app.works.garden_on = z.is_some();
-    if let Some(z) = z {
+    app.works.garden_on = z.is_some_and(|z| z.garden_rows() > 0);
+    if let Some(z) = z.filter(|z| z.garden_rows() > 0) {
         let (cols, _) = z.cells();
         let rows = z.garden_rows() as u16;
-        sky::set_no_islets(rows as i32 >= SKY_MIN && app.works.sky.kind == sky::Kind::Islands);
+        sky::set_no_islets(rows as i32 >= SKY_MIN && !z.is_snug() && app.works.sky.kind == sky::Kind::Islands);
         crate::ui::views::garden_strip(buf, Rect { y: area.y + 1, height: rows, width: cols as u16, ..area }, app, rows);
         sky::set_no_islets(false);
         app.garden_rect = None;
@@ -932,6 +988,7 @@ pub fn key(v: &mut View, code: KeyCode) -> Key {
         KeyCode::Char('y') => copy(v),
         KeyCode::Char('f') => next_project(v),
         // (only where there is a sky over rooms)
+        KeyCode::Char('i') if v.snug => Key::Flash("the islands need a bigger window (120x38)".into()),
         KeyCode::Char('i') if v.garden_on => {
             v.sky.turn();
             Key::Flash(format!("the sky: {}", v.sky.kind.title()))
@@ -1091,6 +1148,8 @@ pub fn hints(v: &View) -> &'static str {
         }
     } else if v.spots.is_empty() {
         "n who needs you · ↑↓ pick · 1-9 ticket · f project · tab views"
+    } else if v.snug {
+        "n who needs you · ? keys · ←↑↓→ pick · / find · o list · f project · tab views"
     } else {
         "n who needs you · ←↑↓→ or click pick · / find · ? all keys · f project · o list · tab views"
     }

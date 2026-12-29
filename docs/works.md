@@ -2,7 +2,7 @@
 
 The Works, or Rootworks, answers one question: which agent needs me, and what is each one doing?
 
-It shows every agent session that is live or was seen in the last hour. In a graphics terminal of 120x38 or more it is a picture: a cutaway under the garden, with each agent in the room of what it does. Any other terminal gets [the board](#the-board), which says the same in text.
+It shows every agent session that is live or was seen in the last hour. In a graphics terminal it is a picture: a cutaway under the garden, with each agent in the room of what it does. From 120x38 it has everything; [a small window](#small-windows), down to 80x14 or a tall pane of 40x33, has the rooms and little else. Any other terminal gets [the board](#the-board), which says the same in text.
 
 The code is `src/ui/works/` (who is here, the list, the board, keys) and `src/ui/lab/rw_*.rs` (the picture). What it reads from the agents' logs is in [tokens.md](tokens.md#privacy-and-cost).
 
@@ -173,14 +173,32 @@ The soil is layered: turf that carries on from the garden's grass, dark humus wi
 
 In HD, the rooms and soil are still drawn on the standard grid. They then get a finish at the finer one: lit edges, contact shadows and a faint grain, so they match the HD garden above.
 
+## Small windows
+
+Under 120x38 the rooms are kept and the rest makes way (`src/ui/lab/rw_snug.rs`). As a window shrinks, these go, in this order: the islands, the list in the sky and the picked one's big card, the garden, the still, the memory vein, the kilns with the rest of the machine. Only then do rooms go, the least missed first: the dorm, the hive, the periscope, the press, the engine and the study. Their agents share a room that is left. The porch is always top left.
+
+| Terminal | What shows |
+|---|---|
+| 80x24 | 6 rooms on two floors |
+| 100x30 | 6 wider rooms, the memory vein and the kilns |
+| 60x50 | 8 rooms on four floors, a strip of sky, the memory vein and the kilns |
+| 120x20 | 4 rooms on one floor, the kilns and the still |
+| 80x14, 51x24, 40x33 | 3 rooms: the porch, the workshop and the hot spring. The smallest pictures |
+| smaller, or without graphics | text |
+
+- **The list** is one plank at the top right: how many are in no room ("+11 more"; a small window has fewer seats) and `o`, which opens the whole list. Where that is longer than the window, it turns its pages with the picked one. A window with some sky and 84 columns has the list beside the tree.
+- **The card** of the picked one is four or five rows, hung where it hides the fewest faces, and never its own agent.
+- **`?`** has two columns, or one, and leaves out the keys for fun first. All keys work but `i`, as there are no islands.
+- **The text page** has a line per agent, as many as there is height for, then "+N more"; `↑` `↓` bring up the others.
+
 ## The board
 
-Terminals without graphics, or smaller than 120x38, get the board:
+Terminals without graphics get the board:
 
 - **The ticket rail:** everyone waiting on you, in the porch's order. Each ticket has a number, a glyph (`?` asks, `✉` done, `✗` crashed), the name, the project, the ask and its age. The age goes from amber to orange at 5 minutes and red at 10.
 - **The cabinet:** a drawer per agent, grouped by project, in the order they first came. Each has a lamp for its state and a vial of context (yellow from 75%, red from 90%).
 
-Drawers take one line from about 120x40 and two from about 180x52. Smaller windows get the same answers as plain text (`src/ui/works/text.rs`).
+Drawers take one line from about 120x38 and two from about 180x52. Smaller windows get the same answers as plain text (`src/ui/works/text.rs`), and so do graphics terminals too small for any rooms.
 
 ## Keys
 

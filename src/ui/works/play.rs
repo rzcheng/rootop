@@ -1049,7 +1049,7 @@ fn says(play: &Play, live: &rw::Live, w: Thing, b: &Board, inp: &Inputs) -> Opti
 /// What no board should hide, and how dear it is: who waits on you, then everyone's face, the signs,
 /// the list and the card (`over`, cells of the scene), what is written, the leaflings on their
 /// bench, and whatever else than `what` can be pointed at.
-fn dear(live: &rw::Live, b: &Board, t: f64, over: &[Rect], what: Option<Thing>) -> Vec<Dear> {
+pub(super) fn dear(live: &rw::Live, b: &Board, t: f64, over: &[Rect], what: Option<Thing>) -> Vec<Dear> {
     // (the list, with the ends of its ropes)
     let mut v: Vec<Dear> = over.iter().map(|r| (plaques::px_of(&Rect { height: r.height + 1, ..*r }), 300.0)).collect();
     for a in &b.agents {
@@ -1125,7 +1125,15 @@ pub(super) fn boards(p: &mut Pen, px: &mut Px, play: &Play, b: &Board, inp: &Inp
     let turn = play.sky_turn(t);
     if turn.abs() > 0.02 {
         // (beside the thermometer; the picked one's card keeps its place)
-        plaques::sundial(p, px, (8, card.map_or(0, |r| r.y + r.height + 1)), inp.hour, inp.hour - turn, (turn.abs() as f32 * 2.5).min(1.0));
+        let y = card.map_or(0, |r| r.y + r.height + 1);
+        plaques::sundial(
+            p,
+            px,
+            (8.min(w.saturating_sub(plaques::DIAL + 1)), if y + 2 > h { 0 } else { y }),
+            inp.hour,
+            inp.hour - turn,
+            (turn.abs() as f32 * 2.5).min(1.0),
+        );
     }
     if let Some(c) = &play.card {
         plaques::picture(px, c, t, inp.calm);

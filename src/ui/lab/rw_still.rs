@@ -109,6 +109,7 @@ impl Sc {
 
     // ------------------------------------------------------------ a frame of it
     fn rw_still(&mut self, cx: &Cx) {
+        if !cx.rw.still { return; }
         let (rw, m) = (cx.rw, cx.m); let s = still_at(rw); let d = &m.day; let one = 1.0 / self.k as f32; let y1 = rw.boil.3; let h = d.now as usize % 24;
         let t = ((self.t * 10.0).floor() / 10.0) as f32;
         // what runs in the pipe: beads of it at an even pace, bigger the more is spent

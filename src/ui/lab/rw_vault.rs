@@ -94,6 +94,7 @@ impl Sc {
     /// What of the vein never moves: its wall and glass, and (`roots`) the root threads that hold
     /// it in the soil, over it. Drawn once a layout (`Ground::paint`).
     fn rw_artery_still(&mut self, rw: &Rw, roots: bool) {
+        if !rw.vein { return; }
         let y = Self::vein_y(rw); let (x0, x1) = (2, rw.vault.0 + 6); let one = 1.0 / self.k as f32;
         if !roots {
             self.each((x0, y - 3, x1, y + 7), |p, x, py, gx, gy| { let v = py - (y + Self::vein_bend(x as i32)) as f32; if !(-1.0..5.0).contains(&v) { return; }
@@ -105,6 +106,7 @@ impl Sc {
             self.root_tw(&[(b - 2.5 * s, yf - 4.0), (b - 0.8 * s, yf - 1.6), (b + 0.9 * s, yf + 0.6), (b + 1.8 * s, yf + 3.5), (b + 2.6 * s, yf + 6.0)], 1.5, 0.6, 0.0); }
     }
     fn rw_artery(&mut self, cx: &Cx, (bed, roots): (&Stamp, &Stamp)) {
+        if !cx.rw.vein { return; }
         let rw = cx.rw; let y = Self::vein_y(rw); let (x0, x1) = (2, rw.vault.0 + 6); let m = cx.m; let len = (x1 - x0) as f32; let one = 1.0 / self.k as f32; let t = ((self.t * 10.0).floor() / 10.0) as f32; let sq = (m.squeeze / 2.0).clamp(0.0, 1.0);
         self.stamp(bed);
         // the sap, from the tree: what apps hold, what the system has wired, what is squeezed small,
@@ -162,6 +164,7 @@ impl Sc {
         for (x, rate, up) in [(xa, cx.m.net, true), (xb, cx.m.net_in, false)] { if rate < 0.02 { continue; } let br = (rate.ln_1p() / 3.0).clamp(0.2, 1.0); let len = (1.0 + 4.0 * br) * k; let (body, light) = if up { (hx(0xb04a90), hx(0xffb4e4)) } else { (hx(0x2c90b8), hx(0xb4f0ff)) };
             let span = (ybot - ytop) as f64; let mut j = 0.0; while j < span { let u = (j + self.t * 12.0).rem_euclid(span); let y = (if up { ybot as f64 - u } else { ytop as f64 + u }) as f32 * k;
                 for i in 0..len as i32 { let head = if up { i == 0 } else { i == len as i32 - 1 }; for w in 0..self.k { let yy = y as i32 + i; if yy < ybot * self.k { self.cv.set(x * self.k + w, yy, if head { light } else if w == 0 { mix(body, light, 0.4) } else { body }); } } } j += 9.0; } }
+        if !rw.vein { return; }
         let s = net_words(cx.m); let lx = (xa - 6 - 2 * s.chars().count() as i32) / 2 * 2; self.soil_plate(lx, rw.crust, &s, SEC);
         // (each way in the colour of its capsules)
         let ly = Self::vein_y(rw); let up = format!("↑{:.1}", cx.m.net); self.tp(lx, ly, &up, hx(0xffa8dc), 0.0); self.tp(lx + 2 * up.chars().count() as i32 + 2, ly, &format!("↓{:.1}", cx.m.net_in), hx(0x98e4ff), 0.0);

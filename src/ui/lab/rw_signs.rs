@@ -119,7 +119,7 @@ impl Sc {
     }
 
     /// the row (std px) of the porch's sign's words: under the memory vein and its words, over the back row's heads
-    fn sign_y(rw: &Rw, q: &Rm4) -> i32 { ((q.ceil - 2 + 3).div_euclid(4) * 4).max(Self::vein_y(rw) + 8) }
+    fn sign_y(rw: &Rw, q: &Rm4) -> i32 { let y = (q.ceil - 2 + 3).div_euclid(4) * 4; if rw.vein { y.max(Self::vein_y(rw) + 8) } else { y } }
     /// The porch's sign, on the beam over its line: how many need you and the oldest wait. Lit, with the light of
     /// it on the wood and the earth round it, while anyone waits (the one place in the view that shines amber); a
     /// plain dark board that says "all clear" when nobody does. In front of everything: nobody's letter covers it.

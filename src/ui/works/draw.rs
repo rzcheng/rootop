@@ -912,6 +912,61 @@ pub fn matter_rows(a: &Agent, now: f64, w: u16) -> u16 {
     wrap(&matters(a, now).1, (w - 6 - LABEL) as usize, 2).len() as u16
 }
 
+/// The rows a small window's card needs, `w` cells wide.
+pub fn slip_rows(a: &Agent, now: f64, w: u16) -> u16 {
+    3 + wrap(&matters(a, now).1, w.saturating_sub(6) as usize, 2).len() as u16
+}
+
+/// What the card says in a small window, in `r` ([`slip_rows`], or as many as there are): who, and
+/// since when; what matters now, on two lines at most; whose it is; the keys.
+pub fn slip_words(p: &mut Pen, f: &Card, r: Rect) {
+    let a = f.a;
+    let (x0, end) = (r.x + 3, r.x + r.width.saturating_sub(3));
+    let w = end.saturating_sub(x0) as usize;
+    let len = |s: &str| s.chars().count() as u16;
+    let last = r.y + r.height;
+    let (age, wait) = (board::now_for(a, f.now), a.waiting());
+    let state = match wait {
+        Some(Wait::Ask) => format!("asks you · {}", board::age(age)),
+        Some(Wait::Done) => format!("your turn · {}", board::age(age)),
+        None if a.put_off.is_some() => board::now_at(a),
+        None => format!("{} · {}", board::now_at(a), board::age(age)),
+    };
+    let state = pad(&state, (len(&state) as usize).min(w * 3 / 5));
+    p.over(x0, r.y, pad(&terse(&a.name), w.saturating_sub(len(&state) as usize + 2)).trim_end(), TXT, true);
+    p.over(end - len(&state), r.y, &state, if wait.is_some() { age_c(age) } else { status(a, f.now).0.1 }, false);
+    let (_, text, c) = matters(a, f.now);
+    let mut y = r.y + 1;
+    for l in wrap(&text, w, 2) {
+        if y < last {
+            p.over(x0, y, &l, c, wait == Some(Wait::Ask));
+        }
+        y += 1;
+    }
+    // whose it is and what it has used: whole parts, as many as fit
+    let mut parts = vec![(a.project.clone(), super::hues::pair(a.hue).1)];
+    parts.extend(a.ctx.map(|c| (format!("ctx {:.0}%", c * 100.0), if c >= 0.75 { ctx_c(c) } else { SEC })));
+    parts.extend(a.cost.filter(|_| f.show_cost).map(|c| (format!("≈{}", board::money(c)), DIM)));
+    parts.push((if a.model.is_empty() { a.provider.clone() } else { a.model.clone() }, DIM));
+    parts.extend(a.branch.clone().map(|b| (format!("on {b}"), DIM)));
+    let mut x = x0;
+    for (k, (s, c)) in parts.into_iter().enumerate().filter(|_| y < last) {
+        let s = if k == 0 { pad(&s, (len(&s) as usize).min(w)) } else { s };
+        if x + len(&s) <= end {
+            x = p.over(x, y, &s, c, false) + 2;
+        }
+    }
+    y += 1;
+    let mut x = x0;
+    for (key, what) in [("⏎", "its page"), (if f.copied { "" } else { "y" }, if f.copied { "copied" } else { "copy resume" }), ("n", "next"), ("esc", "close")]
+    {
+        if y < last && x + len(key) + 1 + len(what) <= end {
+            x = p.over(x, y, key, SEC, false) + !key.is_empty() as u16;
+            x = p.over(x, y, what, if key.is_empty() { CLEAR_T } else { FAINT }, false) + 3;
+        }
+    }
+}
+
 /// What the focus card says, in `r`: who it is, its project, branch and model; what it asks of you
 /// in full, what it answered, or what it is at; its last message and what it has done so far; its
 /// context, spend, time, and what its project finished today; the keys. Over the planks in `px`, or
