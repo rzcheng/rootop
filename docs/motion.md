@@ -34,6 +34,7 @@ Each actor enters and leaves somewhere sensible:
 | its seed | is drawn falling from the start | drifts down, lands, fades into the soil |
 | the tree's beads, bands and flyers | fade in | fade out before their window ends |
 | sun, moon, stars, fireflies, clouds | crossfade over the sky's 20 minutes | the same |
+| the shower | its cloud gathers, then rain fades in below it | the rain thins out, then the cloud fades |
 | weeds | grow out of the soil | sink into it |
 | a Works agent | climbs down the hatch | climbs out |
 

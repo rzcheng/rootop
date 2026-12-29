@@ -6,6 +6,7 @@ The garden is the picture in the Machine and Runs views (and in Both), and the s
 |---|---|
 | a sprout | a training run, growing with its progress. In a project that reports no progress, any process that has used 20% CPU for 10 seconds gets one too |
 | the weather | CPU |
+| rain | work waiting for a free core |
 | a bee | an agent session |
 | a weed | a heavy app outside your projects |
 | the Guardian Tree | disk in its crown, swap in its trunk, memory at its roots, today's AI tokens as blossoms |
@@ -26,6 +27,22 @@ The strain level comes from the CPU of the whole machine:
 | on fire | over 92%, or heavy thermal throttling | black hills lit red, flames, embers |
 
 A level changes 2.5 points past its threshold, so it never flickers at the edge.
+
+### Rain is the queue
+
+CPU stops at 100%, but the queue behind it can keep growing. A shower falls left of the tree when there is clearly more work than the cores can take: the 1-minute load average divided by the number of cores.
+
+| Load per core | Rain |
+|---|---|
+| under 1 | none |
+| over 1.25 | a thin shower; the footer says "rain: load 20.4 on 12 cores", at most once in 10 minutes |
+| 2.5 and more | a downpour |
+
+Between 1 and 1.25 it stays as it was. The CPU has to be busy too (at least half), because on Linux the load also counts work that waits for the disk. The average lags behind by about a minute, so rain starts late. When the garden is on fire the rain keeps falling and turns to steam.
+
+This slate cloud hangs beside the tree. The small blue one over a single sprout is something else: that run crashed.
+
+In a container the load is usually the whole host's, like the CPU. There is no rain in windows too narrow for it (HD needs more height than an 80 x 24 window gives, so the cloud never hangs over a sprout's head), in the rewind (the load isn't kept), on postcards or over the Works. The footer line still comes. In calm mode the rain stands still. The code is `src/ui/extras/rain.rs`.
 
 ## Sprouts
 

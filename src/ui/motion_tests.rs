@@ -923,3 +923,172 @@ fn resting_bees_are_alive() {
     let calm: std::collections::HashSet<u64> = crops(16.0, true, 14.0).into_iter().collect();
     assert_eq!(calm.len(), 1, "in calm a resting bee holds still");
 }
+
+// ---------------------------------------------------------------- queue rain
+use crate::ui::extras::rain::tests::tick as rain_tick;
+
+/// A garden with one bed, and rain switched on or off.
+fn rain_scene(w: i32, h: i32, cell: (i32, i32), hour: f64, on: bool) -> Scene {
+    let mut s = Scene::sized(w, h, hour);
+    (s.cv.pxc, s.cv.pyr) = cell;
+    s.g.extras.on.rain = on;
+    s.tag = format!("-{w}x{h}-{hour}-{on}");
+    s
+}
+fn rain_bed() -> [Bed; 1] {
+    [bed("demo-lab", 4, 40, vec![sprout("a", 8), sprout("b", 23)], 0, 0)]
+}
+/// The pixels the rain drew: where the picture differs from its twin's, and what it shows there.
+fn rain_px(a: &Canvas, b: &Canvas) -> Vec<(usize, Rgb)> {
+    (0..a.px.len()).filter(|&i| d(a.px[i], b.px[i]) > 0.5).map(|i| (i, a.px[i])).collect()
+}
+
+/// A shower gathers, gets stronger, clears, is called back half way and goes: nothing pops, and
+/// afterwards the garden is the one that never had it, also where the tree repainted meanwhile.
+#[test]
+fn rain_comes_and_goes_without_a_pop() {
+    let (half, std) = ((170, 52, (1, 2)), (240, 64, (2, 4)));
+    for ((w, h, cell), fps, hour, heat) in [
+        (half, 16.0, 13.0, 1.0),
+        (half, 24.0, 23.0, 1.0),
+        (half, 30.0, 13.0, 3.0),
+        (half, 24.0, 23.0, 3.0),
+        (std, 16.0, 13.0, 1.0),
+        (std, 24.0, 23.0, 1.0),
+        (std, 30.0, 23.0, 3.0),
+        (std, 24.0, 13.0, 3.0),
+    ] {
+        let mk = |on: bool| rain_scene(w, h, cell, hour, on);
+        let copy = |c: &Canvas| Canvas { px: c.px.clone(), overlays: vec![], mask: vec![], ..Canvas::new(c.w, c.h) };
+        let (mut s, mut twin) = (mk(true), mk(false));
+        let mut last: Option<(Canvas, Canvas)> = None;
+        let what = format!("{w}x{h} {fps} fps {hour} h heat {heat}");
+        let mut drew = 0;
+        for k in 0..(23.0 * fps) as usize {
+            let t = 10.0 + k as f64 / fps;
+            let q = match t {
+                11.0..14.0 => 1.4,
+                14.0..19.0 => 2.6,
+                20.5..28.0 => 2.0,
+                _ => 0.3,
+            };
+            s.g.extras.rain.feed(&rain_tick(t, q, 0.9));
+            if t >= 16.0 {
+                s.g.tree_data.mem = 0.8;
+                twin.g.tree_data.mem = 0.8;
+            }
+            s.frame(&rain_bed(), t, heat);
+            twin.frame(&rain_bed(), t, heat);
+            if (17.0..18.0).contains(&t) {
+                drew = drew.max(rain_px(&s.cv, &twin.cv).len());
+            }
+            if let Some((a, ta)) = &last {
+                // (2 px may come out from behind a bee; a whole drop is 3 and more)
+                let pops: Vec<_> = actor_pops(a, &s.cv, ta, &twin.cv).into_iter().filter(|p| p.0 > 2).collect();
+                assert_smooth(&what, t, &pops);
+            }
+            last = Some((copy(&s.cv), copy(&twin.cv)));
+        }
+        assert!(drew > 60, "{what}: a full shower draws {drew} px");
+        assert_eq!(rain_px(&s.cv, &twin.cv).len(), 0, "{what}: something of the shower stayed");
+    }
+}
+
+/// The thermometer glides away from whatever moves behind it: the shower must not be that.
+#[test]
+fn rain_leaves_the_thermometer_alone() {
+    for (w, h, cell) in [(80, 26, (1, 2)), (120, 30, (1, 2)), (170, 52, (1, 2)), (160, 36, (2, 4)), (240, 60, (2, 4))] {
+        let (mut s, mut twin) = (rain_scene(w, h, cell, 13.0, true), rain_scene(w, h, cell, 13.0, false));
+        for k in 0..160 {
+            let t = 10.0 + k as f64 / 16.0;
+            s.g.extras.rain.feed(&rain_tick(t, if t > 11.0 { 2.5 } else { 0.3 }, 0.9));
+            s.frame(&rain_bed(), t, 1.0);
+            twin.frame(&rain_bed(), t, 1.0);
+            assert_eq!(s.g.dock_x, twin.g.dock_x, "{w}x{h} at {t}");
+        }
+        assert!(!rain_px(&s.cv, &twin.cv).is_empty(), "{w}x{h}: it rained");
+    }
+}
+
+/// Calm holds the drops where they were, one frame a second or many; no splash.
+#[test]
+fn calm_rain_is_still() {
+    let shower = |s: &mut Scene, twin: &mut Scene, t: f64| {
+        s.g.extras.rain.feed(&rain_tick(t, 2.5, 0.9));
+        s.frame(&rain_bed(), t, 0.0);
+        twin.frame(&rain_bed(), t, 0.0);
+        // (where only: the light behind the drops may change by a shade)
+        let gy = s.g.ground_y();
+        let (w, px) = (s.cv.w as usize, rain_px(&s.cv, &twin.cv));
+        px.into_iter().map(|p| p.0).filter(|i| (i / w) < gy as usize - 1).collect::<Vec<_>>()
+    };
+    for (w, h, cell) in [(170, 52, (1, 2)), (240, 64, (2, 4))] {
+        let (mut s, mut twin) = (rain_scene(w, h, cell, 13.0, true), rain_scene(w, h, cell, 13.0, false));
+        let mut before = vec![];
+        for k in 0..100 {
+            before = shower(&mut s, &mut twin, 10.0 + k as f64 / 24.0);
+        }
+        (s.g.calm, twin.g.calm) = (true, true);
+        let t0 = 10.0 + 99.0 / 24.0;
+        let held = shower(&mut s, &mut twin, t0 + 1.0 / 24.0);
+        // (a mote or a wing passing the rain may differ by a px or two; one step moves far more)
+        let moved =
+            |a: &[usize], b: &[usize]| a.iter().filter(|i| b.binary_search(i).is_err()).count() + b.iter().filter(|i| a.binary_search(i).is_err()).count();
+        assert!(moved(&before, &held) < 6, "{w}x{h}: turning calm on moves {} px of it", moved(&before, &held));
+        for k in 1..6 {
+            let now = shower(&mut s, &mut twin, t0 + k as f64);
+            assert!(moved(&now, &held) < 6, "{w}x{h}: calm, {k} s on: {} px moved", moved(&now, &held));
+        }
+    }
+}
+
+/// The same rain at every frame rate, in 8 steps a second.
+#[test]
+fn rain_falls_at_one_speed() {
+    let at5 = |fps: f64| {
+        let (mut s, mut twin) = (rain_scene(240, 64, (2, 4), 13.0, true), rain_scene(240, 64, (2, 4), 13.0, false));
+        let (mut last, mut steps): (Vec<usize>, i32) = (vec![], 0);
+        for k in 0..=(5.0 * fps) as usize {
+            let t = 10.0 + k as f64 / fps;
+            s.g.extras.rain.feed(&rain_tick(t, 2.5, 0.9));
+            s.frame(&rain_bed(), t, 1.0);
+            twin.frame(&rain_bed(), t, 1.0);
+            let px: Vec<usize> = rain_px(&s.cv, &twin.cv).into_iter().map(|p| p.0).collect();
+            // (over the last second; a mote or a leaf that passes the rain moves a few px of it)
+            let moved = px.iter().filter(|i: &&usize| last.binary_search(*i).is_err()).count();
+            steps += (k > (4.0 * fps) as usize && moved > 30) as i32;
+            last = px;
+        }
+        (last, steps)
+    };
+    let (a, n) = at5(24.0);
+    assert!((6..=8).contains(&n), "{n} changes a second");
+    for fps in [16.0, 60.0] {
+        assert_eq!(at5(fps).0, a, "{fps} fps against 24");
+    }
+}
+
+/// The finish marks on the sun's path are data: the shower's cloud passes behind them.
+#[test]
+fn finish_marks_stay_in_front_of_the_cloud() {
+    let shot = |mark: bool| {
+        let mut s = rain_scene(320, 72, (2, 4), 13.0, true);
+        for k in 0..48 {
+            let t = 10.0 + k as f64 / 24.0;
+            s.g.extras.rain.feed(&rain_tick(t, 1.4, 0.9));
+            if mark {
+                // (a run that ends at about two: on the arc, behind the shower's column)
+                let run =
+                    super::super::skyclock::Feed { key: "a", proj: "demo-lab", status: crate::progress::Status::Running, eta: Some(1.2 * 3600.0), teal: false };
+                s.g.sky_clock.feed(t, 1e9, [run].into_iter());
+            }
+            s.frame(&rain_bed(), t, 1.0);
+        }
+        s
+    };
+    let (a, b) = (shot(true), shot(false));
+    let (x0, x1) = b.g.extras.rain.span().unwrap();
+    let (x0, x1) = ((x0 * 320.0) as i32, (x1 * 320.0) as i32);
+    let over = (10..23).flat_map(|y| (x0..x1).map(move |x| (x, y))).filter(|&(x, y)| d(a.cv.get(x, y), b.cv.get(x, y)) > 30.0).count();
+    assert!(over >= 4, "only {over} px of the mark show on the cloud");
+}

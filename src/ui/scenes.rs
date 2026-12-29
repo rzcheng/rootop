@@ -1254,3 +1254,46 @@ fn the_demo_round_shows_every_extra() {
         }
     }
 }
+
+/// Queue rain says something about now, and about this machine's garden: nothing of it shows
+/// over the Works or in the rewind, and it is there again when the garden is live.
+#[test]
+fn rain_stays_out_of_the_works_and_the_rewind() {
+    let raining = |app: &App| app.garden.extras.rain.presence() > 0.0;
+    let held = |app: &mut App, k: usize| {
+        if k == 0 {
+            app.garden.extras.held = extras::Held::parse("rain");
+        }
+    };
+    let sc = Sc { at: 4.0, ..Sc::new(120, 40, Out::Kitty, 8) };
+    let mut frames = 0;
+    play_with(&sc, 8.0, &mut |app, k| held(app, k), &mut |app, _, _| {
+        assert!(!raining(app), "rain over the Works");
+        frames += 1;
+    });
+    assert!(frames > 30);
+    let sc = Sc { at: 40.0, ..Sc::new(120, 40, Out::Kitty, 3) };
+    let (mut live, mut past, mut again) = (0, 0, 0);
+    play_with(
+        &sc,
+        8.0,
+        &mut |app, k| {
+            held(app, k);
+            match k {
+                200 => _ = rewind::key(app, crossterm::event::KeyCode::Char('[')),
+                240 => rewind::go_live(app),
+                _ => {}
+            }
+        },
+        &mut |app, _, k| match (app.rw.on, k) {
+            (true, _) => {
+                assert!(!raining(app), "rain in the past");
+                past += 1;
+            }
+            (_, 100..200) => live += raining(app) as i32,
+            (_, 245..) => again += raining(app) as i32,
+            _ => {}
+        },
+    );
+    assert!(live == 100 && past >= 30 && again > 50, "live {live}, past {past}, live again {again}");
+}
