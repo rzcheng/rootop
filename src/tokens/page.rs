@@ -392,12 +392,17 @@ pub fn demo(t: f64, states: &[SessTok], total: &super::ProjTok, projects: &HashM
         daily[DAYS - 7 + k] = total.week[k];
     }
     p.daily = daily.clone();
-    // per-day totals for the day stats: the month above, and a made-up season before it (rootop
-    // "remembers" 140 days); every day's usage is today's mix scaled to its work
+    // per-day totals for the day stats: the month above, and made-up months before it, back to the
+    // 150th day with work (the garden's heirloom border opens a plant there); every day's usage is
+    // today's mix scaled to its work
     let per_tok = |f: f64| f / total.today.work().max(1) as f64;
     let (cost_k, saved_k) = (per_tok(total.cost_today), per_tok(total.today.cache_read as f64 * 3.8e-6));
     let mut by_age: HashMap<i32, DayTot> = HashMap::new();
-    for age in 0..140i32 {
+    let mut worked = 0;
+    for age in 0..400i32 {
+        if worked == 150 {
+            break;
+        }
         let day = today - age;
         let w = if age < DAYS as i32 {
             daily[DAYS - 1 - age as usize]
@@ -406,6 +411,7 @@ pub fn demo(t: f64, states: &[SessTok], total: &super::ProjTok, projects: &HashM
             let gap = h01((day as u64).wrapping_mul(17)) < 0.12;
             if gap { 0 } else { ((600_000.0 + 1_500_000.0 * h01((day as u64).wrapping_mul(31))) * if weekend { 0.3 } else { 1.0 }) as u64 }
         };
+        worked += (w > 0) as u32;
         let f = w as f64 / total.today.work().max(1) as f64;
         let u = &total.today;
         let sc = |v: u64| (v as f64 * f) as u64;
@@ -706,6 +712,7 @@ mod tests {
         assert!(p.sess.iter().any(|s| s.compactions > 0));
         assert!(p.day.streak > 0 && p.day.best > 0 && p.day.usual > 0 && p.day.rank > 0);
         assert!(p.day.year.iter().filter(|d| d.is_some()).count() >= 100);
+        assert_eq!(p.day.active, 150, "the day the demo's garden opens a plant for");
         assert!(p.wins.iter().all(|w| w.value[2].len() == w.models.len()));
     }
 }

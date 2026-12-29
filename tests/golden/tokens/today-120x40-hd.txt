@@ -16,7 +16,7 @@
  TODAY    1.7M work tokens · 22M total · ≈$10 value · 430 responses                                     today  7d  30d  │ccb8afbe1541b7c5
           ███████████▎████▊███████████████████████████████████████   cache █████████▍ 93.8% reused · saved ≈$78  │9dfa512a3a79b703
           ■ out 344k   ■ in 172k   ■ cache write 1.2M   ■ cache read 21M  │0225a6316d097f4a
-          72% of yesterday 2.4M ≈$14 · 126% of your usual 1.4M ≈$8.22 · 28th best of 131 days  │d68c12f4e38c6583
+          72% of yesterday 2.4M ≈$14 · 126% of your usual 1.4M ≈$8.22 · 33rd best of 150 days  │d68c12f4e38c6583
           ✿ 42 days in a row, the longest  │067e82febf7f60a9
   │30df71d32d437145
  NOW      ◆a3f9c1  demo-lab      opus-5.5     █▆▆██▇▅▇█▇▆▆██▇▅▇█▇█    14k/min  █▎▏▏▏▏▏▏   16%  waiting 10s  │496f5a2a92af2f80
