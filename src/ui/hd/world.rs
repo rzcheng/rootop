@@ -720,22 +720,27 @@ fn islet<P: Paint>(cv: &mut P, l: &Light, x: f32, y: f32, s: f32, dep: f32, fall
     let lift = |c: Rgb| c.map(|v| v * (1.0 + 0.8 * m.night));
     let blossom = year::BLOSSOM_TREE.map(lift);
     let russet = year::RUSSET_TREE.map(lift);
+    // (petals let the daylight through: shaded like leaves, blossom came out slate grey)
+    let thin = (1.0 - m.night) * (1.0 - cl(m.heat - 2.0));
+    let (amb, amb_k, key_k) = (mix(m.amb, m.key, 0.55 * thin), m.amb_k * (1.0 + 1.6 * thin), m.key_k * (1.0 - 0.55 * thin));
+    let mut petal = Light::new(Mood { amb, amb_k, key_k, ..*m }, 1.0, 1.0);
+    (petal.sx, petal.sy) = (l.sx, l.sy);
     let n = if s > 0.9 { 2 } else { 1 };
     for j in 0..n {
         let tx = x + (j as f32 - 0.4) * w * 0.55;
         let r = 5.5 * s * (0.85 + 0.3 * hs(j as f32, x));
         let trunk_c = mix(l.sh(hx(0x6a4a34), 0.55), m.haze, dep);
         // (one that hasn't turned yet is still green; in winter it still has autumn's leaves)
-        let leaves = match dress {
-            None => greens,
+        let (leaves, lit) = match dress {
+            None => (greens, l),
             Some((d, i)) => match (d.season, year::turned(i + j, d.step)) {
                 (Season::Winter, true) => {
                     bare_tree(cv, l, tx, y - 2.0 * s, r, dep);
                     continue;
                 }
-                (Season::Autumn, true) | (Season::Winter, false) => russet,
-                (Season::Spring, true) => blossom,
-                _ => greens,
+                (Season::Autumn, true) | (Season::Winter, false) => (russet, l),
+                (Season::Spring, true) => (blossom, &petal),
+                _ => (greens, l),
             },
         };
         for k in 0..(r * 0.9) as i32 {
@@ -746,7 +751,7 @@ fn islet<P: Paint>(cv: &mut P, l: &Light, x: f32, y: f32, s: f32, dep: f32, fall
         let bx = (ccx - r * 1.5, ccy - r, ccx + r * 1.5, ccy + r);
         let ramp = |h: f32, _layer: u8| leaves[((h * 4.0) as usize).min(3)];
         for (bi, b) in balls.iter().enumerate() {
-            foliage_ball(cv, l, bi, *b, bx, &ramp, false, dep * 0.3, None);
+            foliage_ball(cv, lit, bi, *b, bx, &ramp, false, dep * 0.3, None);
         }
     }
     if fall { Some((x + w * 0.45, y + 2.0, y + 70.0 * s, ((2.0 * s) as i32).max(2), dep)) } else { None }

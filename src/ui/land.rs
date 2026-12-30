@@ -86,6 +86,10 @@ pub fn set_hemisphere(choice: &str) {
     let off = |yday: i64| crate::tokens::util::utc_offset(new_year + yday * 86400);
     SOUTH.get_or_init(|| chosen(choice, off(14), off(195)));
 }
+#[cfg(test)]
+pub fn hemisphere_is_set() -> bool {
+    SOUTH.get().is_some()
+}
 fn chosen(choice: &str, jan: i64, jul: i64) -> bool {
     match choice {
         "north" => false,
@@ -804,11 +808,15 @@ mod tests {
 
     /// The land of a 128-column window, all night or all day.
     fn hills(season: Season, night: bool) -> (Land, Planes) {
+        dressed(season, None, night)
+    }
+    fn dressed(season: Season, step: Option<u8>, night: bool) -> (Land, Planes) {
         let w = if night { [0.0, 0.0, 0.0, 1.0] } else { [0.0, 1.0, 0.0, 0.0] };
         let grade = Grade { w, warm: 0.0, calm: 0.0, desert: 0.0, bot: hex(if night { 0x2a2f6a } else { 0xbfe0f4 }) };
         let land = layout_at(256, 157, 133, false, 1);
         let sky = |_: i32| hex(0x101840);
-        let lk = Look { grade, season, sun_x: 90.0, flat: false, gate: 190.0, tree_x: 230.0, crown_w: 60.0, sky: &sky, quiet: true, dress: None };
+        let dress = step.map(|step| crate::ui::extras::year::Dress { season, step });
+        let lk = Look { grade, season, sun_x: 90.0, flat: false, gate: 190.0, tree_x: 230.0, crown_w: 60.0, sky: &sky, quiet: true, dress };
         let p = build(&land, &lk);
         (land, p)
     }
@@ -824,6 +832,65 @@ mod tests {
         }
         assert_eq!(Season::of(11, true), Season::Summer, "a December in Sydney");
         assert_eq!(Season::of(6, true), Season::Winter);
+        for (jan, jul) in [(39600, 36000), (3600, 7200)] {
+            assert_eq!(["auto", "north", "south"].map(|c| chosen(c, jan, jul)), [jan > jul, false, true]);
+        }
+    }
+
+    /// The far trees wear the season: they blossom, turn and go bare one by one, and by moonlight
+    /// the snow on bare ones is lighter than the hill behind (it came out black).
+    #[test]
+    fn the_far_trees_wear_the_season() {
+        let luma = |c: Rgb| c[0] * 0.3 + c[1] * 0.55 + c[2] * 0.15;
+        for season in [Season::Spring, Season::Summer, Season::Autumn, Season::Winter] {
+            for night in [false, true] {
+                // (px that differ between two lands of the same season: only the trees)
+                let near = |step| dressed(season, step, night).1.near.px;
+                let apart = |a: &[Option<Rgb>], b: &[Option<Rgb>]| a.iter().zip(b).filter(|(p, q)| p != q).count();
+                let (none, few, full) = (near(None), near(Some(0)), near(Some(3)));
+                if season == Season::Summer {
+                    assert_eq!(apart(&few, &full), 0, "summer's trees are green from the start");
+                    continue;
+                }
+                assert!(apart(&few, &full) >= 20, "{season:?}: no tree turns");
+                assert!(apart(&none, &full) >= 20, "{season:?}: no coat");
+            }
+        }
+        // by day only the snow on bare twigs is as white as this
+        let white = |step| dressed(Season::Winter, step, false).1.near.px.iter().flatten().filter(|c| luma(**c) > 232.0).count();
+        let (none, full) = (white(None), white(Some(3)));
+        assert!(none == 0 && full >= 6, "no bare trees: {none} px of snow, then {full}");
+
+        // by moonlight: over a trunk's top px, the darkest there is, lies its snow
+        let (land, full) = dressed(Season::Winter, Some(3), true);
+        let w = land.w as usize;
+        let hill: Vec<f32> = full.near.px.iter().flatten().map(|c| luma(*c)).collect();
+        let mean = hill.iter().sum::<f32>() / hill.len() as f32;
+        let twig = full.near.px.iter().flatten().map(|c| luma(*c)).fold(f32::MAX, f32::min);
+        let mut caps = 0;
+        for i in w..full.near.px.len() {
+            let (Some(c), Some(up)) = (full.near.px[i], full.near.px[i - w]) else { continue };
+            if luma(c) < twig + 6.0 && luma(up) > twig + 6.0 && c != up {
+                caps += (luma(up) > mean + 20.0) as i32;
+            }
+        }
+        assert!(caps >= 6, "{caps} snow caps lighter than the hill (luma {mean:.0})");
+    }
+
+    /// The snow on a small thicket never hangs out over its edge, into the air.
+    #[test]
+    fn snow_lies_on_the_thicket_under_it() {
+        let (twig, thicket, snow) = ([1.0; 3], [2.0; 3], [3.0; 3]);
+        for k in [1.0, 2.0] {
+            for n in 0..60 {
+                let mut l = Layer::new(40, 40);
+                bare_tree(&mut l, k, 20.0 + n as f32 * 0.13, 20.0 + n as f32 * 0.31, (0.6 + n as f32 * 0.02) * k, twig, thicket, snow);
+                assert!(l.px.contains(&Some(thicket)), "no thicket");
+                for i in 0..l.px.len() - 40 {
+                    assert!(l.px[i] != Some(snow) || l.px[i + 40].is_some(), "snow in the air");
+                }
+            }
+        }
     }
 
     /// By moonlight the hills are deep blue in every season (snow came out a pale grey), and not

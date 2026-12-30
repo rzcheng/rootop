@@ -1286,3 +1286,21 @@ fn the_year_shows_and_turns_softly_in_a_small_window() {
     });
     assert_eq!(turns, 3, "summer, autumn, winter");
 }
+
+/// The Disk panel draws no garden, so it turns the season itself; and the app has asked whose
+/// season it is.
+#[test]
+fn the_disk_panel_turns_with_the_year() {
+    use garden::Season::{Spring, Summer};
+    for out in [Out::Blocks, Out::Hd] {
+        let sc = Sc { at: 22.0, ..Sc::new(120, 40, out, 5) };
+        let mut worn = vec![];
+        play(&sc, 2.0, &mut |app, _, k| {
+            if [32, 44].contains(&k) {
+                worn.extend(app.garden.extras.year.dress().map(|d| d.season));
+            }
+        });
+        assert_eq!(worn, [Spring, Summer]);
+    }
+    assert!(land::hemisphere_is_set());
+}

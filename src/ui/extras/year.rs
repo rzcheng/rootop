@@ -301,7 +301,7 @@ impl Air {
         let (y0, y1) = ((pill_bottom + 3.0).max(0.35 * horizon), gy - 2.0);
         (x1 >= 24.0 && y1 - y0 >= 6.0).then_some(Air { x1, y0, y1 })
     }
-    /// How many: every fleck sends some of the picture again, so there are few (`MOST_*`).
+    /// How many: every fleck sends some of the picture again, so there are few (`MANY_*`).
     fn count(&self, apart: f32, (least, most): (usize, usize)) -> usize {
         ((self.x1 / apart).round() as usize).clamp(least, most)
     }
@@ -342,6 +342,12 @@ fn fleck(i: usize, step: i64, area: &Air, season: Season) -> Option<Fleck> {
     let u = (tau.min(dur - tau) / 0.8).clamp(0.0, 1.0);
     let a = (u * u * (3.0 - 2.0 * u) * 4.0).round() / 4.0;
     Some(Fleck { x, y, a, i })
+}
+
+/// How much of a season's flecks a shower leaves in the air (`dry`: 1 without one): no snow falls
+/// in the rain, which says the machine has more work than cores.
+fn falls(season: Season, dry: f32) -> f32 {
+    if season == Season::Winter { dry } else { 1.0 }
 }
 
 impl Year {
@@ -443,7 +449,7 @@ impl Year {
         let Some(season) = self.shown.map(|d| d.season) else { return };
         let back = self.resume(g.t);
         let Some(area) = Air::new(season, sc.tree.crown_x0(), 2.0 * cv.pyr as f32, sc.land.horizon as f32, sc.gy as f32) else { return };
-        let k = back * if season == Season::Winter { dry } else { 1.0 };
+        let k = back * falls(season, dry);
         let (apart, many) = if cv.pxc == 1 { MANY_BLOCKS } else { MANY_STD };
         let rows: Art = match season {
             Season::Spring => &["W"],
@@ -482,7 +488,7 @@ impl Year {
             Some((_, u)) if (1.0..2.0).contains(&u) => (now, u - 1.0),
             _ => (now, 1.0),
         };
-        hd::flecks(cv, sc, g.step(), season, (fade as f32 * 4.0).round() / 4.0 * back * if season == Season::Winter { dry } else { 1.0 });
+        hd::flecks(cv, sc, g.step(), season, (fade as f32 * 4.0).round() / 4.0 * back * falls(season, dry));
     }
     /// Tests: put a dress on at once.
     #[cfg(test)]
@@ -628,5 +634,155 @@ mod tests {
             let a = Air::new(season, crown, 8.0, 40.0, 80.0).unwrap();
             assert!(a.x1 <= crown - if season == Season::Autumn { 16.0 } else { 8.0 });
         }
+    }
+
+    fn dress(season: Season, step: u8) -> Dress {
+        Dress { season, step }
+    }
+    fn a_bed(x0: i32, x1: i32) -> Bed {
+        Bed { name: "demo-lab".into(), x0, x1, sprouts: vec![], bees_fly: 0, bees_rest: 0, idle: false, hidden: 0, lift: 0, calls: vec![] }
+    }
+
+    /// The dress is the date's; the demo's script and hold replace it, but never in the Works or
+    /// on a postcard, which show the real date.
+    #[test]
+    fn the_dress_is_the_dates() {
+        let fed = |act: Act, now: f64, gate: Gate| {
+            let mut y = Year::default();
+            let (machine, load, cores, heat) = (0.5, 1.0, 8, 1.0);
+            y.feed(&Tick {
+                act,
+                now,
+                t: 0.0,
+                gate,
+                machine,
+                load,
+                cores,
+                heat,
+                flying: false,
+                tokens_on: false,
+                agents: false,
+                page: None,
+                tok_today: 0,
+                oldest: None,
+            });
+            assert!(y.turning() && y.dress().is_none(), "it waits for the crossfade");
+            y.turn();
+            assert!(!y.turning());
+            y.dress().unwrap()
+        };
+        // noon UTC on 5 January, 20 April, 5 June and 20 November 2026
+        let days = [(1_767_614_400.0, 1), (1_776_686_400.0, 2), (1_780_660_800.0, 0), (1_795_176_000.0, 3)];
+        let south = Season::at(days[0].0) == Season::Summer;
+        let north = [Season::Winter, Season::Spring, Season::Summer, Season::Autumn];
+        let (works, still) = (Gate { works: true, ..Gate::default() }, Gate { still: true, ..Gate::default() });
+        for (k, (now, step)) in days.into_iter().enumerate() {
+            let want = dress(north[(k + if south { 2 } else { 0 }) % 4], step);
+            assert_eq!(fed(Act::Real, now, Gate::default()), want);
+            for gate in [works, still] {
+                for act in [Act::Script(30.0), Act::Hold("summer1"), Act::Rest] {
+                    assert_eq!(fed(act, now, gate), want, "{act:?}");
+                }
+            }
+            assert_eq!(fed(Act::Script(30.0), now, Gate::default()), dress(Season::Autumn, 3));
+            assert_eq!(fed(Act::Hold("summer1"), now, Gate::default()), dress(Season::Summer, 1));
+            assert_eq!(fed(Act::Rest, now, Gate::default()), dress(Season::Spring, 3));
+        }
+    }
+
+    /// The litter of the standard looks on an empty ground: which pixels it painted.
+    fn laid(d: Dress, pxc: i32, hot: bool, low: bool) -> Vec<(i32, i32)> {
+        let (w, h, k) = (320, 40, 1);
+        let mut out = vec![None; (w * h) as usize];
+        let mut y = Year::default();
+        y.wear(d);
+        let grade = land::Grade { w: [0.0, 1.0, 0.0, 0.0], warm: 0.0, calm: 0.0, desert: 0.0, bot: hex(0xbfe0f4) };
+        let beds = [a_bed(60, 110)];
+        y.litter(&mut Ground {
+            out: &mut out,
+            w,
+            top: 0,
+            h,
+            pxc,
+            k,
+            hq: 0.5,
+            hot,
+            flat: false,
+            low,
+            crown_x0: 240.0,
+            trunk_x: 290.0,
+            beds: &beds,
+            surf: &|_| 20.0,
+            grade: &grade,
+        });
+        (0..w * h).filter(|&i| out[i as usize].is_some()).map(|i| (i % w, i / w)).collect()
+    }
+
+    #[test]
+    fn litter_lies_on_the_grass_and_off_the_beds() {
+        for season in ALL {
+            for pxc in [1, 2] {
+                let on = |step, hot, low| -> (Vec<(i32, i32)>, usize) {
+                    let all = laid(dress(season, step), pxc, hot, low);
+                    let lip = all.iter().filter(|p| p.1 >= 20).count();
+                    (all.into_iter().filter(|p| p.1 < 20).collect(), lip)
+                };
+                let ((few, few_lip), (full, lip)) = (on(0, false, false), on(3, false, false));
+                assert!(!few.is_empty() && full.len() > 2 * few.len(), "{season:?}: {} px, then {}", few.len(), full.len());
+                assert!(few_lip > 0 && lip > few_lip, "{season:?}: the lip under the grass, {few_lip} px, then {lip}");
+                assert!(!full.iter().any(|p| (58..=112).contains(&p.0)), "{season:?}: on the bed");
+                assert_eq!(full.iter().any(|p| p.0 > 224), season != Season::Autumn, "{season:?}: near the crown");
+                assert!(on(3, false, true).0.iter().all(|p| p.0 < 224), "{season:?}: near the crown of a full disk");
+                assert!(laid(dress(season, 3), pxc, true, false).is_empty(), "{season:?}: lies in the fire");
+            }
+        }
+    }
+
+    #[test]
+    fn the_ground_is_laid_again_for_all_that_moves_litter() {
+        let key = |pxc, low, hot, crown, x1| {
+            let mut y = Year::default();
+            y.wear(dress(Season::Autumn, 3));
+            let mut k = vec![];
+            y.ground_key(&mut k, pxc, low, hot, crown, &[a_bed(4, x1)]);
+            k
+        };
+        let was = key(2, false, false, 240.0, 50);
+        assert_eq!(was, key(2, false, false, 240.0, 50));
+        for now in [
+            key(1, false, false, 240.0, 50),
+            key(2, true, false, 240.0, 50),
+            key(2, false, true, 240.0, 50),
+            key(2, false, false, 241.0, 50),
+            key(2, false, false, 240.0, 51),
+        ] {
+            assert_ne!(was, now);
+        }
+        let mut bare = vec![];
+        Year::default().ground_key(&mut bare, 2, true, true, 1.0, &[]);
+        assert!(bare.is_empty(), "undressed, nothing is added");
+    }
+
+    /// After calm (or another view) the flecks fade in, and the season of before is forgotten.
+    #[test]
+    fn flecks_come_back_softly_and_only_todays() {
+        let mut y = Year { air: Some(Season::Summer), ..Year::default() };
+        assert_eq!([y.resume(100.0), y.resume(100.05)], [1.0, 1.0], "a first picture has them all");
+        assert_eq!(y.air, Some(Season::Summer));
+        assert_eq!(y.resume(104.0), 0.0);
+        assert_eq!((y.air, y.was), (None, None));
+        let mut last = 0.0;
+        for k in 1..=20 {
+            let a = y.resume(104.0 + k as f64 * 0.05);
+            assert!(a >= last && a - last <= 0.25, "{last} then {a}");
+            last = a;
+        }
+        assert_eq!(last, 1.0);
+    }
+
+    #[test]
+    fn no_snow_falls_in_a_shower() {
+        assert_eq!([falls(Season::Winter, 0.0), falls(Season::Winter, 1.0)], [0.0, 1.0]);
+        assert_eq!(falls(Season::Autumn, 0.0), 1.0);
     }
 }

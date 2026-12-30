@@ -1019,3 +1019,44 @@ fn the_ground_is_laid_again_only_when_the_year_or_a_bed_moves() {
     assert!(built(&mut s, 60), "the bed grew over the litter");
     assert!(!built(&mut s, 60));
 }
+
+/// Calm, Rewind, the Works and a postcard: the same picture as with nothing in the air.
+#[test]
+fn nothing_flies_where_nothing_may_move() {
+    let d = Some(Dress { season: Season::Autumn, step: 3 });
+    for (w, h, cell) in [(170, 52, (1, 2)), (320, 96, (2, 4))] {
+        for state in ["live", "calm", "past", "works", "postcard"] {
+            let run = |on: bool| {
+                let mut s = year_scene(w, h, cell, 13.0, d);
+                let ex = &mut s.g.extras;
+                ex.on.year = on;
+                ex.gate.past = (state == "past").then_some(1.79e9);
+                (ex.gate.works, ex.gate.still) = (state == "works", state == "postcard");
+                s.g.calm = state == "calm";
+                // (over a few seconds, wherever the leaves are)
+                (0..24)
+                    .flat_map(|k| {
+                        s.frame(&[], 10.0 + k as f64 / 4.0, 1.0);
+                        s.cv.px.clone()
+                    })
+                    .collect::<Vec<_>>()
+            };
+            let n = run(true).iter().zip(&run(false)).filter(|(a, b)| a != b).count();
+            assert_eq!(n > 0, state == "live", "{state} {w}x{h}: {n} px");
+        }
+    }
+}
+
+/// Litter goes when the crossfade into the fire begins (heat 2.5), not a frame before it.
+#[test]
+fn litter_burns_with_the_crossfade_and_not_before() {
+    let grass = |heat: f32, step: u8| {
+        let mut s = year_scene(320, 96, (2, 4), 13.0, Some(Dress { season: Season::Winter, step }));
+        s.g.calm = true;
+        s.frame(&[], 10.0, heat);
+        s.g.bg.ground.clone()
+    };
+    for (heat, lies) in [(2.4, true), (2.48, true), (2.5, true), (2.51, false), (3.0, false)] {
+        assert_eq!(grass(heat, 0) != grass(heat, 3), lies, "at heat {heat}");
+    }
+}

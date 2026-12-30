@@ -1879,3 +1879,88 @@ fn hd_year() {
     assert!(flecks(false) > 0, "seeds in the air");
     assert_eq!(flecks(true), 0, "none in calm");
 }
+
+/// Litter in the Sky Garden, on an empty canvas: more with each step, never on a bed, in the pond
+/// or, in autumn, near the crown; and no snow in the fire.
+#[test]
+fn hd_litter_lies_on_the_grass() {
+    use super::px::Light;
+    use crate::ui::extras::year::{Dress, litter_hd};
+    let mut sc = Sc::new("year_litter", 200, 24, 11.0, 16.0);
+    sc.frame(&beds(&[("demo-lab", vec![("a1", Run, 0.5)])]), 100.0);
+    let g = &sc.hd.layer().unwrap().geo;
+    let l = Light::new(super::rig::rig(11.0, 1.0, false), g.w as f32, g.horizon as f32);
+    let pond = g.spots.pond.expect("a pond at this size");
+    for season in [Season::Spring, Season::Summer, Season::Autumn, Season::Winter] {
+        let laid = |step: u8, ld: i32, low: bool| -> Vec<i32> {
+            let mut cv = Canvas::new(g.w, g.h);
+            cv.px.fill([-1.0; 3]);
+            litter_hd(&mut cv, &l, g, Dress { season, step }, ld, low);
+            (0..cv.px.len()).filter(|&i| cv.px[i] != [-1.0; 3]).map(|i| i as i32 % g.w).collect()
+        };
+        let (few, full) = (laid(0, 1, false), laid(3, 1, false));
+        assert!(!few.is_empty() && full.len() > 2 * few.len(), "{season:?}: {} px, then {}", few.len(), full.len());
+        let b = &g.beds[0];
+        assert!(!full.iter().any(|x| (b.x0 - 4..=b.x1 + 4).contains(x)), "{season:?}: on the bed");
+        assert!(!full.iter().any(|x| (pond.0 - 4..=pond.1 + 4).contains(x)), "{season:?}: in the pond");
+        let clear = |v: &[i32]| v.iter().all(|&x| (x as f32) < g.cx0 - 32.0);
+        assert_eq!(clear(&full), season == Season::Autumn, "{season:?}: near the crown");
+        assert!(clear(&laid(3, 1, true)), "{season:?}: near the crown of a full disk");
+        assert_eq!(laid(3, 3, false).is_empty(), season == Season::Winter, "{season:?} on fire");
+    }
+}
+
+/// The far islets wear the season, and blossom is pale by day, not slate; no fleck in the Works,
+/// the past, on a postcard or in the fire.
+#[test]
+fn hd_the_islets_and_the_air_wear_the_season() {
+    use crate::ui::extras::year::Dress;
+    let shot = |season: Season, step: u8, flies: bool, hot: bool, set: &dyn Fn(&mut Garden)| {
+        let mut sc = Sc::new("year_islets", 160, 24, 11.0, 16.0);
+        sc.g.extras.year.wear(Dress { season, step });
+        sc.g.extras.on.year = flies;
+        sc.heat = if hot { 3.0 } else { 1.0 };
+        set(&mut sc.g);
+        sc.frame(&[], 101.0);
+        let gy = sc.hd.layer().unwrap().geo.gy;
+        sc.cv.px[..((gy - 24) * sc.cv.w) as usize].to_vec()
+    };
+    let far = |season, step| shot(season, step, false, false, &|_| ());
+    let summer = far(Season::Summer, 3);
+    for season in [Season::Spring, Season::Autumn, Season::Winter] {
+        let (few, full) = (far(season, 0), far(season, 3));
+        let new: Vec<Rgb> = full.iter().zip(&summer).filter(|(a, b)| a != b).map(|(a, _)| *a).collect();
+        assert!(new.len() > 200, "{season:?}: {} px of islet", new.len());
+        assert!(few.iter().zip(&full).any(|(a, b)| a != b), "{season:?}: no tree turns");
+        if season == Season::Spring {
+            let mean = new.iter().map(|c| c[0] * 0.3 + c[1] * 0.55 + c[2] * 0.15).sum::<f32>() / new.len() as f32;
+            assert!(mean > 160.0, "slate grey blossom, luma {mean:.0}");
+        }
+    }
+    let seen = |hot: bool, set: &dyn Fn(&mut Garden)| {
+        let at = |on| shot(Season::Autumn, 3, on, hot, set);
+        at(true).iter().zip(&at(false)).filter(|(a, b)| a != b).count()
+    };
+    assert!(seen(false, &|_| ()) > 0, "leaves in the air");
+    assert_eq!(seen(true, &|_| ()), 0, "leaves in the fire");
+    assert_eq!(seen(false, &|g| g.extras.gate.works = true), 0, "in the Works");
+    assert_eq!(seen(false, &|g| g.extras.gate.still = true), 0, "on a postcard");
+    assert_eq!(seen(false, &|g| g.extras.gate.past = Some(1.79e9)), 0, "in the past");
+}
+
+/// In a dressed winter the grass over the roots is frosted like the rest of the lawn.
+#[test]
+fn hd_no_summer_grass_in_the_snow() {
+    use crate::ui::extras::year::Dress;
+    let green = |season: Season| {
+        let mut sc = Sc::new("year_foot", 160, 24, 11.0, 16.0);
+        sc.g.extras.year.wear(Dress { season, step: 3 });
+        sc.frame(&[], 101.0);
+        let g = &sc.hd.layer().unwrap().geo;
+        let (tx, w) = (g.tx as i32, sc.cv.w);
+        let at = (g.gy - 14..g.gy).flat_map(|y| (tx - 50..tx + 50).filter(move |x| (0..w).contains(x)).map(move |x| (y * w + x) as usize));
+        at.filter(|&i| sc.cv.px[i][1] > sc.cv.px[i][0] + 45.0 && sc.cv.px[i][1] > sc.cv.px[i][2] + 45.0).count()
+    };
+    let (summer, winter) = (green(Season::Summer), green(Season::Winter));
+    assert!(summer > 30 && winter == 0, "{summer} px of green in summer, {winter} in winter");
+}
