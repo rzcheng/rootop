@@ -332,7 +332,8 @@ fn footer(buf: &mut Buffer, area: Rect, app: &App) {
         rw_hint = format!("\\ live · [ ] scrub · {hints_full}");
         rw_hint.as_str()
     } else if app.garden_visible() {
-        rw_hint = format!("{hints_full} · [ ] rewind · R replay");
+        let week = if app.garden.extras.on.week && app.view != super::WORKS { " · v week" } else { "" };
+        rw_hint = format!("{hints_full} · [ ] rewind · R replay{week}");
         rw_hint.as_str()
     } else {
         hints_full
@@ -417,6 +418,8 @@ pub(crate) fn garden_strip(buf: &mut Buffer, area: Rect, app: &mut App, rows: u1
     // a garden too short to draw (a terminal only a few rows tall): leave it out rather than
     // draw a sky with no room below it (the scene needs its 8-px soil plus some sky)
     if h < 24 {
+        // (and the resize left the canvas empty: the week's picture is gone from it)
+        app.garden.extras.week.unsettle();
         return;
     }
     // motion: the hellscape's looks (the tree's lava and embers, the eclipse, the flames, the
@@ -1485,7 +1488,7 @@ fn ops(buf: &mut Buffer, area: Rect, app: &mut App, fade: f32) {
     app.ops_rows = rows_meta;
 }
 
-fn cpu_col(f: f32) -> Rgb {
+pub(super) fn cpu_col(f: f32) -> Rgb {
     if f < 0.05 {
         DIM
     } else if f < 0.6 {

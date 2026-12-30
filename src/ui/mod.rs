@@ -1688,8 +1688,10 @@ fn main_loop<W: Write>(term: &mut Terminal<Screen<W>>, cfg: Config, view: Option
         while app.bursts.front().map(|&b| app.t - b > 60.0).unwrap_or(false) {
             app.bursts.pop_front();
         }
+        // (the garden's events don't show while the week scene stands in for it)
+        let garden_busy = app.garden.busy(app.t) && (app.garden_moves() || !app.garden_visible());
         // hard budget: at most 300 burst frames per rolling minute, then ambient rate
-        let bursting = app.bursts.len() < 300 && !app.calm && app.t < app.burst_until && app.focused && (app.garden.busy(app.t) || app.t - app.view_t0 < 0.25);
+        let bursting = app.bursts.len() < 300 && !app.calm && app.t < app.burst_until && app.focused && (garden_busy || app.t - app.view_t0 < 0.25);
         let ambient = if app.focused { app.m.cfg.fps } else { app.m.cfg.fps_unfocused };
         let interval = if bursting {
             Some(Duration::from_secs_f64((1.0 / ambient.max(1.0)).min(1.0 / 30.0)))

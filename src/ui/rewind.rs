@@ -67,7 +67,7 @@ pub struct Rewind {
     cursor_x: f32,
     drawn_t: f64,
     tick_t: f64,
-    caption: Option<(String, f64)>,
+    pub(super) caption: Option<(String, f64)>,
     pub unfocused_at: Option<f64>,
     script: Vec<(f64, Act)>,
 }
@@ -509,6 +509,11 @@ fn add_gone(app: &App, t: f64, beds: &mut Vec<Bed>, holes: &mut Vec<(usize, i32)
 pub(super) fn hold_frame(app: &mut App) {
     snapshot(app);
     app.rw.full = true;
+}
+
+/// Take the "while you were away" caption down (it belongs to the garden, not to a scene over it).
+pub(super) fn drop_caption(app: &mut App) {
+    app.rw.caption = None;
 }
 
 /// Keep the frame on screen to crossfade from.

@@ -27,6 +27,7 @@ Every view has the same header: the tabs, a live dot and the data rate. The dot 
 | `a` | show projects with nothing running |
 | `g` | garden bigger or smaller |
 | `$` | ≈$ estimates for AI tokens |
+| `v` | the last seven days, in the garden |
 
 Where the garden shows (views 2, 3, 7 and the Works in a graphics terminal), `l`, `[`, `]` and `R` look closer and rewind: see [garden.md](garden.md#looking-closer-and-back-in-time). On the Tokens page, `l` and `h` change the window instead.
 
