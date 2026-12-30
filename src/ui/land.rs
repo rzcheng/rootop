@@ -857,24 +857,16 @@ mod tests {
             }
         }
         // by day only the snow on bare twigs is as white as this
-        let white = |step| dressed(Season::Winter, step, false).1.near.px.iter().flatten().filter(|c| luma(**c) > 232.0).count();
-        let (none, full) = (white(None), white(Some(3)));
-        assert!(none == 0 && full >= 6, "no bare trees: {none} px of snow, then {full}");
-
-        // by moonlight: over a trunk's top px, the darkest there is, lies its snow
-        let (land, full) = dressed(Season::Winter, Some(3), true);
-        let w = land.w as usize;
-        let hill: Vec<f32> = full.near.px.iter().flatten().map(|c| luma(*c)).collect();
-        let mean = hill.iter().sum::<f32>() / hill.len() as f32;
-        let twig = full.near.px.iter().flatten().map(|c| luma(*c)).fold(f32::MAX, f32::min);
-        let mut caps = 0;
-        for i in w..full.near.px.len() {
-            let (Some(c), Some(up)) = (full.near.px[i], full.near.px[i - w]) else { continue };
-            if luma(c) < twig + 6.0 && luma(up) > twig + 6.0 && c != up {
-                caps += (luma(up) > mean + 20.0) as i32;
-            }
+        let near = |step, night| dressed(Season::Winter, step, night).1.near.px;
+        let white = |px: &[Option<Rgb>]| (0..px.len()).filter(|&i| px[i].is_some_and(|c| luma(c) > 232.0)).collect::<Vec<_>>();
+        let (none, caps) = (white(&near(None, false)), white(&near(Some(3), false)));
+        assert!(none.is_empty() && caps.len() >= 6, "no bare trees: {} px of snow, then {}", none.len(), caps.len());
+        // and the same px by moonlight
+        let night = near(Some(3), true);
+        let hill = night.iter().flatten().map(|c| luma(*c)).sum::<f32>() / night.iter().flatten().count() as f32;
+        for l in caps.iter().filter_map(|&i| night[i]).map(luma) {
+            assert!(l > hill + 20.0, "snow of luma {l:.0} on a hill of {hill:.0}");
         }
-        assert!(caps >= 6, "{caps} snow caps lighter than the hill (luma {mean:.0})");
     }
 
     /// The snow on a small thicket never hangs out over its edge, into the air.
