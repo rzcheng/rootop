@@ -1,5 +1,9 @@
 # Changelog
 
+## Unreleased
+
+- **The turning year:** the garden wears the season. White bells and clover in spring, seed heads in summer, russet leaves in autumn and snow in winter lie on the grass, a little at first and most at the season's end. The far trees follow, and a few petals, seeds, leaves or flakes drift by. The leaves of the Guardian Tree keep their own colours, because they are data. South of the equator the year is half a year away: rootop reads that off your time zone's summer time, or set `hemisphere` under `[garden]`. `seasons = false` there turns this off. See [docs/garden.md](docs/garden.md#the-land).
+
 ## 0.7.1
 
 - **Any number of cores:** machines with more cores than fit show them all. Neighbours share a kiln in the Works or a meter in the Machine view, which burns with their mean. It says how many share it where there is room, and pointing at a kiln tells which cores. Before, the ones that didn't fit were left out.

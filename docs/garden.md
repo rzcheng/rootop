@@ -117,6 +117,20 @@ Whose season it is comes from your time zone's summer time. Where there is none,
 
 In half blocks a window under about 160x44 has little grass: there the season shows in the far trees, the edge of the grass and the flecks.
 
+### Settings
+
+```toml
+# ~/.config/rootop/config.toml
+[garden]
+seasons = true
+hemisphere = "auto"
+```
+
+| Key | Values | Does |
+|---|---|---|
+| `seasons` | `true`, `false` | what lies on the grass, the far trees' coats and the flecks. The hills keep their tint either way |
+| `hemisphere` | `"auto"`, `"north"`, `"south"` | whose seasons they are |
+
 ## Three ways to draw it
 
 | Look | Where | Scene pixels per cell |

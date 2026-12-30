@@ -60,6 +60,7 @@ A picture goes out in one of two ways. Terminals with the kitty graphics protoco
 | `src/ui/mod.rs` | the main loop and the keys |
 | `src/ui/views.rs`, `tokens_view.rs` | the other views' text and charts |
 | `src/ui/garden.rs` and its neighbours, `src/ui/hd/` | the garden, standard and HD |
+| `src/ui/extras/` | what can be switched off in the garden, one file each: `year.rs`, the seasons |
 | `src/ui/works/`, `src/ui/lab/` | the Works; the lab folder also has the Tokens page's agent lab |
 | `src/ui/kitty.rs`, `canvas.rs`, `color.rs` | images, pixels, 256-colour and light themes |
 | `src/postcard/` | the GIF writer |
