@@ -598,7 +598,8 @@ fn backdrop(b: &mut Brush, key: &Key) {
         let top = g.g + if i.is_some() { 0 } else { lip };
         let tilled = i.is_some_and(|i| key.len[i] >= BARE && (x - g.cx(i)).abs() <= g.patch);
         for y in top..g.h {
-            let c = if y == g.h - 1 {
+            // (no dark edge in half blocks: it is half a cell, and a cell with a letter has one colour)
+            let c = if y == g.h - 1 && g.look != Look::Half {
                 BEDROCK
             } else if y - top >= lip {
                 SOIL
