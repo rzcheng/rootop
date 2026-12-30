@@ -112,7 +112,7 @@ With `notify_terminal = true` it also sends a desktop notification through the t
 
 Each plot is a day, with today on the right. The flower's stem is that day's AI tokens, measured from the soil, and the pale stem behind it is the same weekday a week before (a narrow window leaves the pale ones out). The biggest day wears a ribbon. Today is still a bud. Bare soil is a day without tokens, and an empty stake is a day before the first one rootop knows.
 
-The line on top has the week's total, how it compares with the week before, the project that used most and the busiest three hours. The comparison stops last week at the same time of day, so a morning doesn't look like a drop. It needs 14 known days and is left out until then.
+The line on top has the total of the days rootop knows, how it compares with the week before, the project that used most and the busiest three hours. The comparison stops last week at the same time of day, so a morning doesn't look like a drop. It needs 14 known days and is left out until then.
 
 It counts tokens, not work: rootop doesn't keep runs or turns per day. While the finished picture stands still, rootop draws only when new data comes, so the numbers around it change in steps. In `--demo` the scene opens by itself near the end of each round. Code: `src/ui/extras/week.rs`.
 
