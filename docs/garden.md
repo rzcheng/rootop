@@ -99,7 +99,7 @@ Two old giants pass along the horizon, each for one true thing (`src/ui/extras/v
 | **Cloudback**, a whale of cloud with moss on its back | today became your biggest day of agent tokens. rootop has to remember at least 8 days with tokens |
 | **The Old Tortoise**, with a pine on its shell | a run's process has been going for over 24 hours. It needs the run's start time (`t0`) in its [progress file](progress.md) |
 
-A visit lasts 11 seconds. It comes when the fact begins, and again at each full hour while it is true. The footer says why, and the timeline keeps the first one. If it was already true when rootop started, the first visit is at the next full hour. A visitor waits up to ten minutes for a clear sky: not on fire, and no Seedwyrm in the air. In calm mode, and in a garden too low for them (half blocks need about 160x44, or `g`), only the footer tells you. A shower that reaches their part of the sky keeps them away too.
+A visit lasts 11 seconds. It comes when the fact begins, and again at each full hour while it is true. The footer says why, and the timeline keeps the first one. If it was already true when rootop started, the first visit is at the next full hour. A visitor waits up to ten minutes for a clear sky: not on fire, and no Seedwyrm in the air. In calm mode, and in a garden too low for them, nobody passes: the footer tells you once, when the fact begins, and not each hour. Half blocks need a window of about 160x44 and HD about 120x36; the bigger garden (`g`) can make room, but not at 80x24. A shower that reaches their part of the sky keeps them away too.
 
 ## The Lantern: what needs you
 

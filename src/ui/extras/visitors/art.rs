@@ -123,14 +123,14 @@ pub const TORT_SD: [&str; 16] = [
 ];
 #[rustfmt::skip]
 pub const TORT_HB: [&str; 10] = [
-    "......oNNo..........",
-    "....oNNnnNo.........",
-    "......ott...........",
-    "....oGGtGGooo..ooo..",
-    ".ooGgGgllllllooSSSo.",
-    ".olmmdllmdllmmoSSeSo",
-    "ommmmdmmmdmmmmdsSSso",
-    "oddddddddddddddsoo..",
-    ".osSo.osSo.osSo.....",
-    ".osSo.osSo.osSo.....",
+    ".....oNNo...........",
+    "...oNNnnNo..........",
+    ".....ottoo.....ooo..",
+    "...ooGttGGoo..oSSSo.",
+    "..ohGllGllhlooSSeSSo",
+    ".olmllmmllmmldoSSSSo",
+    ".odmmddmmddmmdsSSoo.",
+    "osSdddddddddddssoo..",
+    "..osSo....osSo......",
+    "..osSo....osSo......",
 ];

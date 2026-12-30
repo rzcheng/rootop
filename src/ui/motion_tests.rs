@@ -1065,3 +1065,29 @@ fn visitors_stay_cheap_and_show_at_night() {
         }
     }
 }
+
+/// In half blocks the tortoise walks behind the far range: it paints nothing over the land.
+#[test]
+fn the_half_block_tortoise_stays_behind_the_land() {
+    let beds = [bed("demo-lab", 4, 40, vec![], 0, 0)];
+    for (w, h) in [(160, 36), (240, 60)] {
+        let (mut s, mut twin) = (visit(w, h, (1, 2), 13.0, true), visit(w, h, (1, 2), 13.0, false));
+        let land = crate::ui::land::layout(w, h, false, 1);
+        s.g.extras.visitors.act(Guest::Tortoise, 10.0);
+        let mut drew = 0;
+        for k in 0..22 {
+            let t = 10.0 + k as f64 / 2.0;
+            s.frame(&beds, t, 0.0);
+            twin.frame(&beds, t, 0.0);
+            for y in 0..h {
+                for x in 0..w {
+                    if d(s.cv.get(x, y), twin.cv.get(x, y)) > 0.0 {
+                        drew += 1;
+                        assert!((y as f32) < land.far_top(x as f32).round(), "({x}, {y}) of {w}x{h} at {t}");
+                    }
+                }
+            }
+        }
+        assert!(drew > 500);
+    }
+}

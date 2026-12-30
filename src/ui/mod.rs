@@ -1156,12 +1156,14 @@ impl App {
             v @ (7 | 8) => {
                 use extras::visitors::Guest;
                 let who = if v == 7 { Guest::Whale } else { Guest::Tortoise };
-                if self.garden.extras.on.visitors {
-                    self.garden.extras.visitors.act(who, t);
-                    self.flash(&format!("demo: {}", who.name()));
-                } else {
-                    self.flash("demo: rare visitors are switched off");
-                }
+                let ex = &mut self.garden.extras;
+                // (in calm, without room or with one on its way it does not come: say so)
+                let line = match (ex.on.visitors, ex.visitors.call(who, t, &ex.gate)) {
+                    (false, _) => "demo: rare visitors are switched off".to_string(),
+                    (_, true) => format!("demo: {}", who.name()),
+                    (_, false) => format!("demo: {} can't come now", who.name()),
+                };
+                self.flash(&line);
             }
             _ => {
                 let beds = self.beds.clone();
