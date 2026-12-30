@@ -35,6 +35,7 @@ Each actor enters and leaves somewhere sensible:
 | its seed | is drawn falling from the start | drifts down, lands, fades into the soil |
 | the tree's beads, bands and flyers | fade in | fade out before their window ends |
 | sun, moon, stars, fireflies, clouds | crossfade over the sky's 20 minutes | the same |
+| the shower | its cloud gathers, then rain fades in below it | the rain thins out, then the cloud fades |
 | weeds | grow out of the soil | sink into it |
 | season flecks (petals, seeds, leaves, flakes) | fade in, in open air | fade out before they land |
 | heirloom plants | rise out of the soil over 3 seconds | fade where they stand |

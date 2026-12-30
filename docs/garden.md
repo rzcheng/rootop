@@ -6,6 +6,7 @@ The garden is the picture in the Machine and Runs views (and in Both), and the s
 |---|---|
 | a sprout | a training run, growing with its progress. In a project that reports no progress, any process that has used 20% CPU for 10 seconds gets one too |
 | the weather | CPU |
+| rain | work waiting for a free core |
 | a bee | an agent session |
 | a weed | a heavy app outside your projects |
 | the Guardian Tree | disk in its crown, swap in its trunk, memory at its roots, today's AI tokens as blossoms |
@@ -28,6 +29,22 @@ The strain level comes from the CPU of the whole machine:
 | on fire | over 92%, or heavy thermal throttling | black hills lit red, flames, embers |
 
 A level changes 2.5 points past its threshold, so it never flickers at the edge.
+
+### Rain is the queue
+
+CPU stops at 100%, but the queue behind it can keep growing. A shower falls left of the tree when there is clearly more work than the cores can take: the 1-minute load average divided by the number of cores.
+
+| Load per core | Rain |
+|---|---|
+| under 1 | none |
+| over 1.25 | a thin shower; the footer says "rain: load 20.4 on 12 cores", at most once in 10 minutes |
+| 2.5 and more | a downpour |
+
+Between 1 and 1.25 it stays as it was. The CPU has to be busy too (at least half), because on Linux the load also counts work that waits for the disk. The average lags behind by about a minute, so rain starts late. When the garden is on fire the rain keeps falling and turns to steam.
+
+This slate cloud hangs beside the tree. The small blue one over a single sprout is something else: that run crashed.
+
+In a container the load is usually the whole host's, like the CPU. In a window too small for a shower only the footer line comes. HD needs the most height, because there the cloud must clear the sprouts' heads: about 26 rows in Runs in a wide window, 34 in a narrow one, and 56 in Both. In small half-block windows a full bed hides most of the rain, so you see little more than the cloud. There is none at all, and no line, in the rewind (the load isn't kept), on postcards or over the Works. In calm mode the rain stands still. The code is `src/ui/extras/rain.rs`.
 
 ## Sprouts
 

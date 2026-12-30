@@ -2038,3 +2038,26 @@ fn hd_border_comes_late_and_follows_the_light() {
     }
     assert!(lum[1] < 0.9 * lum[0] && lum[2] < 0.6 * lum[1] && lum[3] == lum[0], "day, night, fire, day: {lum:?}");
 }
+
+/// Queue rain in HD: it gathers at 101 s, gets stronger, the garden catches fire under it (the
+/// drops turn to steam), it clears at 112 s. Its drops aren't probed: any pop is the rain's.
+#[test]
+fn hd_rain() {
+    use crate::ui::extras::rain::tests::tick;
+    for ((cols, rows), fps) in [((160, 18), 16.0), ((160, 18), 30.0), ((120, 15), 24.0), ((120, 15), 60.0), ((120, 12), 24.0)] {
+        let mut sc = Sc::new("rain", cols, rows, 22.0, fps);
+        sc.play(100.0, 16.0, &|t, g| {
+            g.extras.on.rain = true;
+            let q = if (101.0..112.0).contains(&t) { if t < 104.0 { 1.4 } else { 2.6 } } else { 0.3 };
+            g.extras.rain.feed(&tick(t, q, 0.9));
+            // (it is drawn: `span` is known only once it has a place)
+            if (102.0..112.0).contains(&t) {
+                assert!(g.extras.rain.span().is_some(), "no rain at {t}");
+            }
+            Step { heat: if t < 106.0 { 1.0 } else { 3.0 }, ..Step::of(beds(&[("demo-lab", vec![("a1", Run, 0.5), ("a2", Stall, 0.4)])])) }
+        });
+        // (one row of a 2-px drop over a thin bright line of lava is no pop; two rows are)
+        sc.pop_list.retain(|p| p.1 > 2);
+        sc.check();
+    }
+}
