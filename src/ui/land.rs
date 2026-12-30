@@ -463,10 +463,14 @@ impl Folds {
 }
 
 /// A far tree without its leaves, in the place of a round one of radius `r`: a trunk and two forks
-/// with snow on them, or, too small for a trunk, a low thicket with a white top.
+/// with snow on them. One too small for a trunk is a low thicket with a white top in half blocks;
+/// on a finer grid that is a stray speck, so there it is bare to nothing.
 #[allow(clippy::too_many_arguments)]
 fn bare_tree(near: &mut Layer, k: f32, x: f32, y: f32, r: f32, twig: Rgb, thicket: Rgb, snow: Rgb) {
     if r < 2.2 * k {
+        if k > 1.0 {
+            return;
+        }
         let (r, y) = ((r - k).max(k), y + 0.6 * k);
         near.disc(x, y, r, thicket);
         // (snow lies only where there is thicket under it, never out over the edge)
@@ -875,9 +879,12 @@ mod tests {
         let (twig, thicket, snow) = ([1.0; 3], [2.0; 3], [3.0; 3]);
         for k in [1.0, 2.0] {
             for n in 0..60 {
+                // (on the finer grid nothing is drawn where there is no room for a trunk)
+                let none = k > 1.0;
                 let mut l = Layer::new(40, 40);
                 bare_tree(&mut l, k, 20.0 + n as f32 * 0.13, 20.0 + n as f32 * 0.31, (0.6 + n as f32 * 0.02) * k, twig, thicket, snow);
-                assert!(l.px.contains(&Some(thicket)), "no thicket");
+                assert_eq!(l.px.contains(&Some(thicket)), !none, "thicket at {k}");
+                assert!(!none || l.px.iter().all(|p| p.is_none()), "a speck");
                 for i in 0..l.px.len() - 40 {
                     assert!(l.px[i] != Some(snow) || l.px[i + 40].is_some(), "snow in the air");
                 }
