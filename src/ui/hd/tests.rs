@@ -59,6 +59,9 @@ fn boxes(probe: &[(String, f32, f32)]) -> Vec<Box4> {
                 (x - 18, y - 6, x + 18, y + 6)
             } else if k == "wyrm" {
                 (x - 46, y - 26, x + 46, y + 24)
+            } else if k == "visitor" {
+                // a rare visitor: its breath over it, its bank under it
+                (x - 8, y - 20, x + 104, y + 46)
             } else if k == "hud:thermo" {
                 // the thermometer: its flame flickers in held poses over its top
                 (x - 12, y - 18, x + 22, y + 40)
@@ -231,7 +234,8 @@ impl Sc {
         (self.hd.calm, self.g.calm) = (self.calm, self.calm);
         self.hd.draw(&mut self.cv, &si, &mut self.g);
         // steps: every drawn sprout against where it was last frame
-        let probe = self.hd.play.probe.borrow().clone();
+        let mut probe = self.hd.play.probe.borrow().clone();
+        probe.extend(self.g.extras.visitors.at.map(|(x, y)| ("visitor".to_string(), x, y)));
         // every sprout drawn last frame is drawn again (it can only leave by sinking: then its
         // key leaves the beds' data)
         if self.prev.is_some() {
@@ -2059,5 +2063,98 @@ fn hd_rain() {
         // (one row of a 2-px drop over a thin bright line of lava is no pop; two rows are)
         sc.pop_list.retain(|p| p.1 > 2);
         sc.check();
+    }
+}
+
+/// Both visitors' passes in HD, at four frame rates, by day and night, small and large.
+#[test]
+fn hd_visitors() {
+    use crate::ui::extras::visitors::Guest;
+    for (cols, rows, hour, who) in
+        [(200, 24, 13.0, Guest::Whale), (200, 24, 23.0, Guest::Tortoise), (120, 15, 13.0, Guest::Tortoise), (120, 15, 23.0, Guest::Whale)]
+    {
+        at_rates("visitors", cols, rows, hour, 13.0, &|t, g| {
+            g.extras.on.visitors = true;
+            if (101.0..102.0).contains(&t) {
+                g.extras.visitors.act(who, 101.0);
+            }
+            Step { heat: 0.0, ..Step::of(beds(&[("demo-lab", vec![("a1", Run, 0.5), ("a2", Stall, 0.4)])])) }
+        });
+    }
+}
+
+/// In HD a visitor changes nothing outside its own box, nothing pops inside it, and it leaves the
+/// garden as it was; the past, a postcard, the Works and calm have none.
+#[test]
+fn hd_visitors_against_a_garden_without() {
+    use crate::ui::extras::visitors::Guest;
+    let b = beds(&[("demo-lab", vec![("a1", Run, 0.5)])]);
+    let lum = |c: Rgb| 0.299 * c[0] + 0.587 * c[1] + 0.114 * c[2];
+    for (cols, rows, hour) in [(160, 18, 13.0), (160, 18, 22.0), (240, 30, 22.0)] {
+        for who in [Guest::Whale, Guest::Tortoise] {
+            let mk = |on: bool| {
+                let mut s = Sc::new("twin", cols, rows, hour, 16.0);
+                s.g.extras.on.visitors = on;
+                s.heat = 0.0;
+                s
+            };
+            let (mut s, mut twin) = (mk(true), mk(false));
+            let what = format!("{who:?} {cols}x{rows} {hour} h");
+            let (mut last, mut shown): (Option<(Canvas, Canvas)>, _) = (None, 0);
+            for k in 0..13 * 16 {
+                let t = 100.0 + k as f64 / 16.0;
+                if k == 8 {
+                    s.g.extras.visitors.act(who, t);
+                }
+                s.frame(&b, t);
+                twin.frame(&b, t);
+                let at = s.g.extras.visitors.at;
+                let bx = at.map(|(x, y)| boxes(&[("visitor".into(), x, y)])[0]);
+                let mut n = 0;
+                for y in 0..s.cv.h {
+                    for x in 0..s.cv.w {
+                        if d(s.cv.get(x, y), twin.cv.get(x, y)) > 0.0 {
+                            n += 1;
+                            assert!(bx.is_some_and(|q| q.0 <= x && x <= q.2 && q.1 <= y && y <= q.3), "{what}: ({x}, {y}) at {t}");
+                        }
+                    }
+                }
+                shown += (n > 300) as usize;
+                assert!(s.g.extras.visitors.touched <= 6000, "{what}: {} px", s.g.extras.visitors.touched);
+                if let Some((m, o)) = s.g.extras.visitors.skin {
+                    assert!(lum(m) - lum(o) >= 14.0, "{what}: {m:?} on {o:?}");
+                }
+                if let Some((a, ta)) = &last {
+                    // (only what the visitor drew, where the garden itself held still; a cluster of
+                    // two, as everywhere)
+                    let still = |p: &(i32, i32)| d(ta.get(p.0, p.1), twin.cv.get(p.0, p.1)) <= T_HARD;
+                    let mut new = orphans(a, &s.cv);
+                    new.retain(|p| d(s.cv.get(p.0, p.1), twin.cv.get(p.0, p.1)) > T_HARD && still(p));
+                    let mut gone = orphans(&s.cv, a);
+                    gone.retain(|p| d(a.get(p.0, p.1), ta.get(p.0, p.1)) > T_HARD && still(p));
+                    for v in [new, gone] {
+                        let pair = |p: &&(i32, i32)| v.iter().any(|q| q != *p && (q.0 - p.0).abs() <= 1 && (q.1 - p.1).abs() <= 1);
+                        assert_eq!(v.iter().find(pair), None, "{what} pops at {t}: {v:?}");
+                    }
+                }
+                let copy = |c: &Canvas| Canvas { px: c.px.clone(), overlays: vec![], mask: vec![], ..Canvas::new(c.w, c.h) };
+                last = Some((copy(&s.cv), copy(&twin.cv)));
+            }
+            assert!(shown > 9 * 16, "{what}: on show in {shown} frames");
+            assert_eq!(s.g.extras.visitors.touched, 0);
+        }
+    }
+    type Set = fn(&mut Sc);
+    let off: [Set; 4] = [|s| s.g.extras.gate.past = Some(1.0), |s| s.g.extras.gate.still = true, |s| s.g.extras.gate.works = true, |s| s.calm = true];
+    for set in off {
+        let mut s = Sc::new("off", 160, 18, 13.0, 16.0);
+        s.g.extras.on.visitors = true;
+        s.frame(&b, 100.0);
+        s.g.extras.visitors.act(Guest::Whale, 100.0);
+        s.frame(&b, 103.9);
+        assert!(s.g.extras.visitors.touched > 0);
+        set(&mut s);
+        s.frame(&b, 104.0);
+        assert_eq!(s.g.extras.visitors.touched, 0);
     }
 }

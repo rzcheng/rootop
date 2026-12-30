@@ -1477,3 +1477,116 @@ fn rain_stays_out_of_the_works_and_the_rewind() {
     assert!(said.starts_with("rain: load ") && said.contains(" on "), "the footer said {said:?}");
     assert!(live == 100 && past >= 30 && again > 50, "live {live}, past {past}, live again {again}");
 }
+
+/// Where the garden is too low for a visitor the footer tells it alone; with room it says who
+/// passes.
+#[test]
+fn without_room_a_visitor_is_only_told() {
+    for (cols, rows, out, view, room) in [
+        (80, 24, Out::Blocks, 3, false),
+        (120, 40, Out::Blocks, 3, false),
+        (160, 44, Out::Blocks, 3, true),
+        (120, 40, Out::Hd, 3, true),
+        // (both views at once: a strip too short to be drawn at all)
+        (120, 30, Out::Blocks, 7, false),
+        (120, 18, Out::Kitty, 7, false),
+    ] {
+        let sc = Sc { at: 3.0, ..Sc::new(cols, rows, out, view) };
+        let mut foot = String::new();
+        play(&sc, 8.0, &mut |_, shot, _| {
+            let b = shot.buf;
+            foot = (b.area.height.saturating_sub(3)..b.area.height).flat_map(|y| (0..b.area.width).map(move |x| b[(x, y)].symbol())).collect();
+        });
+        assert!(foot.contains("demo: a record day"), "{}: {foot}", sc.name());
+        assert_eq!(foot.contains("Cloudback passes by"), room, "{}: {foot}", sc.name());
+    }
+}
+
+/// Rewind entered with a visitor on stage: it goes under the crossfade, so no frame of the way
+/// into the past changes more than it does without one.
+#[test]
+fn a_visitor_leaves_under_the_rewind_crossfade() {
+    let (fps, enter) = (16.0, 48.5);
+    let hard = |out: Out, on: bool| -> usize {
+        let sc = Sc { at: enter + 1.0, ..Sc::new(120, 40, out, 3) };
+        let mut prev: Option<Vec<super::color::Rgb>> = None;
+        let mut worst = 0;
+        play_with(
+            &sc,
+            fps,
+            &mut |app, k| {
+                if k == 0 {
+                    app.garden.extras.on = extras::On { visitors: on, ..Default::default() };
+                }
+                // (`play` leaves the journal out: the live loop keeps it on each tick)
+                rewind::tick(app);
+                if k as f64 == enter * fps {
+                    assert_eq!(app.garden.extras.visitors.touched > 0, on, "{out:?}: on stage");
+                    rewind::key(app, KeyCode::Char('['));
+                    assert!(app.rw.on, "rewound");
+                }
+            },
+            &mut |app, _, k| {
+                let t = k as f64 / fps;
+                if t >= enter
+                    && let Some(a) = prev.as_ref().filter(|a| a.len() == app.cv.px.len())
+                {
+                    worst = worst.max(a.iter().zip(&app.cv.px).filter(|(p, q)| (0..3).any(|i| (p[i] - q[i]).abs() > 70.0)).count());
+                }
+                if t > enter - 0.2 {
+                    prev = Some(app.cv.px.clone());
+                }
+                if t > enter {
+                    assert_eq!(app.garden.extras.visitors.touched, 0, "nobody passes in the past");
+                }
+            },
+        );
+        worst
+    };
+    for out in [Out::Kitty, Out::Hd] {
+        let (with, without) = (hard(out, true), hard(out, false));
+        assert!(with <= without + 8, "{out:?}: {with} px changed hard, {without} without a visitor");
+    }
+}
+
+/// At 80 columns the footer's figures cut a message short: the fact itself comes before the cut.
+#[test]
+fn the_footer_keeps_the_fact_at_80_columns() {
+    let run = crate::progress::Run::demo("demo-lab/lr5-s2", "lr5-s2", 100.0, 1.0);
+    let mut page = crate::tokens::page::Page::default();
+    (page.day.rank, page.day.active, page.day.week[6].u.output) = (1, 149, 2_400_000);
+    for (who, want) in [(extras::visitors::Guest::Whale, "record day: 2.4M tokens"), (extras::visitors::Guest::Tortoise, "over 24h: lr5-s2")] {
+        let words = extras::visitors::words(who, Some(&page), Some(&run)).unwrap();
+        let mut foot = String::new();
+        play_with(&Sc { at: 1.0, ..Sc::new(80, 24, Out::Blocks, 3) }, 8.0, &mut |app, _| app.flash(&words), &mut |_, shot, _| {
+            let b = shot.buf;
+            foot = (b.area.height.saturating_sub(3)..b.area.height).flat_map(|y| (0..b.area.width).map(move |x| b[(x, y)].symbol())).collect();
+        });
+        assert!(foot.contains(want), "{foot}");
+    }
+}
+
+/// `E` names a visitor only when it really comes: not in calm, without room or while one passes.
+#[test]
+fn a_called_visitor_is_named_only_when_it_comes() {
+    let come = [(7, "demo: Cloudback"), (8, "demo: the Old Tortoise can't come now")];
+    let none = [(7, "demo: Cloudback can't come now"), (8, "demo: the Old Tortoise can't come now")];
+    for (cols, rows, calm, want) in [(160, 44, false, come), (120, 40, false, none), (160, 44, true, none)] {
+        let sc = Sc { at: 14.0, calm, ..Sc::new(cols, rows, Out::Blocks, 3) };
+        let mut said = vec![];
+        play_with(
+            &sc,
+            8.0,
+            &mut |app, k| {
+                // (after the script's own whale has gone)
+                if let Some(e) = [104, 112].iter().position(|f| *f == k) {
+                    app.demo_k = want[e].0;
+                    app.demo_event();
+                    said.push(app.msg.as_ref().unwrap().0.clone());
+                }
+            },
+            &mut |_, _, _| {},
+        );
+        assert_eq!(said, want.map(|w| w.1), "{}", sc.name());
+    }
+}

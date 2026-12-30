@@ -39,6 +39,7 @@ Each actor enters and leaves somewhere sensible:
 | weeds | grow out of the soil | sink into it |
 | season flecks (petals, seeds, leaves, flakes) | fade in, in open air | fade out before they land |
 | heirloom plants | rise out of the soil over 3 seconds | fade where they stand |
+| a rare visitor | rises out of a bank of cloud (in half blocks the tortoise: from behind the far range) | sinks back into it |
 | a Works agent | climbs down the hatch | climbs out |
 
 Two rules on the data's side stop pops at the source:

@@ -1111,7 +1111,7 @@ impl App {
             self.flash("burst budget reached: end state drawn directly");
         }
         let ok = self.burst_ok();
-        match k % 7 {
+        match k % 9 {
             0 => {
                 if ok {
                     self.garden.ev_plant(&sp.key, sp.x, t);
@@ -1154,6 +1154,18 @@ impl App {
                 }
                 self.demo.insert(sp.key.clone(), (St::Dead, t + 30.0));
                 self.flash("demo: run wilted");
+            }
+            v @ (7 | 8) => {
+                use extras::visitors::Guest;
+                let who = if v == 7 { Guest::Whale } else { Guest::Tortoise };
+                let ex = &mut self.garden.extras;
+                // (in calm, without room or with one on its way it does not come: say so)
+                let line = match (ex.on.visitors, ex.visitors.call(who, t, &ex.gate)) {
+                    (false, _) => "demo: rare visitors are switched off".to_string(),
+                    (_, true) => format!("demo: {}", who.name()),
+                    (_, false) => format!("demo: {} can't come now", who.name()),
+                };
+                self.flash(&line);
             }
             _ => {
                 let beds = self.beds.clone();
