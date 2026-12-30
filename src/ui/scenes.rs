@@ -1304,3 +1304,129 @@ fn the_disk_panel_turns_with_the_year() {
     }
     assert!(land::hemisphere_is_set());
 }
+
+// ---------------------------------------------------------------- the heirloom border
+
+/// The app on the demo with only the border on, held at `held` days (`None`: the script), drawn
+/// for the last 2 s before each of `at`; when the footer first told of a plant, and the footer as
+/// it was last drawn.
+fn border_round(sc: &Sc, on: bool, held: Option<&str>, at: &[f64], look: &mut dyn FnMut(&App, usize)) -> (Option<f64>, String) {
+    let (mut app, mut term) = setup(sc);
+    app.garden.extras.on = extras::On { border: on, ..Default::default() };
+    app.garden.extras.held = held.map(|v| extras::Held { who: extras::Who::Border, variant: v.into() });
+    let (base, mut told) = (when_at(sc.hour), None);
+    for k in 0..=(at.iter().fold(0.0f64, |a, b| a.max(*b)) * 8.0) as usize {
+        app.t = k as f64 / 8.0;
+        if k % 4 == 0 {
+            let when = base + app.t;
+            sim_tick_with(&mut app, sc.cols, when, &mut |a| act(sc, a));
+        }
+        if told.is_none() && app.msg.as_ref().is_some_and(|m| m.0.contains("spiral succulent")) {
+            told = Some(app.t);
+        }
+        app.ease(0.125);
+        if !at.iter().any(|a| (a - 2.0..=*a).contains(&app.t)) {
+            continue;
+        }
+        term.draw(|f| views::draw(f, &mut app)).unwrap();
+        if let Some(i) = at.iter().position(|a| *a == app.t) {
+            look(&app, i);
+        }
+    }
+    let buf = term.backend().buffer();
+    let foot = (0..sc.cols).map(|x| buf[(x, sc.rows - 1)].symbol()).collect();
+    (told, foot)
+}
+
+#[test]
+fn the_demo_opens_a_border_plant() {
+    for (cols, rows, out) in [(120, 40, Out::Blocks), (120, 40, Out::Ansi256), (120, 40, Out::Kitty), (120, 40, Out::Hd), (80, 24, Out::Blocks)] {
+        let sc = Sc::new(cols, rows, out, 3);
+        let mut px = [vec![], vec![]];
+        let mut told = [None; 2];
+        for (j, held) in [None, Some("149")].into_iter().enumerate() {
+            let foot;
+            (told[j], foot) = border_round(&sc, true, held, &[12.0, 18.0], &mut |app, _| px[j].push(app.cv.px.clone()));
+            assert_eq!(foot.contains("spiral succulent · 150 days"), j == 0, "{}: the footer says {foot:?}", sc.name());
+        }
+        assert!(told[0].is_some_and(|t| (12.5..14.0).contains(&t)) && told[1].is_none(), "{}: told at {told:?}", sc.name());
+        let n = |i: usize| px[0][i].iter().zip(&px[1][i]).filter(|(p, q)| (0..3).any(|c| (p[c] - q[c]).abs() > 8.0)).count();
+        assert!(n(0) == 0 && n(1) >= 8, "{}: {} px differ before the day, {} after", sc.name(), n(0), n(1));
+    }
+}
+
+/// Every look, once each at another size: an empty border changes nothing, a planted one shows,
+/// keeps to its slots and behind the leaves, and the thermometer doesn't mind it.
+#[test]
+fn the_border_keeps_to_its_place_in_every_look() {
+    for (cols, rows, out) in [(80, 24, Out::Blocks), (120, 40, Out::Ansi256), (160, 44, Out::Kitty), (200, 53, Out::Hd)] {
+        for (days, level) in [("0", 1), ("149", 1), ("300", 1), ("300", 3)] {
+            let sc = Sc { level: Some(level), ..Sc::new(cols, rows, out, 3) };
+            let mut bare = (vec![], 0.0);
+            border_round(&sc, false, Some(days), &[8.0], &mut |app, _| bare = (app.cv.px.clone(), app.garden.dock_x));
+            border_round(&sc, true, Some(days), &[8.0], &mut |app, _| {
+                let what = format!("{} at {days} days", sc.name());
+                assert_eq!(app.garden.dock_x, bare.1, "{what}: the thermometer");
+                let rooms = app.garden.extras.border.rooms(if out == Out::Hd { 2 } else { 1 });
+                let mut n = 0;
+                for (i, _) in app.cv.px.iter().zip(&bare.0).enumerate().filter(|(_, (a, b))| a != b) {
+                    let (x, y) = (i as i32 % app.cv.w, i as i32 / app.cv.w);
+                    n += 1;
+                    assert!(rooms.iter().any(|r| (r.0..=r.1).contains(&x)), "{what}: a pixel at {x},{y} is in no slot ({rooms:?})");
+                    let leaf = match out {
+                        Out::Hd => app.hd.layer().is_some_and(|l| y <= l.leaf_bottom[x as usize]),
+                        _ => app.garden.tree.covers(x, y),
+                    };
+                    assert!(!leaf, "{what}: over a leaf at {x},{y}");
+                    if out == Out::Ansi256 {
+                        let c = app.cv.px[i];
+                        assert_eq!(c, land::snap256(c), "{what}: a colour that would speckle at {x},{y}");
+                    }
+                }
+                assert!(if days == "0" { n == 0 } else { n > 8 }, "{what}: {n} px differ");
+            });
+        }
+    }
+}
+
+/// While an agent writes, every read of the logs publishes a partial page first: the border waits
+/// for the finished one.
+#[test]
+fn the_border_waits_for_a_finished_read() {
+    let (mut app, _) = setup(&Sc::new(120, 40, Out::Blocks, 3));
+    app.script = None;
+    app.garden.extras.on = extras::On { border: true, ..Default::default() };
+    for (days, scanning, want) in
+        [(7, true, None), (149, false, Some(149)), (60, true, Some(149)), (150, true, Some(149)), (149, false, Some(149)), (150, false, Some(150))]
+    {
+        let page = crate::tokens::page::Page { day: crate::tokens::page::Day { active: days, ..Default::default() }, ..Default::default() };
+        *app.tokens.sh.lock().unwrap() = crate::tokens::Summary { ready: true, scanning, page: std::sync::Arc::new(page), ..Default::default() };
+        app.refresh_tokens();
+        extras::tick(&mut app);
+        assert_eq!(app.garden.extras.border.known(), want, "{days} days, still reading: {scanning}");
+        let told = app.msg.as_ref().is_some_and(|m| m.0.contains("spiral succulent"));
+        assert_eq!(told, want == Some(150));
+    }
+}
+
+/// In HD the pond is there whenever it fits, and a full bed ends in a mailbox: whatever the window,
+/// the newest plant has a place clear of both.
+#[test]
+fn the_newest_plant_shows_in_every_hd_window() {
+    for (cols, rows) in [(80, 24), (84, 44), (88, 40), (100, 53), (104, 53), (120, 44), (128, 44), (148, 53), (160, 44)] {
+        let sc = Sc { level: Some(1), ..Sc::new(cols, rows, Out::Hd, 3) };
+        for days in ["75", "150"] {
+            border_round(&sc, true, Some(days), &[4.0], &mut |app, _| {
+                let on = app.garden.extras.border.on_show();
+                let have = extras::border::DAYS.iter().filter(|d| **d <= days.parse().unwrap()).count();
+                assert!(!on.is_empty() && on == (have - on.len()..have).collect::<Vec<_>>(), "{cols}x{rows} at {days} days: only {on:?} show");
+                let geo = &app.hd.layer().unwrap().geo;
+                let bed = geo.beds.iter().filter(|b| b.lift == 0).map(|b| b.x1).max().unwrap_or(0);
+                for (x0, x1) in app.garden.extras.border.rooms(2) {
+                    assert!(x0 > bed + 14, "{cols}x{rows}: {x0} is behind the mailbox of a bed to {bed}");
+                    assert!(geo.spots.pond.is_none_or(|p| x0 > p.1 + 3 || x1 < p.0 - 3), "{cols}x{rows}: {x0}..{x1} is in the pond");
+                }
+            });
+        }
+    }
+}

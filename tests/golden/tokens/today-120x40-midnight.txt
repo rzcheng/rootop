@@ -17,7 +17,7 @@
           ███████████▎████▊███████████████████████████████████████   cache █████████▍ 93.8% reused · saved ≈$78  │9dfa512a3a79b703
           ■ out 344k   ■ in 172k   ■ cache write 1.2M   ■ cache read 21M  │0225a6316d097f4a
   │30df71d32d437145
-          ✿ yesterday sealed · 2.4M ≈$14 · 2nd best of 131 days · cache saved ≈$109  │abeaf262671caab5
+          ✿ yesterday sealed · 2.4M ≈$14 · 2nd best of 150 days · cache saved ≈$109  │abeaf262671caab5
   │30df71d32d437145
  NOW      ◆a3f9c1  demo-lab      opus-5.5     █▆▆██▇▅▇█▇▆▆██▇▅▇█▇█    14k/min  █▎▏▏▏▏▏▏   16%  waiting 10s  │496f5a2a92af2f80
           ◆7be204  demo-lab      sonnet-5.5   ▂▂▂▁▂▂▂▂▂▂▂▂▁▂▂▂▂▂▂▂   1.6k/min  ▌▏▏▏▏▏▏▏    7%  waiting 2s  │922a1f1a4ddc9b8d

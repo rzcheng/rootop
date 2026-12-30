@@ -1060,3 +1060,136 @@ fn litter_burns_with_the_crossfade_and_not_before() {
         assert_eq!(grass(heat, 0) != grass(heat, 3), lies, "at heat {heat}");
     }
 }
+
+// ---------------------------------------------------------------- the heirloom border
+
+/// Its twin: the same garden whose border never got the 150th day.
+fn border_garden(w: i32, h: i32, cell: (i32, i32), hour: f64, on: bool) -> Scene {
+    let mut s = Scene::sized(w, h, hour);
+    (s.cv.pxc, s.cv.pyr) = cell;
+    s.g.extras.on.border = on;
+    s.g.extras.border.settle(149, 0.0, 0.0, false);
+    s
+}
+fn copy_of(c: &Canvas) -> Canvas {
+    Canvas { px: c.px.clone(), overlays: vec![], mask: vec![], ..Canvas::new(c.w, c.h) }
+}
+fn differ(a: &Canvas, b: &Canvas) -> usize {
+    a.px.iter().zip(&b.px).filter(|(a, b)| d(**a, **b) > 2.0).count()
+}
+
+/// The 150th day, seen live: the plant rises, a bed cuts it short, the bed leaves again, and the
+/// count falls back. Nothing pops, and it ends as the garden that never had that day.
+#[test]
+fn a_border_plant_opens_and_goes_without_a_pop() {
+    let runs = [
+        (200, 52, (1, 2), 16.0, 13.0),
+        (200, 52, (1, 2), 30.0, 23.0),
+        (320, 72, (2, 4), 24.0, 23.0),
+        (320, 72, (2, 4), 30.0, 13.0),
+        (320, 72, (2, 4), 16.0, 13.0),
+    ];
+    for (w, h, cell, fps, hour) in runs {
+        for cut in [false, true] {
+            let mk = |on: bool| {
+                let mut s = border_garden(w, h, cell, hour, true);
+                s.tag = format!("-{on}-{w}x{h}-{fps}-{cut}");
+                s
+            };
+            let (mut s, mut base) = (mk(true), mk(false));
+            let mut last: Option<(Canvas, Canvas)> = None;
+            let mut most = 0;
+            for k in 0..(12.0 * fps) as usize {
+                let t = 10.0 + k as f64 / fps;
+                s.g.extras.border.settle(if (11.0..18.5).contains(&t) { 150 } else { 149 }, t, t, true);
+                // (a bed that reaches every slot for a while, in both gardens)
+                let x1 = if cut && (12.6..14.6).contains(&t) { w - 40 } else { 40 };
+                let beds = [bed("demo-lab", 4, x1, vec![sprout("a", 8)], 0, 0)];
+                s.frame(&beds, t, 1.0);
+                base.frame(&beds, t, 1.0);
+                most = most.max(differ(&s.cv, &base.cv));
+                if let Some((a, ta)) = &last {
+                    assert_smooth(&format!("{w}x{h} {fps} fps at {hour} h, cut {cut}"), t, &actor_pops(a, &s.cv, ta, &base.cv));
+                }
+                last = Some((copy_of(&s.cv), copy_of(&base.cv)));
+            }
+            assert!(most > 12, "it was on show at all: {most} px");
+            assert_eq!(differ(&s.cv, &base.cv), 0, "gone again: the garden is the one that never had that day");
+        }
+    }
+}
+
+/// Calm: the border stands, holds still, and starts no act. And its cost is bounded.
+#[test]
+fn the_border_is_still_in_calm_and_cheap_always() {
+    for (w, h, cell, most) in [(200, 52, (1, 2), 180), (320, 72, (2, 4), 400)] {
+        let (mut s, mut base) = (border_garden(w, h, cell, 13.0, true), border_garden(w, h, cell, 13.0, false));
+        let beds = [bed("demo-lab", 4, 40, vec![sprout("a", 8)], 0, 0)];
+        (s.g.calm, base.g.calm) = (true, true);
+        let mut seen: Vec<Vec<(usize, Rgb)>> = vec![];
+        for k in 0..4 {
+            let t = 10.0 + k as f64;
+            s.frame(&beds, t, 1.0);
+            base.frame(&beds, t, 1.0);
+            seen.push(s.cv.px.iter().zip(&base.cv.px).enumerate().filter(|(_, (a, b))| a != b).map(|(i, (a, _))| (i, *a)).collect());
+        }
+        assert!(seen[0].len() > 60, "{} px", seen[0].len());
+        assert!(seen.windows(2).all(|w| w[0] == w[1]), "{w}x{h}: calm frames differ");
+        // out of calm, all six: a bounded number of pixels, and colours worked out once
+        s.g.calm = false;
+        s.g.extras.border.settle(300, 20.0, 20.0, true);
+        s.frame(&beds, 20.0, 1.0);
+        let luts = s.g.extras.border.luts;
+        for k in 1..=100 {
+            s.frame(&beds, 20.0 + k as f64 / 16.0, 1.0);
+            let n = s.g.extras.border.touched;
+            assert!((60..=most).contains(&n), "{w}x{h}: {n} px written");
+        }
+        assert!(s.g.extras.border.luts <= luts + 1, "the light held still");
+    }
+}
+
+/// A first count that comes while the garden is on screen fades in, and the colours follow the
+/// light: a garden that went from day to night and into the fire wears what a new one would.
+#[test]
+fn a_border_that_comes_late_fades_in_and_follows_the_light() {
+    for (w, h, cell) in [(200, 52, (1, 2)), (320, 72, (2, 4))] {
+        let mk = |on: bool| {
+            let mut s = Scene::sized(w, h, 13.0);
+            (s.cv.pxc, s.cv.pyr) = cell;
+            s.g.extras.on.border = on;
+            s
+        };
+        let (mut s, mut base) = (mk(true), mk(false));
+        let beds = [bed("demo-lab", 4, 40, vec![sprout("a", 8)], 0, 0)];
+        let ink = |a: &Canvas, b: &Canvas| a.px.iter().zip(&b.px).map(|(a, b)| d(*a, *b)).sum::<f32>();
+        let mut v = vec![];
+        for k in 0..48 {
+            let t = 10.0 + k as f64 / 24.0;
+            if k == 12 {
+                s.g.extras.border.settle(150, t, t, true);
+            }
+            s.frame(&beds, t, 0.0);
+            base.frame(&beds, t, 0.0);
+            v.push(ink(&s.cv, &base.cv));
+        }
+        let full = v[47];
+        assert!(v[..12].iter().all(|i| *i == 0.0) && full > 100.0);
+        assert!(v.windows(2).all(|p| p[1] - p[0] < 0.2 * full), "{w}x{h}: it came in one go: {v:?}");
+        let mut lum = vec![];
+        for (i, (hour, heat)) in [(13.0, 0.0), (23.0, 0.0), (23.0, 3.0), (13.0, 0.0)].into_iter().enumerate() {
+            let t = 20.0 + 10.0 * i as f64;
+            let mut new = mk(true);
+            new.g.extras.border.settle(150, 0.0, 0.0, false);
+            for g in [&mut s, &mut new] {
+                g.hour = hour;
+                g.frame(&beds, t, heat);
+            }
+            for role in *b"mVpW" {
+                assert_eq!(s.g.extras.border.tone(role), new.g.extras.border.tone(role), "{w}x{h} at {hour} h, strain {heat}");
+            }
+            lum.push(s.g.extras.border.tone(b'W').iter().sum::<f32>());
+        }
+        assert!(lum[1] < 0.9 * lum[0] && lum[2] < 0.6 * lum[1] && lum[3] == lum[0], "{w}x{h}: day, night, fire, day: {lum:?}");
+    }
+}
