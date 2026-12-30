@@ -185,6 +185,7 @@ seasons = true
 border = true
 rain = true
 visitors = true
+week = true
 hemisphere = "auto"
 ```
 
@@ -194,6 +195,7 @@ hemisphere = "auto"
 | `border` | `true`, `false` | the heirloom border and its footer line |
 | `rain` | `true`, `false` | the shower and its footer line |
 | `visitors` | `true`, `false` | the whale, the tortoise, and their lines in the footer and the timeline |
+| `week` | `true`, `false` | the week scene and its key, `v` |
 | `hemisphere` | `"auto"`, `"north"`, `"south"` | whose seasons they are |
 
 ## Three ways to draw it
