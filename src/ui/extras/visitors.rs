@@ -1133,6 +1133,13 @@ mod tests {
             let hidden = (mid + 7..mid + 20).filter(|x| (x - at).abs() <= 4).count();
             assert!(hidden <= 4, "a flower at {at} hides {hidden} columns of the tortoise at {mid}");
         }
+        // nor does it stop before the sun, while there is room beside it
+        for at in 30..90 {
+            let st = stage(&win, Guest::Tortoise, &Around { near: &near, far: &far, plants: &|_| win.gy as f32, sun: Some((at as f32, 8.0)) }).unwrap();
+            let mid = pose(HOLD, &st).x.round() as i32;
+            let behind = (mid..mid + st.width()).filter(|x| (x - at).abs() <= 5).count();
+            assert!(behind <= 5, "the sun at {at} stands before {behind} columns of the tortoise at {mid}");
+        }
         let mut v = Visitors::default();
         let bare = |_: f32| win.gy as f32;
         let flower = |x: f32| if (x - free.x0 - 14.0).abs() <= 4.0 { 7.0 } else { win.gy as f32 };
