@@ -1850,7 +1850,7 @@ fn hd_a_napper_that_finishes_takes_its_cap_off() {
 #[test]
 fn hd_rain() {
     use crate::ui::extras::rain::tests::tick;
-    for ((cols, rows), fps) in [((160, 18), 16.0), ((160, 18), 30.0), ((120, 15), 24.0), ((120, 15), 60.0)] {
+    for ((cols, rows), fps) in [((160, 18), 16.0), ((160, 18), 30.0), ((120, 15), 24.0), ((120, 15), 60.0), ((120, 12), 24.0)] {
         let mut sc = Sc::new("rain", cols, rows, 22.0, fps);
         sc.play(100.0, 16.0, &|t, g| {
             g.extras.on.rain = true;

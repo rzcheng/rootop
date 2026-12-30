@@ -240,7 +240,8 @@ fn spot(look: &Look, w: i32, gy: i32, crown_x0: f32, compact: bool) -> Option<(i
         x0 = x1 - look.least;
     }
     let cw = x1 - x0;
-    let h = look.h.min((0.45 * (gy - look.top) as f32).floor() as i32);
+    // (a short garden gets a flatter cloud)
+    let h = look.h.min((0.45 * (gy - look.top) as f32).floor() as i32).min(gy - look.top - look.room);
     if compact && look.u == 1 && look.pyr() == 2 {
         // small half blocks: a cloud centred over a head reads as a hat. Where a full bed's
         // sprouts stand is known from the window (12 px in, then 15 or, packed, 13 px apart), so
@@ -252,7 +253,7 @@ fn spot(look: &Look, w: i32, gy: i32, crown_x0: f32, compact: bool) -> Option<(i
         let step = (0..=6).find(|d| clear(x0 - d) >= 4.0).unwrap_or(0);
         x0 -= step;
     }
-    (x0 >= look.left && h >= 4 * look.u && gy - look.top - h >= look.room).then_some((x0, look.top, cw, h))
+    (x0 >= look.left && h >= 4 * look.u).then_some((x0, look.top, cw, h))
 }
 
 impl Look {
@@ -394,6 +395,8 @@ const DAY: Pal = pal([0xa0acbd, 0x8494aa, 0x66768e, 0x4e5c74, 0x5f7796]);
 const DAY_HD: Rgb = hex(0x4f6788);
 /// (the belly is lit from below)
 const FIRE: Pal = pal([0x7a5a5c, 0x55424c, 0x40323c, 0x5e2c2e, 0x837e8e]);
+/// (HD's hills on fire have the colour of that belly: a darker, greyer one)
+const FIRE_HD: Rgb = hex(0x3a2a30);
 const STEAM: Rgb = hex(0xb8a8a4);
 // 256 colours: exact palette entries
 const FLAT_DAY: Pal = pal([0xafafaf, 0x878787, 0x767676, 0x5f5f5f, 0x5f87af]);
@@ -402,9 +405,10 @@ const FLAT_FIRE: Pal = pal([0x5f5f5f, 0x444444, 0x303030, 0x5f0000, 0xafafaf]);
 
 /// The shower's colours for a light.
 fn colours(l: &Lit, hd: bool) -> Pal {
-    let (night, dusk, mut day, fire) = if l.flat { (FLAT_NIGHT, FLAT_DAY, FLAT_DAY, FLAT_FIRE) } else { (NIGHT, DUSK, DAY, FIRE) };
+    let (night, dusk, mut day, mut fire) = if l.flat { (FLAT_NIGHT, FLAT_DAY, FLAT_DAY, FLAT_FIRE) } else { (NIGHT, DUSK, DAY, FIRE) };
     if hd {
         day[4] = DAY_HD;
+        fire[3] = FIRE_HD;
     }
     std::array::from_fn(|i| {
         let low = l.w[1] + l.w[3];
@@ -608,11 +612,16 @@ pub(crate) mod tests {
         for (look, sizes) in [
             (HALF, [(80, 18, 46.0), (120, 22, 83.0), (160, 28, 119.0), (200, 36, 141.0)]),
             (SD, [(160, 28, 118.0), (240, 51, 170.0), (320, 61, 242.0), (400, 75, 310.0)]),
+            // (HD: 80x36, 120x30, 120x36 and 160x30 cells, where the cloud is flatter)
+            (HD, [(320, 72, 202.0), (480, 72, 362.0), (480, 86, 350.0), (640, 86, 510.0)]),
         ] {
             for (w, gy, crown) in sizes {
                 assert!(spot(&look, w, gy, crown, w < 150).is_some(), "{look:?} at {w}x{gy}");
             }
         }
+        // HD: flatter in a short garden, and none where it would hang on the sprouts' heads
+        let height = |gy: i32| spot(&HD, 480, gy, 362.0, false).map(|s| s.3);
+        assert_eq!([60, 70, 72, 80, 88, 90, 120].map(height), [None, None, Some(8), Some(16), Some(24), Some(26), Some(26)]);
         // small half blocks: never centred on a head, packed or not
         for (w, gy, crown) in [(80, 18, 46.0), (120, 22, 83.0)] {
             let (x0, _, cw, _) = spot(&HALF, w, gy, crown, true).unwrap();
@@ -760,11 +769,145 @@ pub(crate) mod tests {
         }
     }
 
+    /// A flat picture that remembers what was drawn on it.
+    struct Sheet(i32, i32, Vec<Rgb>);
+    const PAPER: Rgb = [250.0, 10.0, 250.0];
+    impl Paint for Sheet {
+        fn w(&self) -> i32 {
+            self.0
+        }
+        fn h(&self) -> i32 {
+            self.1
+        }
+        fn put(&mut self, x: i32, y: i32, c: Rgb) {
+            self.2[(y * self.0 + x) as usize] = c;
+        }
+        fn read(&self, x: i32, y: i32) -> Rgb {
+            self.2[(y * self.0 + x) as usize]
+        }
+    }
+
+    /// Splashes by day, steam on fire, and neither in calm or behind a bed.
+    #[test]
+    fn drops_end_in_a_splash_or_in_steam() {
+        for look in [HALF, SD, HD] {
+            let (mut r, w, gy) = raining(look, 1.0);
+            // per case, over a whole fall: pixels no streak can reach that turned towards the
+            // streaks' colour, and towards the steam's
+            let mut feet = |still: bool, hh: f32, bed: bool| {
+                r.still = still;
+                let lit = Lit { w: [0.0, 0.0, 1.0, 0.0], hh, flat: false, sun: None, covered: &|_| bed };
+                let toward = |c: Rgb, to: Rgb| {
+                    // (c is a mix of the paper and `to`)
+                    let a = (c[1] - PAPER[1]) / (to[1] - PAPER[1]);
+                    a > 0.01 && (0..3).all(|j| (PAPER[j] + (to[j] - PAPER[j]) * a - c[j]).abs() < 0.5)
+                };
+                let (drop, mut splash, mut steam) = (colours(&lit, look.u == 2)[4], 0, 0);
+                for step in 0..200 {
+                    r.step = step;
+                    let mut sheet = Sheet(w, gy + 4, vec![PAPER; (w * (gy + 4)) as usize]);
+                    r.paint(&mut sheet, &lit);
+                    // the same frame without what lands: `still` and the bed both keep it off
+                    let mut bare = Sheet(w, gy + 4, vec![PAPER; (w * (gy + 4)) as usize]);
+                    let was = std::mem::replace(&mut r.still, true);
+                    r.paint(&mut bare, &Lit { covered: &|_| true, ..lit });
+                    r.still = was;
+                    for (i, (a, b)) in sheet.2.iter().zip(&bare.2).enumerate().filter(|(_, (a, b))| a != b) {
+                        assert!(i as i32 / w >= gy - 8 * look.u, "{look:?}: only at the feet");
+                        if *b == PAPER {
+                            splash += toward(*a, drop) as usize;
+                            steam += toward(*a, STEAM) as usize;
+                        }
+                    }
+                }
+                (splash, steam)
+            };
+            let (splash, steam) = feet(false, 0.0, false);
+            assert!(splash > 100 && steam == 0, "{look:?} by day: {splash} splash, {steam} steam");
+            let (splash, steam) = feet(false, 1.0, false);
+            assert!(splash == 0 && steam > 100, "{look:?} on fire: {splash} splash, {steam} steam");
+            for hh in [0.0, 1.0] {
+                assert_eq!(feet(true, hh, false), (0, 0), "{look:?} hh {hh}: calm");
+                assert_eq!(feet(false, hh, true), (0, 0), "{look:?} hh {hh}: behind a bed");
+            }
+        }
+    }
+
+    #[test]
+    fn the_cloud_takes_the_light() {
+        for look in [HALF, SD, HD] {
+            let (r, w, gy) = raining(look, 1.0);
+            let shot = |phase: usize, hh: f32, flat: bool, sun: Option<(f32, f32, f32)>| {
+                let mut lit = Lit { w: [0.0; 4], hh, flat, sun, covered: &|_| true };
+                lit.w[phase] = 1.0;
+                let mut sheet = Sheet(w, gy + 4, vec![PAPER; (w * (gy + 4)) as usize]);
+                r.paint(&mut sheet, &lit);
+                sheet.2
+            };
+            let pl = r.place.as_ref().unwrap();
+            // a pixel of the cloud's middle, and one far from it
+            let px = |dx: i32| ((pl.y0 + pl.h - 1) * w + pl.x0 + pl.w / 2 + dx) as usize;
+            let (mid, far) = (px(0), px(pl.w / 4));
+            let night = shot(0, 0.0, false, None);
+            let lights =
+                [&night, &shot(1, 0.0, false, None), &shot(2, 0.0, false, None), &shot(2, 1.0, false, None), &shot(2, 0.0, true, None)].map(|s| s[mid]);
+            for (i, a) in lights.iter().enumerate() {
+                assert!(lights[..i].iter().all(|b| b != a), "{look:?}: light {i} looks like another: {lights:?}");
+            }
+            // 256 colours: exact palette entries, day, night and on fire
+            for (phase, hh) in [(0, 0.0), (2, 0.0), (2, 1.0)] {
+                let c = shot(phase, hh, true, None)[mid];
+                assert_eq!(snap256(c), c, "{look:?} phase {phase} hh {hh}");
+            }
+            // the sun glows through, just where it stands, and not on fire
+            let at = Some(((mid as i32 % w) as f32, (mid as i32 / w) as f32, 3.0));
+            let sun = shot(0, 0.0, false, at);
+            let off = |c: Rgb| (0..3).map(|j| (c[j] - PAPER[j]).abs()).sum::<f32>();
+            assert!(off(sun[mid]) < 0.6 * off(night[mid]), "{look:?}: thin over the sun");
+            assert_eq!(sun[far], night[far]);
+            assert_eq!(shot(0, 1.0, false, at)[mid], shot(0, 1.0, false, None)[mid]);
+        }
+    }
+
+    /// The cloud gathers before the first drop falls; calm and a garden that comes back on
+    /// screen take their state at once.
+    #[test]
+    fn the_cloud_comes_first_and_calm_comes_at_once() {
+        let (mut r, w, gy) = raining(SD, 1.0);
+        let mut drawn = |p: f32| {
+            r.fade = Fade::new(false, 0.0);
+            for k in 0..=(p * FADE * 20.0) as i32 {
+                r.fade.step(true, k as f64 / 20.0, FADE, FADE);
+            }
+            let mut c = Sheet(w, gy + 4, vec![PAPER; (w * (gy + 4)) as usize]);
+            r.paint(&mut c, &Lit { w: [0.0, 0.0, 1.0, 0.0], hh: 0.0, flat: false, sun: None, covered: &|_| false });
+            let pl = r.place.as_ref().unwrap();
+            let cut = ((pl.y0 + pl.h) * w) as usize;
+            let n = |s: &[Rgb]| s.iter().filter(|c| **c != PAPER).count();
+            (r.fade.raw(), n(&c.2[..cut]), n(&c.2[cut..]))
+        };
+        let (p, cloud, rain) = drawn(0.4);
+        assert!((0.3..0.5).contains(&p) && cloud > 300 && rain == 0, "at {p}: cloud {cloud}, rain {rain}");
+        let (p, cloud, rain) = drawn(0.9);
+        assert!(cloud > 300 && rain > 60, "at {p}: cloud {cloud}, rain {rain}");
+        let eased = |g: Gate, gap: bool| {
+            let mut r = Rain::default();
+            r.frame(&Gate { t: 1.0, ..Default::default() }, false);
+            (r.on, r.want) = (true, 1.0);
+            r.frame(&Gate { t: 1.1, ..g }, gap);
+            (r.fade.raw(), r.k)
+        };
+        assert_eq!(eased(Gate { calm: true, ..Default::default() }, false), (1.0, 1.0), "calm");
+        assert_eq!(eased(Gate::default(), true), (1.0, 1.0), "back on screen");
+        let (p, k) = eased(Gate::default(), false);
+        assert!(p < 0.1 && k < 0.1, "otherwise it eases: {p} {k}");
+    }
+
     #[test]
     fn rain_never_wears_data_colours() {
         let bell = hex(0x6b5a7e);
         let far = |a: Rgb, b: Rgb| ((a[0] - b[0]).powi(2) + (a[1] - b[1]).powi(2) + (a[2] - b[2]).powi(2)).sqrt();
-        for c in [NIGHT, DUSK, DAY, FIRE, FLAT_DAY, FLAT_NIGHT, FLAT_FIRE].concat().into_iter().chain([DAY_HD, STEAM]) {
+        for c in [NIGHT, DUSK, DAY, FIRE, FLAT_DAY, FLAT_NIGHT, FLAT_FIRE].concat().into_iter().chain([DAY_HD, FIRE_HD, STEAM]) {
             let (name, d) = nearest_data(c);
             assert!(d >= 30.0, "{c:?} is {d:.0} from {name} (of {})", data_colours().len());
         }

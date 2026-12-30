@@ -42,7 +42,7 @@ Between 1 and 1.25 it stays as it was. The CPU has to be busy too (at least half
 
 This slate cloud hangs beside the tree. The small blue one over a single sprout is something else: that run crashed.
 
-In a container the load is usually the whole host's, like the CPU. There is no rain in windows too narrow for it (HD needs more height than an 80 x 24 window gives, so the cloud never hangs over a sprout's head), in the rewind (the load isn't kept), on postcards or over the Works. The footer line still comes. In calm mode the rain stands still. The code is `src/ui/extras/rain.rs`.
+In a container the load is usually the whole host's, like the CPU. In a window too small for a shower only the footer line comes. HD needs the most height, because there the cloud must clear the sprouts' heads: about 26 rows in Runs in a wide window, 34 in a narrow one, and 56 in Both. In small half-block windows a full bed hides most of the rain, so you see little more than the cloud. There is none at all, and no line, in the rewind (the load isn't kept), on postcards or over the Works. In calm mode the rain stands still. The code is `src/ui/extras/rain.rs`.
 
 ## Sprouts
 

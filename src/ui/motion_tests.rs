@@ -1010,7 +1010,8 @@ fn rain_leaves_the_thermometer_alone() {
     }
 }
 
-/// Calm holds the drops where they were, one frame a second or many; no splash.
+/// Calm holds the drops where they were, one frame a second or many. (Above the
+/// ground: that no splash is drawn is tested in `extras::rain`.)
 #[test]
 fn calm_rain_is_still() {
     let shower = |s: &mut Scene, twin: &mut Scene, t: f64| {
