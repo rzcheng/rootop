@@ -121,14 +121,18 @@ impl Slots {
 /// `pond`: the last column of HD's pond. It is there whenever it fits, so the row is what is left
 /// between it and the tree: the newest plants must not stand in a place that never comes free.
 fn slots(w: i32, crown_x0: f32, trunk_x: f32, compact: bool, look: Look, pond: Option<i32>) -> Slots {
-    let (hw, pitch, inset) = if look == Look::Blocks { (4, 8, 4) } else { (5, 10, 6) };
+    // (half blocks: the first plant stands under the crown's rim, clear of the leaves above it and of
+    // the weeds by the trunk, or a 160-column window would hold only two)
+    let (hw, pitch, inset, rim) = if look == Look::Blocks { (4, 8, 4, 2) } else { (5, 10, 6, -6) };
     let mut s = Slots { hw, ..Default::default() };
     // (97: where a full bed of six ends in a narrow window; HD's has a mailbox at its end)
     let bed = 97 + if look == Look::Hd { MAILBOX / 2 } else { 0 };
     let floor = (w / 2).max(bed + hw + 1).max(pond.map_or(0, |x| x + 2 + hw + 1));
     if !compact {
+        // (the first weed, a heavy app, grows at `w - 31`)
+        let first = (crown_x0.round() as i32 + rim).min(w - 33 - hw);
         for k in 0..6 {
-            let x = crown_x0.round() as i32 - 6 - k * pitch;
+            let x = first - k * pitch;
             if x < floor {
                 break;
             }

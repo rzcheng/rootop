@@ -63,8 +63,8 @@ fn slots_follow_the_window() {
     let table: [Row; 8] = [
         (80, 46.0, 63.0, true, Blocks, &[], 76),
         (120, 83.0, 102.0, true, Blocks, &[], 116),
-        (160, 119.0, 140.0, false, Blocks, &[113, 105], 156),
-        (200, 141.0, 178.0, false, Blocks, &[135, 127, 119, 111, 103], 196),
+        (160, 119.0, 140.0, false, Blocks, &[121, 113, 105], 156),
+        (200, 141.0, 178.0, false, Blocks, &[143, 135, 127, 119, 111, 103], 196),
         (160, 118.0, 140.0, false, Std, &[112], 154),
         (240, 170.0, 214.0, false, Std, &[164, 154, 144, 134, 124], 234),
         (320, 242.0, 291.0, false, Std, &[236, 226, 216, 206, 196, 186], 314),
@@ -100,6 +100,13 @@ fn slots_follow_the_window() {
             assert!(xs.is_sorted(), "{w}: {xs:?}");
             assert!(xs.windows(2).all(|p| p[1] - p[0] >= 2 * s.hw), "{w}: {xs:?}");
             assert!(xs.iter().all(|x| x - s.hw >= 0 && x + s.hw <= w), "{w}: {xs:?}");
+            // (in half blocks the row reaches under the crown: the tallest plant has air above it)
+            if blocks && s.n > 0 {
+                let tall = art::BLOCKS.iter().map(|m| m.len() as i32).max().unwrap();
+                let leaf = (s.left[0] - s.hw..=s.left[0] + s.hw).filter_map(|x| tree.crown_bottom(x)).max().unwrap_or(-1);
+                let foot = tree.surf(s.left[0] as f32).round() as i32;
+                assert!(foot - tall > leaf + 1, "{w}: leaves down to {leaf} over a plant that stands on {foot}");
+            }
             xs.retain(|x| (*x as f32 - tree.trunk_x()).abs() < s.hw as f32 + 6.0);
             assert!(xs.is_empty(), "{w}: in the trunk {xs:?}");
             let right_x = w - if compact { 26 } else { 36 };
