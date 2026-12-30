@@ -143,12 +143,14 @@ In half blocks a window under about 160x44 has little grass: there the season sh
 # ~/.config/rootop/config.toml
 [garden]
 seasons = true
+border = true
 hemisphere = "auto"
 ```
 
 | Key | Values | Does |
 |---|---|---|
 | `seasons` | `true`, `false` | what lies on the grass, the far trees' coats and the flecks. The hills keep their tint either way |
+| `border` | `true`, `false` | the heirloom border and its footer line |
 | `hemisphere` | `"auto"`, `"north"`, `"south"` | whose seasons they are |
 
 ## Three ways to draw it
