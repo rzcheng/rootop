@@ -174,6 +174,7 @@ In half blocks a window under about 160x44 has little grass: there the season sh
 seasons = true
 border = true
 rain = true
+visitors = true
 hemisphere = "auto"
 ```
 
@@ -182,6 +183,7 @@ hemisphere = "auto"
 | `seasons` | `true`, `false` | what lies on the grass, the far trees' coats and the flecks. The hills keep their tint either way |
 | `border` | `true`, `false` | the heirloom border and its footer line |
 | `rain` | `true`, `false` | the shower and its footer line |
+| `visitors` | `true`, `false` | the whale, the tortoise, and their lines in the footer and the timeline |
 | `hemisphere` | `"auto"`, `"north"`, `"south"` | whose seasons they are |
 
 ## Three ways to draw it
