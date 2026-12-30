@@ -228,7 +228,7 @@ impl Border {
     pub fn feed(&mut self, i: &Tick) -> Option<Note> {
         let live = i.gate.seen && !i.gate.calm && !i.gate.still;
         let p = self.count(days(i), i.now, i.t, live)?;
-        Some(Note { text: news(p), secs: 6.0, log: None })
+        Some(Note { text: news(p), secs: 6.0, log: None, passing: false })
     }
 
     /// Take the settled count in. Some(plant): a day that was lived through opened it.

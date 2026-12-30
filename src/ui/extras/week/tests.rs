@@ -598,6 +598,7 @@ fn a_partial_page_changes_nothing() {
     s.settle();
     let (bakes, screen) = (wk(&s.app).bakes, s.screen());
     assert!(screen.contains("tokens in 7 days") && screen.contains("the week · v or esc back"), "{screen}");
+    assert!(!screen.contains("v week"), "the footer names the key only while it opens the week");
     // a publish in the middle of a read: half the projects, half the days
     s.app.script = None;
     let mut half = (*s.app.tok.page).clone();
@@ -903,6 +904,12 @@ fn the_week_gives_way() {
         press(&mut s.app, 'v');
         assert_eq!((s.app.view, wk(&s.app).on), (2, true), "from view {view}");
     }
+    // at 120 columns the footer has room for its name
+    let mut s = Stand::new(Sc::new(120, 40, Out::Kitty, 3), 3);
+    s.app.attn.needs.clear();
+    s.app.msg = None;
+    s.draw(0.1);
+    assert!(s.screen().contains("R replay · v week"), "{}", s.row(39).iter().collect::<String>());
     // while filtering, v is a letter; with ctrl it is nothing; switched off it is nothing
     let mut s = Stand::new(Sc::new(120, 40, Out::Kitty, 3), 1);
     press(&mut s.app, '/');

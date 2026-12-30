@@ -179,8 +179,9 @@ impl Visitors {
         if up {
             self.act(who, i.t - s);
         }
-        let text = if up && g.seen && self.room(who, i.t) { passes(words, who) } else { words.to_string() };
-        Some(Note { text, secs: 5.0, log: None })
+        let passing = up && g.seen && self.room(who, i.t);
+        let text = if passing { passes(words, who) } else { words.to_string() };
+        Some(Note { text, secs: 5.0, log: None, passing })
     }
 
     /// The real facts: news when one begins, and a visit each full hour while it holds.
@@ -231,11 +232,11 @@ impl Visitors {
         if let Some(who) = next {
             self.due[who as usize] = None;
             self.act(who, i.t);
-            return Some(Note { text: passes(&words(who)?, who), secs: 5.0, log });
+            return Some(Note { text: passes(&words(who)?, who), secs: 5.0, log, passing: true });
         }
         // news is told at once, whoever can come; a visit may still follow
         let log = log?;
-        Some(Note { text: log.1.clone(), secs: 5.0, log: Some(log) })
+        Some(Note { text: log.1.clone(), secs: 5.0, log: Some(log), passing: false })
     }
 
     /// Has a full hour just struck on the wall clock (`local`: unix time with the zone's offset)?
@@ -716,7 +717,9 @@ impl Visitors {
         let near = |x: f32| land.hills.iter().map(|h| h.top(x, land.k)).fold(sc.gy as f32, f32::min);
         let far = |x: f32| land.far_top(x).min(land.ridge_top(x));
         let plants = |x: f32| plants_top(sc.si.beds, sc.gy, x);
-        let Some((st, p, a)) = self.cue(win, sc.si.t, sc.si.heat, g, wet, &Around { near: &near, far: &far, plants: &plants }) else { return };
+        let Some((st, p, a)) = self.cue(win, sc.si.t, sc.si.heat, g, wet, &Around { near: &near, far: &far, plants: &plants }) else {
+            return;
+        };
         // on the far range: behind the whole land
         let lvl = cv.mask_lvl;
         if look == Look::Blocks && st.who == Guest::Tortoise {

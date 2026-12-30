@@ -319,7 +319,7 @@ fn footer(buf: &mut Buffer, area: Rect, app: &App) {
     let hints_full = match app.view {
         0 => "↑↓ move · ⏎ expand · s sort · / filter · a all",
         1 => "per-core heat · who is using the cpu · ⏎ token page",
-        2 => "n notify when batch finishes · a all",
+        2 => "n notify when done · a all",
         3 => "←→ scrub · ⏎ details at cursor · 12h kept in memory",
         4 => "sizes are blocks on disk · rootop never deletes",
         super::TOKENS | super::BOTH => super::tokens_view::hints(&app.tokv),
@@ -332,7 +332,7 @@ fn footer(buf: &mut Buffer, area: Rect, app: &App) {
         rw_hint = format!("\\ live · [ ] scrub · {hints_full}");
         rw_hint.as_str()
     } else if app.garden_visible() {
-        let week = if app.garden.extras.on.week && app.view != super::WORKS { " · v week" } else { "" };
+        let week = if app.garden.extras.on.week && app.view != super::WORKS && !app.garden.extras.week.on() { " · v week" } else { "" };
         rw_hint = format!("{hints_full} · [ ] rewind · R replay{week}");
         rw_hint.as_str()
     } else {
@@ -375,14 +375,14 @@ fn footer(buf: &mut Buffer, area: Rect, app: &App) {
         hints = next;
     }
     let hints = hints.as_str();
-    if let Some((m, t0)) = &app.msg {
+    if app.filtering {
+        p.put(1, 0, &format!("filter: {}▏", app.filter), BODY);
+    } else if let Some((m, t0)) = &app.msg {
         if app.t - t0 < 3.0 {
             p.put(1, 0, &fmt::trunc(m, area.width.saturating_sub(2) as usize), BODY);
         } else {
             p.put(1, 0, hints, FAINT);
         }
-    } else if app.filtering {
-        p.put(1, 0, &format!("filter: {}▏", app.filter), BODY);
     } else {
         p.put(1, 0, hints, FAINT);
     }

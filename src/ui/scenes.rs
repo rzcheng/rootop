@@ -1478,6 +1478,78 @@ fn rain_stays_out_of_the_works_and_the_rewind() {
     assert!(live == 100 && past >= 30 && again > 50, "live {live}, past {past}, live again {again}");
 }
 
+/// A line that waited for the footer still has to be true when it is shown: no rain's line in the
+/// rewind, no visitor's once it has passed. And a filter that is being typed is never covered.
+#[test]
+fn a_footer_line_is_checked_again_when_its_turn_comes() {
+    use crossterm::event::KeyCode::Char;
+    let foot = |s: &Shot| -> String {
+        let w = s.buf.area.width as usize;
+        s.buf.content[s.buf.content.len() - w..].iter().map(|c| c.symbol()).collect()
+    };
+    // the demo's shower begins at 32 s, while the footer is busy; the garden is rewound at 33 s
+    let sc = Sc { at: 46.0, ..Sc::new(160, 44, Out::Blocks, 3) };
+    let (mut busy, mut past) = (0, 0);
+    play_with(
+        &sc,
+        8.0,
+        &mut |app, k| match k {
+            0 => app.garden.extras.on = extras::On { rain: true, ..Default::default() },
+            254 => app.flash("a key's reply"),
+            264 => _ = rewind::key(app, Char('[')),
+            _ => {}
+        },
+        &mut |app, shot, k| {
+            let rain = foot(shot).contains("rain: load");
+            busy += (k > 256 && k < 264 && foot(shot).contains("a key's reply")) as i32;
+            past += app.rw.on as i32;
+            assert!(!(app.rw.on && rain), "rain is announced in the past, at {} s", k as f64 / 8.0);
+        },
+    );
+    assert!(busy > 0 && past > 60, "busy {busy}, past {past}");
+    // the footer is held for the whole of Cloudback's pass (1 to 12 s)
+    let sc = Sc { at: 20.0, ..Sc::new(160, 44, Out::Blocks, 3) };
+    play_with(
+        &sc,
+        8.0,
+        &mut |app, k| {
+            if k == 0 {
+                app.garden.extras.on = extras::On { visitors: true, ..Default::default() };
+                app.flash_for("a long reply", 14.0);
+            }
+        },
+        &mut |_, shot, k| assert!(!foot(shot).contains("passes by"), "a line too late, at {} s", k as f64 / 8.0),
+    );
+    // the rain's line waits behind a key's reply; then a filter is typed in Ops
+    let sc = Sc { at: 42.0, ..Sc::new(160, 44, Out::Blocks, 3) };
+    let (mut typed, mut after) = (0, 0);
+    let none = crossterm::event::KeyModifiers::NONE;
+    play_with(
+        &sc,
+        8.0,
+        &mut |app, k| match k {
+            0 => app.garden.extras.on = extras::On { rain: true, ..Default::default() },
+            254 => app.flash("a key's reply"),
+            262 => {
+                app.view = 0;
+                app.key(Char('/'), none);
+                app.key(Char('d'), none);
+            }
+            300 => _ = app.key(crossterm::event::KeyCode::Enter, none),
+            _ => {}
+        },
+        &mut |app, shot, k| {
+            if app.filtering {
+                assert!(foot(shot).contains("filter: d"), "at {} s: {}", k as f64 / 8.0, foot(shot));
+                assert!(app.msg.as_ref().is_some_and(|m| m.0 == "a key's reply"), "a line nobody saw");
+                typed += 1;
+            }
+            after += (k > 300 && foot(shot).contains("rain: load")) as i32;
+        },
+    );
+    assert!(typed == 38 && after > 0, "typed {typed}, after {after}");
+}
+
 /// Where the garden is too low for a visitor the footer tells it alone; with room it says who
 /// passes.
 #[test]

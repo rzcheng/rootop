@@ -104,7 +104,7 @@ impl Rain {
         self.tell = false;
         self.asked_at = Some(i.t);
         let s = if i.cores == 1 { "" } else { "s" };
-        Some(Note { text: format!("rain: load {:.1} on {} core{s}", i.load, i.cores), secs: 8.0, log: None })
+        Some(Note { text: format!("rain: load {:.1} on {} core{s}", i.load, i.cores), secs: 8.0, log: None, passing: false })
     }
     /// Its footer line was shown at `t` (the ten minutes count from here).
     pub fn said(&mut self, t: f64) {
@@ -145,6 +145,10 @@ impl Rain {
     /// The same, but 0 where the window has no room for one: what keeps the season's flecks away.
     pub fn falling(&self) -> f32 {
         if self.key.is_some() && self.place.is_none() { 0.0 } else { self.presence() }
+    }
+    /// Is it raining, by the last data tick?
+    pub fn on(&self) -> bool {
+        self.on
     }
     /// The columns the shower on show takes, as shares of the width (`None` when dry).
     pub fn span(&self) -> Option<(f32, f32)> {

@@ -154,6 +154,8 @@ pub struct Note {
     /// also a timeline entry: the project ("" = none) and its text; written at once, even if the
     /// footer is busy
     pub log: Option<(String, String)>,
+    /// it says that a visitor passes by: only while one does
+    pub passing: bool,
 }
 
 /// How long a footer line waits for a free footer (s).
@@ -369,12 +371,17 @@ pub fn tick(app: &mut App) {
     say(app);
 }
 
-/// One footer line at a time, and only when the footer is free (a key's reply is never wiped).
+/// One footer line at a time, and only when the footer is free (a key's reply is never wiped, nor
+/// a filter that is being typed). A line is checked again when its turn comes: it says "now".
 fn say(app: &mut App) {
     // (the footer shows a message until 3 s past its stamp: `App::flash_for`)
-    let busy = app.msg.as_ref().is_some_and(|m| app.t - m.1 < 3.0);
+    let busy = app.msg.as_ref().is_some_and(|m| app.t - m.1 < 3.0) || app.filtering;
     let ex = &mut app.garden.extras;
-    if let Some((who, n)) = next_line(&mut ex.notes, app.t, busy) {
+    let (wet, passing) = (ex.rain.on(), ex.visitors.on_stage(app.t).is_some());
+    ex.notes.retain(|(who, _, n)| (*who != Who::Rain || wet) && (!n.passing || passing));
+    // (the rain's line waits for the live garden, like the rain)
+    let dry = ex.gate.past.is_some() || ex.gate.works;
+    if let Some((who, n)) = next_line(&mut ex.notes, app.t, busy, dry) {
         if who == Who::Rain {
             ex.rain.said(app.t);
         }
@@ -383,13 +390,13 @@ fn say(app: &mut App) {
 }
 
 /// The line to show now: none while the footer is `busy`; the border's before a visitor's before
-/// the rain's; one that waited `WAIT` is dropped.
-fn next_line(notes: &mut Vec<(Who, f64, Note)>, t: f64, busy: bool) -> Option<(Who, Note)> {
+/// the rain's, which stays in the queue while it is `dry`; one that waited `WAIT` is dropped.
+fn next_line(notes: &mut Vec<(Who, f64, Note)>, t: f64, busy: bool, dry: bool) -> Option<(Who, Note)> {
     notes.retain(|n| (0.0..WAIT).contains(&(t - n.1)));
     if busy {
         return None;
     }
-    let k = (0..notes.len()).min_by_key(|&k| notes[k].0.rank())?;
+    let k = (0..notes.len()).filter(|&k| !dry || notes[k].0 != Who::Rain).min_by_key(|&k| notes[k].0.rank())?;
     let (who, _, n) = notes.remove(k);
     Some((who, n))
 }
@@ -475,12 +482,13 @@ pub(crate) mod tests {
 
     #[test]
     fn footer_lines_wait_their_turn() {
-        let note = |s: &str| Note { text: s.into(), secs: 5.0, log: None };
+        let note = |s: &str| Note { text: s.into(), secs: 5.0, log: None, passing: false };
         let mut q = vec![(Who::Rain, 0.0, note("rain")), (Who::Border, 1.0, note("border")), (Who::Visitors, 1.0, note("visitor"))];
-        assert!(next_line(&mut q, 2.0, true).is_none(), "a key's reply stays");
-        assert_eq!(next_line(&mut q, 5.0, false).unwrap().1.text, "border");
-        assert_eq!(next_line(&mut q, 10.0, false).unwrap().1.text, "visitor");
-        assert!(next_line(&mut q, 60.0, false).is_none(), "nobody hears old news");
+        assert!(next_line(&mut q, 2.0, true, false).is_none(), "a key's reply stays");
+        assert_eq!(next_line(&mut q, 5.0, false, false).unwrap().1.text, "border");
+        assert_eq!(next_line(&mut q, 10.0, false, true).unwrap().1.text, "visitor");
+        assert!(next_line(&mut q, 20.0, false, true).is_none() && q.len() == 1, "no rain in the past: its line waits");
+        assert!(next_line(&mut q, 60.0, false, false).is_none(), "nobody hears old news");
         assert!(q.is_empty());
     }
 
