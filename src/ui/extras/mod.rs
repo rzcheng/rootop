@@ -233,7 +233,7 @@ impl Extras {
     /// The end of `draw_sky`: over the hills, under the hell sky.
     pub fn sky_front(&mut self, cv: &mut Canvas, sc: &Scene) {
         if self.on.year && self.gate.moves() {
-            let dry = 1.0 - if self.on.rain { self.rain.presence() } else { 0.0 };
+            let dry = 1.0 - if self.on.rain { self.rain.falling() } else { 0.0 };
             self.year.flecks(cv, sc, &self.gate, dry);
         }
     }
@@ -257,7 +257,7 @@ impl Extras {
             self.visitors.draw_hd(cv, sc, &self.gate, wet);
         }
         if self.on.year && self.gate.moves() {
-            let dry = 1.0 - if self.on.rain { self.rain.presence() } else { 0.0 };
+            let dry = 1.0 - if self.on.rain { self.rain.falling() } else { 0.0 };
             self.year.flecks_hd(cv, sc, &self.gate, dry);
         }
         if self.on.rain {

@@ -1267,7 +1267,7 @@ fn rain_comes_and_goes_without_a_pop() {
 /// The thermometer glides away from whatever moves behind it: the shower must not be that.
 #[test]
 fn rain_leaves_the_thermometer_alone() {
-    for (w, h, cell) in [(80, 26, (1, 2)), (120, 30, (1, 2)), (170, 52, (1, 2)), (160, 36, (2, 4)), (240, 60, (2, 4))] {
+    for (w, h, cell) in [(80, 36, (1, 2)), (120, 40, (1, 2)), (170, 52, (1, 2)), (160, 36, (2, 4)), (240, 60, (2, 4))] {
         let (mut s, mut twin) = (rain_scene(w, h, cell, 13.0, true), rain_scene(w, h, cell, 13.0, false));
         for k in 0..160 {
             let t = 10.0 + k as f64 / 16.0;

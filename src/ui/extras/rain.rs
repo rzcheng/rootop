@@ -34,6 +34,8 @@ const SAY: f64 = 600.0;
 /// It gathers and clears over this long (s), and its strength follows the load this slowly.
 const FADE: f32 = 3.0;
 const EASE: f32 = 3.0;
+/// The most the strength on show moves in one step of the shared clock: more pops in HD.
+const STEP: f32 = 0.02;
 
 #[derive(Default)]
 pub struct Rain {
@@ -54,6 +56,9 @@ pub struct Rain {
     k: f32,
     t: f64,
     step: i64,
+    /// the fade and the strength on show: they follow `fade` and `k` on the shared clock's steps
+    /// only, so a shower that grows re-sends no more of the picture than a steady one
+    shown: (f32, f32),
     /// calm: no splash, no steam
     still: bool,
     /// the past, the Works' sky, a postcard: strength is followed, nothing is drawn
@@ -112,15 +117,21 @@ impl Rain {
         if gap || g.calm || !self.live {
             self.fade = Fade::new(self.on, g.t);
             self.k = self.want;
+            self.shown = (self.fade.raw(), self.k);
         } else {
             self.fade.step(self.on, g.t, FADE, FADE);
             self.k += (self.want - self.k) * (1.0 - (-dt / EASE).exp());
+            let steps = (g.step() - self.step).max(0) as f32;
+            if steps > 0.0 {
+                let most = STEP * steps;
+                self.shown = (self.fade.raw(), self.shown.1 + (self.k - self.shown.1).clamp(-most, most));
+            }
         }
         self.live = true;
         self.step = g.step();
         self.still = g.calm;
         self.hidden = g.past.is_some() || g.works || g.still;
-        if self.fade.raw() <= 0.0 {
+        if self.shown.0 <= 0.0 {
             self.key = None; // the next shower looks for its place again
         }
     }
@@ -129,7 +140,11 @@ impl Rain {
     }
     /// How much of a shower is on show, 0..1.
     pub fn presence(&self) -> f32 {
-        if self.hidden { 0.0 } else { self.fade.raw() }
+        if self.hidden { 0.0 } else { self.shown.0 }
+    }
+    /// The same, but 0 where the window has no room for one: what keeps the season's flecks away.
+    pub fn falling(&self) -> f32 {
+        if self.key.is_some() && self.place.is_none() { 0.0 } else { self.presence() }
     }
     /// The columns the shower on show takes, as shares of the width (`None` when dry).
     pub fn span(&self) -> Option<(f32, f32)> {
@@ -192,10 +207,10 @@ struct Look {
     few: usize,
     many: usize,
 }
-const HALF: Look = Look { u: 1, w: 22, h: 6, least: 14, top: 5, margin: 6, left: 10, room: 4, len: 3, area: 13, few: 8, many: 20 };
+const HALF: Look = Look { u: 1, w: 22, h: 6, least: 14, top: 5, margin: 6, left: 10, room: 16, len: 3, area: 13, few: 8, many: 20 };
 const SD: Look = Look { u: 1, w: 56, h: 13, least: 34, top: 10, margin: 6, left: 14, room: 4, len: 4, area: 38, few: 8, many: 48 };
-// (HD draws a small raincloud over a run that crashed, so there the shower stays clear of every
-// head: 44 px is a sprout with its leaves)
+// (in half blocks a cloud behind the leaves is a smudge, and HD draws a small raincloud over a run
+// that crashed: in both the shower stays clear of the heads. 16 and 44 px are a sprout with its leaves)
 const HD: Look = Look { u: 2, w: 112, h: 26, least: 68, top: 20, margin: 12, left: 28, room: 44, len: 12, area: 140, few: 12, many: 60 };
 
 /// The shower in this window: the cloud's box and pixels, and the streaks.
@@ -446,7 +461,7 @@ impl Rain {
         let (cloud, wet) = (ease(p / 0.6), ease((p - 0.5) / 0.5));
         let base = pl.y0 + pl.h;
         for s in &pl.streaks {
-            let a = wet * joined(s.ks, self.k);
+            let a = wet * joined(s.ks, self.shown.1);
             if a > 0.0 {
                 self.streak(cv, pl, s, base, a, pal[4], light);
             }
@@ -606,8 +621,9 @@ pub(crate) mod tests {
             }
         }
         // (width, ground, crown) of the real gardens at 80, 120, 160 and 200 columns
+        // (half blocks: the lower two are gardens made bigger with `g`)
         for (look, sizes) in [
-            (HALF, [(80, 18, 46.0), (120, 22, 83.0), (160, 28, 119.0), (200, 36, 141.0)]),
+            (HALF, [(80, 26, 46.0), (120, 30, 83.0), (160, 28, 119.0), (200, 36, 141.0)]),
             (SD, [(160, 28, 118.0), (240, 51, 170.0), (320, 61, 242.0), (400, 75, 310.0)]),
             // (HD: 80x36, 120x30, 120x36 and 160x30 cells, where the cloud is flatter)
             (HD, [(320, 72, 202.0), (480, 72, 362.0), (480, 86, 350.0), (640, 86, 510.0)]),
@@ -619,8 +635,10 @@ pub(crate) mod tests {
         // HD: flatter in a short garden, and none where it would hang on the sprouts' heads
         let height = |gy: i32| spot(&HD, 480, gy, 362.0, false).map(|s| s.3);
         assert_eq!([60, 70, 72, 80, 88, 90, 120].map(height), [None, None, Some(8), Some(16), Some(24), Some(26), Some(26)]);
+        // half blocks: none where it would hang behind the leaves
+        assert!(spot(&HALF, 120, 22, 83.0, true).is_none() && spot(&HALF, 80, 18, 46.0, true).is_none());
         // small half blocks: never centred on a head, packed or not
-        for (w, gy, crown) in [(80, 18, 46.0), (120, 22, 83.0)] {
+        for (w, gy, crown) in [(80, 26, 46.0), (120, 30, 83.0)] {
             let (x0, _, cw, _) = spot(&HALF, w, gy, crown, true).unwrap();
             let mid = x0 as f32 + cw as f32 / 2.0;
             for head in (0..8).flat_map(|i| [12 + 13 * i, 12 + 15 * i]) {
@@ -876,6 +894,7 @@ pub(crate) mod tests {
             for k in 0..=(p * FADE * 20.0) as i32 {
                 r.fade.step(true, k as f64 / 20.0, FADE, FADE);
             }
+            r.shown.0 = r.fade.raw();
             let mut c = Sheet(w, gy + 4, vec![PAPER; (w * (gy + 4)) as usize]);
             r.paint(&mut c, &Lit { w: [0.0, 0.0, 1.0, 0.0], hh: 0.0, flat: false, sun: None, covered: &|_| false });
             let pl = r.place.as_ref().unwrap();
@@ -892,12 +911,45 @@ pub(crate) mod tests {
             r.frame(&Gate { t: 1.0, ..Default::default() }, false);
             (r.on, r.want) = (true, 1.0);
             r.frame(&Gate { t: 1.1, ..g }, gap);
-            (r.fade.raw(), r.k)
+            r.shown
         };
         assert_eq!(eased(Gate { calm: true, ..Default::default() }, false), (1.0, 1.0), "calm");
         assert_eq!(eased(Gate::default(), true), (1.0, 1.0), "back on screen");
         let (p, k) = eased(Gate::default(), false);
         assert!(p < 0.1 && k < 0.1, "otherwise it eases: {p} {k}");
+    }
+
+    /// What is on show moves on the shared clock's steps only, a little at a time, and gets there.
+    #[test]
+    fn the_strength_moves_with_the_drops() {
+        for fps in [12.0, 24.0, 60.0] {
+            let mut r = Rain::default();
+            r.frame(&Gate::default(), true);
+            (r.on, r.want) = (true, 1.0);
+            let mut last = (0, r.shown);
+            for k in 1..=(20.0 * fps) as i32 {
+                let t = k as f64 / fps;
+                let g = Gate { t, clock: t, ..Default::default() };
+                r.frame(&g, false);
+                let steps = (g.step() - last.0) as f32;
+                assert!(steps > 0.0 || r.shown == last.1, "{fps} fps: it moved between two steps");
+                assert!((r.shown.1 - last.1.1).abs() <= STEP * steps + 1e-6, "{fps} fps: a jump at {t}");
+                last = (g.step(), r.shown);
+            }
+            assert!(r.shown.0 == 1.0 && r.shown.1 > 0.98, "{fps} fps: {:?}", r.shown);
+        }
+    }
+
+    /// A window without room for a shower has none, and its flecks go on falling.
+    #[test]
+    fn no_room_is_no_shower() {
+        for (look, w, gy, crown) in [(HALF, 120, 22, 83.0), (HD, 480, 60, 362.0)] {
+            let mut r = Rain { on: true, want: 1.0, ..Default::default() };
+            r.frame(&Gate::default(), true);
+            r.place(look, w, gy, crown, look.pyr(), false, &|_| gy as f32);
+            assert!(r.presence() == 1.0 && r.span().is_none() && r.falling() == 0.0, "{look:?}");
+        }
+        assert_eq!(raining(SD, 1.0).0.falling(), 1.0);
     }
 
     #[test]
