@@ -786,10 +786,7 @@ mod tests {
             cores: 8,
             heat: sky.heat,
             flying: sky.flying,
-            tokens_on: true,
-            agents: true,
             page,
-            tok_today: 0,
             oldest: run.map(|r| ("demo-lab", r)),
         })
     }
@@ -966,22 +963,8 @@ mod tests {
         let mut v = Visitors::default();
         let feed = |v: &mut Visitors, t: f64, p: f64, gate: Gate| {
             v.drawn = Some(t);
-            let i = Tick {
-                act: Act::Script(p),
-                now: base() + t,
-                t,
-                gate,
-                machine: 0.0,
-                load: 0.0,
-                cores: 1,
-                heat: 0.0,
-                flying: true,
-                tokens_on: true,
-                agents: true,
-                page: None,
-                tok_today: 0,
-                oldest: None,
-            };
+            let i =
+                Tick { act: Act::Script(p), now: base() + t, t, gate, machine: 0.0, load: 0.0, cores: 1, heat: 0.0, flying: true, page: None, oldest: None };
             v.feed(&i).map(|n| n.text)
         };
         let mut said = vec![];

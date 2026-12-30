@@ -400,22 +400,7 @@ fn an_opening_is_acted_only_when_seen() {
     for (gate, acts) in gates {
         let mut b = Border::default();
         let mut feed = |p: f64| {
-            let i = Tick {
-                act: Act::Script(p),
-                now: p,
-                t: p,
-                gate,
-                machine: 0.0,
-                load: 0.0,
-                cores: 1,
-                heat: 0.0,
-                flying: false,
-                tokens_on: true,
-                agents: true,
-                page: None,
-                tok_today: 0,
-                oldest: None,
-            };
+            let i = Tick { act: Act::Script(p), now: p, t: p, gate, machine: 0.0, load: 0.0, cores: 1, heat: 0.0, flying: false, page: None, oldest: None };
             b.feed(&i).map(|n| n.text)
         };
         assert_eq!(feed(12.0), None);

@@ -532,10 +532,7 @@ pub(crate) mod tests {
             cores: 12,
             heat: 1.0,
             flying: false,
-            tokens_on: false,
-            agents: false,
             page: None,
-            tok_today: 0,
             oldest: None,
         }
     }

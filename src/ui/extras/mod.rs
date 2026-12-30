@@ -7,7 +7,6 @@
 //! - each frame [`Extras::frame`] moves the shared clock, then the painters run at fixed depths:
 //!   visitors, season flecks, rain, border, and then the characters (both looks);
 //! - footer lines go through one queue ([`tick`]), so they never overwrite each other or a key's reply.
-#![allow(dead_code)] // the features land one by one; the last merge removes this line
 pub mod border;
 pub mod rain;
 pub mod visitors;
@@ -141,12 +140,8 @@ pub struct Tick<'a> {
     /// the eased strain, and is a Seedwyrm in the air
     pub heat: f32,
     pub flying: bool,
-    /// the token reader is switched on; it has found agents
-    pub tokens_on: bool,
-    pub agents: bool,
-    /// the last page of a finished read (`App::tok_settled`), and today's work tokens
+    /// the last page of a finished read (`App::tok_settled`)
     pub page: Option<&'a Page>,
-    pub tok_today: u64,
     /// the oldest run still going that says when it started: its project, and the run
     pub oldest: Option<(&'a str, &'a Run)>,
 }
@@ -342,10 +337,7 @@ pub fn tick(app: &mut App) {
         cores: app.m.snap.cores.len(),
         heat: app.heat,
         flying,
-        tokens_on: app.tokens_on,
-        agents: !app.tok.agents.is_empty(),
         page: app.tok_settled.as_deref(),
-        tok_today: app.tok.total.today.work(),
         oldest,
     };
     let ex = &mut app.garden.extras;

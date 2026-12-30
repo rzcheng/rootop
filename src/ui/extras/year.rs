@@ -650,22 +650,7 @@ mod tests {
         let fed = |act: Act, now: f64, gate: Gate| {
             let mut y = Year::default();
             let (machine, load, cores, heat) = (0.5, 1.0, 8, 1.0);
-            y.feed(&Tick {
-                act,
-                now,
-                t: 0.0,
-                gate,
-                machine,
-                load,
-                cores,
-                heat,
-                flying: false,
-                tokens_on: false,
-                agents: false,
-                page: None,
-                tok_today: 0,
-                oldest: None,
-            });
+            y.feed(&Tick { act, now, t: 0.0, gate, machine, load, cores, heat, flying: false, page: None, oldest: None });
             assert!(y.turning() && y.dress().is_none(), "it waits for the crossfade");
             y.turn();
             assert!(!y.turning());
