@@ -68,6 +68,7 @@ Events are `storm_mem`, `storm_disk`, `pressure`, `wyrm`, `freed`, `milestone`, 
 | `ROOTOP_SKY=islands` or `garden` | the sky over the Works |
 | `ROOTOP_SKY_DONE=23,12,7` | how many turns each project of the Works' demo has finished today |
 | `ROOTOP_HOUR=17.5` | the sky's time of day |
+| `ROOTOP_SEASON=spring` | the season on the land: `spring`, `summer`, `autumn` or `winter`, in full |
 | `ROOTOP_SNAP_GRAPHICS=1` or `hd` | with `--png`: the standard graphics look, or HD |
 | `ROOTOP_SNAP_T=30` | with `--png`: the animation clock, in seconds |
 | `ROOTOP_SNAP_LEVEL=0..3` | with `--png`: the strain |

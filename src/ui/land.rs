@@ -9,8 +9,9 @@
 //! 1 for now; an HD look would set 2).
 use super::color::*;
 
-/// The calendar season. It tints only the land (hills, crest and far trees, the grass lip, and
-/// snow on edges), never the Guardian's crown colours, which belong to the data.
+/// The calendar season, of the hemisphere the machine is in. It tints the land (hills, crest and
+/// far trees, the grass lip, and snow on edges) and picks what lies on it (`extras::year`),
+/// never the Guardian's crown colours, which belong to the data.
 #[derive(Clone, Copy, PartialEq, Eq, Debug, Default, Hash)]
 pub enum Season {
     Spring,
@@ -36,16 +37,17 @@ impl Season {
         if let Some(s) = Self::forced() {
             return s;
         }
-        let t = unix as libc::time_t;
-        let mut tm: libc::tm = unsafe { std::mem::zeroed() };
-        unsafe { libc::localtime_r(&t, &mut tm) };
-        Self::of_month(tm.tm_mon.clamp(0, 11) as u32)
+        Self::of(local_date(unix).0, *SOUTH.get().unwrap_or(&false))
+    }
+    /// The season of a month (0 = January) in the north or, half a year away, in the south.
+    fn of(mon0: u32, south: bool) -> Season {
+        Self::of_month((mon0 + if south { 6 } else { 0 }) % 12)
     }
     pub fn now() -> Season {
         let t = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_secs_f64()).unwrap_or(0.0);
         Self::at(t)
     }
-    fn forced() -> Option<Season> {
+    pub(super) fn forced() -> Option<Season> {
         static F: std::sync::OnceLock<Option<Season>> = std::sync::OnceLock::new();
         *F.get_or_init(|| match std::env::var("ROOTOP_SEASON").unwrap_or_default().to_lowercase().as_str() {
             "spring" => Some(Season::Spring),
@@ -58,6 +60,46 @@ impl Season {
     pub fn id(self) -> u32 {
         self as u32
     }
+}
+
+fn local_tm(unix: f64) -> libc::tm {
+    let t = unix as libc::time_t;
+    let mut tm: libc::tm = unsafe { std::mem::zeroed() };
+    unsafe { libc::localtime_r(&t, &mut tm) };
+    tm
+}
+/// The local month (0 = January) and day of the month at a unix time.
+pub fn local_date(unix: f64) -> (u32, u32) {
+    let tm = local_tm(unix);
+    (tm.tm_mon.clamp(0, 11) as u32, tm.tm_mday.clamp(1, 31) as u32)
+}
+
+/// Is this machine in the south? Set once by the app; unset (tests, `--scene`) = north.
+static SOUTH: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+
+/// Whose seasons (`[garden] hemisphere`): "north", "south", or "auto", which reads it off the
+/// time zone's summer time.
+pub fn set_hemisphere(choice: &str) {
+    // (the offsets on 15 January and 15 July of this year)
+    let now = crate::tokens::util::now() as i64;
+    let new_year = now - local_tm(now as f64).tm_yday as i64 * 86400;
+    let off = |yday: i64| crate::tokens::util::utc_offset(new_year + yday * 86400);
+    SOUTH.get_or_init(|| chosen(choice, off(14), off(195)));
+}
+#[cfg(test)]
+pub fn hemisphere_is_set() -> bool {
+    SOUTH.get().is_some()
+}
+fn chosen(choice: &str, jan: i64, jul: i64) -> bool {
+    match choice {
+        "north" => false,
+        "south" => true,
+        _ => south(jan, jul),
+    }
+}
+/// Summer time (the larger UTC offset) in January: the south. With none it can't be told: north.
+fn south(jan: i64, jul: i64) -> bool {
+    jan > jul
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -336,7 +378,6 @@ pub struct Look<'a> {
     /// clouds and the path, lake and flowers are left out (the hellscape covers the land)
     pub quiet: bool,
     /// what the far trees wear (`None`: the season only tints them)
-    #[allow(dead_code)] // read by the year's groves
     pub dress: Option<super::extras::year::Dress>,
 }
 
@@ -419,6 +460,40 @@ impl Folds {
         };
         mix(self.tones[0][tone], self.tones[1][tone], hl.near)
     }
+}
+
+/// A far tree without its leaves, in the place of a round one of radius `r`: a trunk and two forks
+/// with snow on them, or, too small for a trunk, a low thicket with a white top.
+#[allow(clippy::too_many_arguments)]
+fn bare_tree(near: &mut Layer, k: f32, x: f32, y: f32, r: f32, twig: Rgb, thicket: Rgb, snow: Rgb) {
+    if r < 2.2 * k {
+        let (r, y) = ((r - k).max(k), y + 0.6 * k);
+        near.disc(x, y, r, thicket);
+        // (snow lies only where there is thicket under it, never out over the edge)
+        for px in (x - r).ceil() as i32..=(x + r).floor() as i32 {
+            let rise = (r * r - (px as f32 - x).powi(2)).max(0.0).sqrt();
+            let (top, foot) = ((y - rise).ceil() as i32, (y + rise).floor() as i32);
+            if foot - top >= k as i32 {
+                near.set(px, top, snow);
+            }
+        }
+        return;
+    }
+    let (cx, foot) = (x.round() as i32, (y + r).round() as i32);
+    let tall = (2.0 * r).round() as i32;
+    let fork = (tall as f32 * 0.4).round() as i32;
+    for dy in 0..=tall {
+        near.set(cx, foot - dy, twig);
+    }
+    for (side, up) in [(-1, 0), (1, 1)] {
+        let n = tall - fork - up;
+        for q in 1..=(n * 2 / 3).max(1) {
+            near.set(cx + side * q, foot - fork - up - q, twig);
+        }
+        let q = (n * 2 / 3).max(1);
+        near.set(cx + side * q, foot - fork - up - q - 1, snow);
+    }
+    near.set(cx, foot - tall - 1, snow);
 }
 
 pub fn build(land: &Land, lk: &Look) -> Planes {
@@ -540,6 +615,38 @@ pub fn build(land: &Land, lk: &Look) -> Planes {
         let thi = flat(grove(mix(wood, WHITE, 0.22 + 0.15 * night)));
         let tdk = flat(grove(mix(wood, BLACK, 0.22)));
         let tlit = flat(grove(mix(wood, WHITE, 0.1 + 0.1 * night)));
+        // (dressed, the far trees blossom, turn and go bare one by one: `year::turned`)
+        let coat = |s: Season| {
+            use super::extras::year::{LILAC, LILAC_DK, RUSSET, RUSSET_DK, RUSSET_LT};
+            let green = g.g(hex(0x3e6c44), dep * 0.9);
+            let c = |c: Rgb, k: f32| mix(green, g.g(c, dep * 0.9), k);
+            // (by moonlight only light and dark are left of a colour: blossom and russet keep a
+            // breath of their own, or every season's trees are the same dark blobs)
+            let own = |t: [Rgb; 4], c: [Rgb; 4]| -> [Rgb; 4] { std::array::from_fn(|i| flat(mix(grove(t[i]), c[i], 0.34 * night))) };
+            // body, highlight, underside, lit cap
+            match s {
+                Season::Spring => own([c(LILAC, 0.65), c(LILAC, 1.0), c(LILAC_DK, 0.35), c(LILAC, 0.85)], [LILAC_DK, LILAC, LILAC_DK, LILAC]),
+                Season::Autumn => own([c(RUSSET, 0.6), c(RUSSET_LT, 1.0), c(RUSSET_DK, 0.75), c(RUSSET_LT, 0.7)], [RUSSET, RUSSET_LT, RUSSET_DK, RUSSET_LT]),
+                _ => [green, mix(green, WHITE, 0.22 + 0.15 * night), mix(green, BLACK, 0.22), mix(green, WHITE, 0.1 + 0.1 * night)].map(|c| flat(grove(c))),
+            }
+        };
+        let season_coats = lk.dress.map(|d| {
+            // (one that hasn't turned yet is still green; in winter it still has autumn's leaves)
+            let before = if d.season == Season::Winter { Season::Autumn } else { Season::Summer };
+            (d, coat(before), coat(d.season))
+        });
+        let coat_of = |tree: usize| -> Option<[Rgb; 4]> {
+            match season_coats {
+                None => Some([tcol, thi, tdk, tlit]),
+                Some((d, before, _)) if !super::extras::year::turned(tree, d.step) => Some(before),
+                Some((d, ..)) if d.season == Season::Winter => None, // bare
+                Some((_, _, now)) => Some(now),
+            }
+        };
+        let twig = flat(grove(g.g(super::extras::year::BARK, dep * 0.9)));
+        let twigs = flat(mix(grove(g.g(super::extras::year::BARK, dep * 0.9)), col, 0.4));
+        // (at night the moon lights the snow: weighed against the pale hill it came out black)
+        let cap = flat(mix(g.g(super::extras::year::SNOW, dep * 0.6), g.weather(mix(col, hex(0x9db2f2), 0.8)), night));
         // (bigger on nearer hills, and smaller in a short land, where they would crowd the beds)
         let r0 = (0.9 + 2.8 * hl.near) * k * (span / (60.0 * k)).clamp(0.4, 1.0);
         let groves = 2 + if wf > 300.0 * k { 1 } else { 0 };
@@ -554,6 +661,10 @@ pub fn build(land: &Land, lk: &Look) -> Planes {
                 let x = gx + (jf - m as f32 / 2.0) * r0 * 1.5 + hs(jf, gi as f32) * r0;
                 let r = r0 * (0.7 + 0.6 * hs(x, i as f32));
                 let y = hl.top(x, k) - r * 0.5 + 0.6 + if j % 2 == 1 { hs(jf, 9.0) * r0 } else { 0.0 };
+                let Some([tcol, thi, tdk, tlit]) = coat_of(i * 64 + gi * 8 + j) else {
+                    bare_tree(&mut near, k, x, y, r, twig, twigs, cap);
+                    continue;
+                };
                 near.disc(x, y, r, tcol);
                 if r > 2.2 * k {
                     // round: a lit cap at the top left, a shaded underside at the bottom right
@@ -573,8 +684,13 @@ pub fn build(land: &Land, lk: &Look) -> Planes {
                     near.set(lx as i32 + q, (ly - kk as f32).round() as i32, bark);
                 }
             }
-            near.disc(lx, ly - r0 * 2.0, r0 * 1.3, tcol);
-            near.set((lx - r0 * 0.5).round() as i32, (ly - r0 * 2.6).round() as i32, thi);
+            match coat_of(i * 64 + 63) {
+                Some([tcol, thi, ..]) => {
+                    near.disc(lx, ly - r0 * 2.0, r0 * 1.3, tcol);
+                    near.set((lx - r0 * 0.5).round() as i32, (ly - r0 * 2.6).round() as i32, thi);
+                }
+                None => bare_tree(&mut near, k, lx, ly - r0 * 1.8, r0 * 1.3, bark, twigs, cap),
+            }
         }
         // the footpath, where this hill shows (nearer hills cover it in turn)
         if path_on {
@@ -692,13 +808,81 @@ mod tests {
 
     /// The land of a 128-column window, all night or all day.
     fn hills(season: Season, night: bool) -> (Land, Planes) {
+        dressed(season, None, night)
+    }
+    fn dressed(season: Season, step: Option<u8>, night: bool) -> (Land, Planes) {
         let w = if night { [0.0, 0.0, 0.0, 1.0] } else { [0.0, 1.0, 0.0, 0.0] };
         let grade = Grade { w, warm: 0.0, calm: 0.0, desert: 0.0, bot: hex(if night { 0x2a2f6a } else { 0xbfe0f4 }) };
         let land = layout_at(256, 157, 133, false, 1);
         let sky = |_: i32| hex(0x101840);
-        let lk = Look { grade, season, sun_x: 90.0, flat: false, gate: 190.0, tree_x: 230.0, crown_w: 60.0, sky: &sky, quiet: true, dress: None };
+        let dress = step.map(|step| crate::ui::extras::year::Dress { season, step });
+        let lk = Look { grade, season, sun_x: 90.0, flat: false, gate: 190.0, tree_x: 230.0, crown_w: 60.0, sky: &sky, quiet: true, dress };
         let p = build(&land, &lk);
         (land, p)
+    }
+
+    #[test]
+    fn the_south_is_half_a_year_away() {
+        assert!(south(39600, 36000), "Sydney: summer time in January");
+        assert!(!south(3600, 7200), "Berlin: in July");
+        assert!(!south(0, 0), "UTC tells nothing");
+        for m in 0..12 {
+            assert_eq!(Season::of(m, false), Season::of_month(m));
+            assert_eq!(Season::of(m, true), Season::of_month((m + 6) % 12));
+        }
+        assert_eq!(Season::of(11, true), Season::Summer, "a December in Sydney");
+        assert_eq!(Season::of(6, true), Season::Winter);
+        for (jan, jul) in [(39600, 36000), (3600, 7200)] {
+            assert_eq!(["auto", "north", "south"].map(|c| chosen(c, jan, jul)), [jan > jul, false, true]);
+        }
+    }
+
+    /// The far trees wear the season: they blossom, turn and go bare one by one, and by moonlight
+    /// the snow on bare ones is lighter than the hill behind (it came out black).
+    #[test]
+    fn the_far_trees_wear_the_season() {
+        let luma = |c: Rgb| c[0] * 0.3 + c[1] * 0.55 + c[2] * 0.15;
+        for season in [Season::Spring, Season::Summer, Season::Autumn, Season::Winter] {
+            for night in [false, true] {
+                // (px that differ between two lands of the same season: only the trees)
+                let near = |step| dressed(season, step, night).1.near.px;
+                let apart = |a: &[Option<Rgb>], b: &[Option<Rgb>]| a.iter().zip(b).filter(|(p, q)| p != q).count();
+                let (none, few, full) = (near(None), near(Some(0)), near(Some(3)));
+                if season == Season::Summer {
+                    assert_eq!(apart(&few, &full), 0, "summer's trees are green from the start");
+                    continue;
+                }
+                assert!(apart(&few, &full) >= 20, "{season:?}: no tree turns");
+                assert!(apart(&none, &full) >= 20, "{season:?}: no coat");
+            }
+        }
+        // by day only the snow on bare twigs is as white as this
+        let near = |step, night| dressed(Season::Winter, step, night).1.near.px;
+        let white = |px: &[Option<Rgb>]| (0..px.len()).filter(|&i| px[i].is_some_and(|c| luma(c) > 232.0)).collect::<Vec<_>>();
+        let (none, caps) = (white(&near(None, false)), white(&near(Some(3), false)));
+        assert!(none.is_empty() && caps.len() >= 6, "no bare trees: {} px of snow, then {}", none.len(), caps.len());
+        // and the same px by moonlight
+        let night = near(Some(3), true);
+        let hill = night.iter().flatten().map(|c| luma(*c)).sum::<f32>() / night.iter().flatten().count() as f32;
+        for l in caps.iter().filter_map(|&i| night[i]).map(luma) {
+            assert!(l > hill + 20.0, "snow of luma {l:.0} on a hill of {hill:.0}");
+        }
+    }
+
+    /// The snow on a small thicket never hangs out over its edge, into the air.
+    #[test]
+    fn snow_lies_on_the_thicket_under_it() {
+        let (twig, thicket, snow) = ([1.0; 3], [2.0; 3], [3.0; 3]);
+        for k in [1.0, 2.0] {
+            for n in 0..60 {
+                let mut l = Layer::new(40, 40);
+                bare_tree(&mut l, k, 20.0 + n as f32 * 0.13, 20.0 + n as f32 * 0.31, (0.6 + n as f32 * 0.02) * k, twig, thicket, snow);
+                assert!(l.px.contains(&Some(thicket)), "no thicket");
+                for i in 0..l.px.len() - 40 {
+                    assert!(l.px[i] != Some(snow) || l.px[i + 40].is_some(), "snow in the air");
+                }
+            }
+        }
     }
 
     /// By moonlight the hills are deep blue in every season (snow came out a pale grey), and not

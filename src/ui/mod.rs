@@ -231,7 +231,8 @@ pub struct App {
     pub garden_rows: i32,
     /// the garden height the beds were last laid out for
     pub layout_rows: i32,
-    /// the calendar season (from the local date, on the data tick): it tints only the land
+    /// the calendar season (from the local date, on the data tick): it tints the land, and says
+    /// what lies on it (`extras::year`)
     pub season: garden::Season,
     pub demo: std::collections::HashMap<String, (St, f64)>,
     demo_k: usize,
@@ -329,6 +330,7 @@ impl App {
         } else {
             crate::tokens::Tokens::start(cfg.roots.iter().map(|r| crate::config::expand(r).to_string_lossy().trim_end_matches('/').to_string()).collect())
         };
+        land::set_hemisphere(&cfg.garden.hemisphere);
         App {
             m: Model::new(cfg),
             pal,

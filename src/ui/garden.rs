@@ -60,7 +60,8 @@ pub struct SceneIn<'a> {
     pub right_x: i32,
     pub compact: bool,
     pub fade: f32, // startup sky fade-in 0..1
-    /// the calendar season (from the local date, on the data tick): it tints only the land
+    /// the season to draw in: the calendar's, or the one the garden still wears (`extras::year`);
+    /// it tints the land, never the tree's crown
     pub season: Season,
 }
 
@@ -1526,7 +1527,9 @@ impl Garden {
         // the soil and the grass lip are cached: rebuilt only when one of their inputs changes
         let tree = &self.tree;
         let surf = |x: f32| tree.surf(x);
-        let top = (0..w).map(|x| surf(x as f32).round() as i32).min().unwrap_or(gy).min(gy) - 3 * ki;
+        let top = (0..w).map(|x| surf(x as f32).round() as i32).min().unwrap_or(gy).min(gy);
+        // (room above the lip for its blades, and for summer's tall grasses)
+        let top = top - if self.extras.year.dress().is_some_and(|d| d.season == Season::Summer) { 5 } else { 3 } * ki;
         let top = top.max(0);
         let mut key: Vec<u32> = vec![w as u32, h as u32, gy as u32, wetk.to_bits(), hq.to_bits()];
         key.extend_from_slice(&[(mq * 25.0).round() as u32, season.id(), self.flat as u32, (si.hour * 6.0).floor() as u32, (c.heat * 10.0).round() as u32]);
@@ -1538,7 +1541,8 @@ impl Garden {
         key.extend(wet.iter().map(|v| v.to_bits()));
         let low = si.disk_low > 0.5;
         key.push(self.extras.year.tag());
-        self.extras.year.ground_key(&mut key, cv.pxc, low, self.tree.crown_x0(), si.beds);
+        let hot = hh > 0.5; // (unrounded: where the crossfade into the fire begins)
+        self.extras.year.ground_key(&mut key, cv.pxc, low, hot, self.tree.crown_x0(), si.beds);
         // soil bands: deeper soil (tall gardens) gains gravel and bedrock
         let soil = self.land.soil as f32;
         let bands: &[(f32, Rgb)] = if soil >= 20.0 * k {
@@ -1659,6 +1663,7 @@ impl Garden {
                 pxc: cv.pxc,
                 k: ki,
                 hq,
+                hot,
                 flat,
                 low,
                 crown_x0: tree.crown_x0(),
@@ -2818,6 +2823,8 @@ impl Garden {
     #[allow(clippy::too_many_arguments)] // one argument per input of the scene
     pub fn draw_tower_scene(&mut self, cv: &mut Canvas, t: f64, hour: f64, disk: f32, disk_low: f32, heat: f32, mem: f32) {
         let (w, h) = (cv.w, cv.h);
+        // (the panel can be the first garden drawn: its season is the dress's)
+        self.season = self.extras.year.season(self.season);
         // the whole tree, fitted to the panel (its own geometry at that size, crown to roots)
         self.closeup.art = cv.pxc;
         let (gy, ax) = self.closeup.fit(w, h, disk_low > 0.5);
