@@ -311,6 +311,8 @@ struct Around<'a> {
     near: &'a dyn Fn(f32) -> f32,
     far: &'a dyn Fn(f32) -> f32,
     plants: &'a dyn Fn(f32) -> f32,
+    /// the sun's or moon's place
+    sun: Option<(f32, f32)>,
 }
 
 /// The top of the tallest plant at column `x` (`gy`: none), its leaves or flower included.
@@ -362,7 +364,10 @@ fn stage(win: &Window, who: Guest, land: &Around) -> Option<Stage> {
             let hides = |x0: f32, wl: i32| -> f32 {
                 // (its head and the front of its shell count most)
                 let col = |c: i32| (wl as f32 - 2.0 - (land.plants)(x0 + 0.5 * travel + c as f32)).max(0.0) * if c < 7 { 1.0 } else { 3.0 };
-                (0..art[0].len() as i32).map(col).sum()
+                // (behind the sun's disc its shell and the disc are one lump)
+                let lump = |c: &i32| land.sun.is_some_and(|(sx, sy)| sy + 5.0 > (wl - up) as f32 && (x0 + 0.5 * travel + *c as f32 - sx).abs() <= 5.0);
+                let cols = 0..art[0].len() as i32;
+                cols.clone().map(col).sum::<f32>() + 6.0 * cols.filter(lump).count() as f32
             };
             let (from, n) = (a.ceil() + 1.0, (lane - bw - travel) as i32 - 2);
             let places = (0..=n).map(|k| from + k as f32).map(|x| (x, over(land.far, x, x + travel + bw).1));
@@ -717,7 +722,7 @@ impl Visitors {
         let near = |x: f32| land.hills.iter().map(|h| h.top(x, land.k)).fold(sc.gy as f32, f32::min);
         let far = |x: f32| land.far_top(x).min(land.ridge_top(x));
         let plants = |x: f32| plants_top(sc.si.beds, sc.gy, x);
-        let Some((st, p, a)) = self.cue(win, sc.si.t, sc.si.heat, g, wet, &Around { near: &near, far: &far, plants: &plants }) else {
+        let Some((st, p, a)) = self.cue(win, sc.si.t, sc.si.heat, g, wet, &Around { near: &near, far: &far, plants: &plants, sun: Some(sc.sun) }) else {
             return;
         };
         // on the far range: behind the whole land
@@ -739,7 +744,7 @@ impl Visitors {
         let geo = &sc.layer.geo;
         let win = Window { look: Look::Hd, w: cv.w, h: cv.h, gy: geo.gy, horizon: geo.horizon, crown_x0: geo.cx0 as i32, pill_h: 2 * cv.pyr };
         let none = |_: f32| 0.0;
-        let Some((st, p, a)) = self.cue(win, sc.si.t, sc.si.heat, g, wet, &Around { near: &none, far: &none, plants: &none }) else { return };
+        let Some((st, p, a)) = self.cue(win, sc.si.t, sc.si.heat, g, wet, &Around { near: &none, far: &none, plants: &none, sun: None }) else { return };
         let tones = Tones::hd(st.who, sc);
         let _n = paint(cv, &st, &p, &tones, a);
         #[cfg(test)]
@@ -1012,7 +1017,7 @@ mod tests {
         let (win, land) = window(look, cols, rows);
         let near = |x: f32| land.hills.iter().map(|h| h.top(x, land.k)).fold(win.gy as f32, f32::min);
         let far = |x: f32| land.far_top(x).min(land.ridge_top(x));
-        stage(&win, who, &Around { near: &near, far: &far, plants: &|_| win.gy as f32 })
+        stage(&win, who, &Around { near: &near, far: &far, plants: &|_| win.gy as f32, sun: None })
     }
     const LOOKS: [Look; 3] = [Look::Blocks, Look::Standard, Look::Hd];
 
@@ -1092,7 +1097,7 @@ mod tests {
     fn a_shower_over_the_lane_fades_a_pass() {
         let (win, _) = window(Look::Hd, 120, 15);
         let f = |_: f32| 0.0;
-        let land = Around { near: &f, far: &f, plants: &f };
+        let land = Around { near: &f, far: &f, plants: &f, sun: None };
         let mut v = Visitors::default();
         v.act(Guest::Whale, 10.0);
         let mut cue = |t: f64, heat: f32, wet| v.cue(win, t, heat, &CLEAR, wet, &land).map_or(0.0, |c| c.2);
@@ -1122,7 +1127,7 @@ mod tests {
         let free = stage_of(Look::Blocks, 160, 18, Guest::Tortoise).unwrap();
         for at in 28..86 {
             let flower = |x: f32| if (x - at as f32).abs() <= 4.0 { 7.0 } else { win.gy as f32 };
-            let st = stage(&win, Guest::Tortoise, &Around { near: &near, far: &far, plants: &flower }).unwrap();
+            let st = stage(&win, Guest::Tortoise, &Around { near: &near, far: &far, plants: &flower, sun: None }).unwrap();
             let mid = pose(HOLD, &st).x.round() as i32;
             // (head, neck and most of the shell; the tail end may be behind the flower)
             let hidden = (mid + 7..mid + 20).filter(|x| (x - at).abs() <= 4).count();
@@ -1132,7 +1137,7 @@ mod tests {
         let bare = |_: f32| win.gy as f32;
         let flower = |x: f32| if (x - free.x0 - 14.0).abs() <= 4.0 { 7.0 } else { win.gy as f32 };
         let lane = |v: &mut Visitors, t: f64, win: Window, plants: &dyn Fn(f32) -> f32| {
-            v.cue(win, t, 0.0, &CLEAR, None, &Around { near: &near, far: &far, plants }).map(|c| (c.0.x0, c.0.travel))
+            v.cue(win, t, 0.0, &CLEAR, None, &Around { near: &near, far: &far, plants, sun: None }).map(|c| (c.0.x0, c.0.travel))
         };
         assert_eq!(lane(&mut v, 9.0, win, &bare), None);
         v.act(Guest::Tortoise, 10.0);
