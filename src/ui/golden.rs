@@ -936,8 +936,10 @@ fn wyrm_case(dir: &str, look: &str, case: &str) {
 }
 
 /// What the garden's extras cost over the plain garden: drawing, sending, the share of the picture
-/// sent again, and the bytes of half blocks. The two "off" rows differ by the noise. Alone on the
-/// machine: `cargo test --release extras_cost -- --ignored --nocapture`
+/// sent again, and the bytes of half blocks. Each case and a twin with all of them off are drawn
+/// frame by frame in turn, and the times are the trimmed mean of the paired differences, so a
+/// machine that gets slower doesn't count ("off" shows the noise). Alone on the machine:
+/// `cargo test --release extras_cost -- --ignored --nocapture`
 #[test]
 #[ignore]
 fn extras_cost() {
@@ -953,81 +955,101 @@ fn extras_cost() {
         }
     }
     let off = On::default();
-    let all = On { year: true, rain: true, visitors: true, border: true, week: false };
+    let all = On { year: true, rain: true, visitors: true, border: true, week: true };
+    let (year, rain, visitors) = (On { year: true, ..off }, On { rain: true, ..off }, On { visitors: true, ..off });
+    // (name, what is on, `ROOTOP_DEMO_SHOW`, seconds of the round, a load that changes every 5 s)
     let cases = [
-        ("off", off, ""),
-        ("off again", off, ""),
-        ("year:autumn", On { year: true, ..off }, "year:autumn"),
-        ("year:winter", On { year: true, ..off }, "year:winter"),
-        ("rain", On { rain: true, ..off }, "rain"),
-        ("visitors", On { visitors: true, ..off }, "visitors"),
-        ("border", On { border: true, ..off }, "border"),
-        ("all, by the script", all, ""),
+        ("off", off, "", 8.0, 38.0, false),
+        ("year:spring", year, "year:spring", 8.0, 38.0, false),
+        ("year:autumn", year, "year:autumn", 8.0, 38.0, false),
+        ("year:winter", year, "year:winter", 8.0, 38.0, false),
+        ("rain, steady load", rain, "rain", 8.0, 38.0, false),
+        ("rain, changing load", rain, "rain", 8.0, 38.0, true),
+        ("  and autumn", On { rain: true, ..year }, "", 29.0, 41.0, true),
+        ("the shower", rain, "", 32.0, 42.0, false),
+        ("the downpour", rain, "", 58.0, 81.0, false),
+        ("the whale", visitors, "", 1.0, 12.0, false),
+        ("the tortoise", visitors, "", 43.5, 54.5, false),
+        ("border", On { border: true, ..off }, "border", 8.0, 38.0, false),
+        ("all, by the script", all, "", 1.0, 88.0, false),
     ];
     let fps = 24.0;
-    for (cols, rows, look) in [(160u16, 44u16, "half"), (160, 44, "std"), (160, 44, "hd"), (200, 53, "std"), (200, 53, "hd")] {
-        let mut plain = (0.0, 0.0);
-        for (name, on, held) in cases {
+    for (cols, rows, look) in [(160u16, 44u16, "half"), (160, 44, "std"), (160, 44, "hd"), (200, 53, "half"), (200, 53, "std"), (200, 53, "hd")] {
+        for (name, on, held, from, to, changing) in cases {
             DEMO.store(true, std::sync::atomic::Ordering::Relaxed);
-            let mut app = App::new(Config::default(), Some(3));
-            (app.view, app.pal.truecolor, app.hd.sync, app.term) = (2, true, true, (cols, rows));
-            if look != "half" {
-                app.caps = kitty::Caps { graphics: true, cell_w: 14, cell_h: 34, hd: look == "hd" };
-            }
-            (app.garden.extras.on, app.garden.extras.held) = (on, Held::parse(held));
-            let bytes = std::rc::Rc::new(std::cell::Cell::new(0u64));
-            let view = ratatui::TerminalOptions { viewport: ratatui::Viewport::Fixed(Rect::new(0, 0, cols, rows)) };
-            let mut term = Terminal::with_options(ratatui::backend::CrosstermBackend::new(Count(bytes.clone())), view).unwrap();
-            let mut kg = kitty::Kitty::new(app.caps, 7390);
-            let (base, mut next_tick) = (when_at(11.0), 0.0);
-            let (mut draw, mut send, mut area, mut n, mut b0) = (0.0, 0.0, 0u64, 0u64, 0u64);
-            for k in 0..(34.0 * fps) as usize {
-                app.t = k as f64 / fps;
-                if app.t >= next_tick - 1e-9 {
-                    let when = base + app.t;
-                    sim_tick_with(&mut app, cols, when, &mut |a| {
-                        a.force_level = Some(1);
-                        a.m.snap.machine = 0.55;
-                    });
-                    next_tick += if app.m.ticks == 1 { 0.7 } else { app.tick_secs };
+            // [off, on]: the app, its terminal and pictures, the bytes out, the next tick, then per
+            // frame the time to draw and to send (us), and the share of the picture sent
+            let mut two = [(off, ""), (on, held)].map(|(on, held)| {
+                let mut app = App::new(Config::default(), Some(3));
+                (app.view, app.pal.truecolor, app.hd.sync, app.term) = (2, true, true, (cols, rows));
+                if look != "half" {
+                    app.caps = kitty::Caps { graphics: true, cell_w: 14, cell_h: 34, hd: look == "hd" };
                 }
-                app.ease((1.0 / fps) as f32);
-                app.garden_rect = None;
-                let warm = app.t >= 8.0;
-                if warm && n == 0 {
-                    b0 = bytes.get();
-                }
-                let t0 = std::time::Instant::now();
-                term.draw(|f| views::draw(f, &mut app)).unwrap();
-                draw += if warm { t0.elapsed().as_secs_f64() } else { 0.0 };
-                if let Some(r) = app.garden_rect.filter(|_| look != "half") {
-                    let mut sink = vec![];
+                (app.garden.extras.on, app.garden.extras.held) = (on, Held::parse(held));
+                let bytes = std::rc::Rc::new(std::cell::Cell::new(0u64));
+                let view = ratatui::TerminalOptions { viewport: ratatui::Viewport::Fixed(Rect::new(0, 0, cols, rows)) };
+                let term = Terminal::with_options(ratatui::backend::CrosstermBackend::new(Count(bytes.clone())), view).unwrap();
+                let kg = kitty::Kitty::new(app.caps, 7390);
+                (app, term, kg, bytes, 0.0, [vec![], vec![], vec![], vec![]])
+            });
+            let base = when_at(11.0);
+            for k in 0..(to * fps) as usize {
+                // (who goes first takes turns too)
+                for w in [k % 2, 1 - k % 2] {
+                    let (app, term, kg, bytes, next_tick, out) = &mut two[w];
+                    app.t = k as f64 / fps;
+                    if app.t >= *next_tick - 1e-9 {
+                        sim_tick_with(app, cols, base + app.t, &mut |a| {
+                            a.force_level = Some(1);
+                            a.m.snap.machine = 0.55;
+                            if changing {
+                                a.m.snap.load = (1.9 + 0.25 * ((a.t / 5.0).floor() * 1.7).sin()) * a.m.snap.cores.len() as f64;
+                            }
+                        });
+                        *next_tick += if app.m.ticks == 1 { 0.7 } else { app.tick_secs };
+                    }
+                    app.ease((1.0 / fps) as f32);
+                    app.garden_rect = None;
+                    let b0 = bytes.get();
                     let t0 = std::time::Instant::now();
-                    kg.show(&mut sink, &app.cv, r).unwrap();
-                    send += if warm { t0.elapsed().as_secs_f64() } else { 0.0 };
-                    unlink_sent(&sink);
-                    if warm {
-                        let s = String::from_utf8_lossy(&sink);
-                        for p in s.split("t=s,s=").skip(1) {
+                    term.draw(|f| views::draw(f, app)).unwrap();
+                    let (draw, mut send, mut sent) = (t0.elapsed().as_secs_f64() * 1e6, 0.0, 0.0);
+                    if let Some(r) = app.garden_rect.filter(|_| look != "half") {
+                        let mut sink = vec![];
+                        let t0 = std::time::Instant::now();
+                        kg.show(&mut sink, &app.cv, r).unwrap();
+                        send = t0.elapsed().as_secs_f64() * 1e6;
+                        unlink_sent(&sink);
+                        for p in String::from_utf8_lossy(&sink).split("t=s,s=").skip(1) {
                             let mut it = p.split([',', '=']);
                             let (w, h) = (it.next(), it.nth(1));
-                            area += w.zip(h).and_then(|(w, h)| Some(w.parse::<u64>().ok()? * h.parse::<u64>().ok()?)).unwrap_or(0);
+                            let area = w.zip(h).and_then(|(w, h)| Some(w.parse::<f64>().ok()? * h.parse::<f64>().ok()?)).unwrap_or(0.0);
+                            sent += area / (r.width as f64 * 14.0 * r.height as f64 * 34.0) * 100.0;
+                        }
+                    }
+                    if app.t >= from {
+                        for (v, x) in out.iter_mut().zip([draw, send, sent, (bytes.get() - b0) as f64]) {
+                            v.push(x);
                         }
                     }
                 }
-                n += warm as u64;
             }
-            let nf = n as f64;
-            let (d, s, by) = (draw / nf * 1e6, send / nf * 1e6, (bytes.get() - b0) as f64 / nf);
-            if name == "off" {
-                plain = (d + s, by);
-            }
-            let full = app.garden_rect.map_or(1.0, |r| r.width as f64 * 14.0 * r.height as f64 * 34.0);
+            let mean = |x: &[f64]| x.iter().sum::<f64>() / x.len() as f64;
+            let trimmed = |mut x: Vec<f64>| {
+                x.sort_by(f64::total_cmp);
+                let cut = x.len() / 100 + 1;
+                mean(&x[cut..x.len() - cut])
+            };
+            let (a, b) = (&two[0].5, &two[1].5);
+            let more = |i: usize| trimmed(b[i].iter().zip(&a[i]).map(|(b, a)| b - a).collect());
+            let plain = trimmed(a[0].clone()) + trimmed(a[1].clone());
             eprintln!(
-                "{cols}x{rows} {look:<4} {name:<18} draw {d:6.0} send {s:6.0} us, total {:+5.1}%; sent {:5.2}% of the picture; {by:6.0} bytes a frame ({:+.0}%)",
-                (d + s) / plain.0 * 100.0 - 100.0,
-                area as f64 / nf / full * 100.0,
-                by / plain.1.max(1.0) * 100.0 - 100.0
+                "{cols}x{rows} {look:<4} {name:<20} draw {:+4.0} send {:+4.0} us on {plain:5.0}: {:+5.1}%; sent {:+5.2} points of the picture; bytes {:+5.1}%",
+                more(0),
+                more(1),
+                (more(0) + more(1)) / plain * 100.0,
+                mean(&b[2]) - mean(&a[2]),
+                mean(&b[3]) / mean(&a[3]) * 100.0 - 100.0
             );
         }
     }
